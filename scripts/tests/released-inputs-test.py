@@ -8,7 +8,8 @@ has the old program, and the SDK is new but the release pins an old sloptls. Eac
 reported although every sdk.lock on main is right. Then the packages that Slopinux/slopinux
 itself releases, those in no image, a fix that the SDK or the copy of a library here did not
 get, a new SDK that changes nothing for a package, the part that `make check` runs, the locks
-that the build and this check must both accept or both refuse, and everything about the records, tags and arguments that must not pass.
+that the build and this check must both accept or both refuse, and everything about the records,
+tags and arguments that must not pass.
 
 Environment: BUILD. Everything is written below BUILD/test/released-inputs.
 """

@@ -88,7 +88,7 @@ WEB = "https://github.com/Slopinux/slopinux/blob/main/"
 SLOPINUX = "https://github.com/Slopinux/slopinux.git"
 SDK_URL = re.compile(r"https://[!-~]+/slopinux-sdk-([1-9][0-9]*)\.tar\.gz")
 LIBRARY_URL = re.compile(r"https://[!-~]+/([a-z][a-z0-9]*)-[0-9]+\.[0-9]+\.[0-9]+\.tar\.gz")
-HEADER_URL = re.compile(r"https://\S+/v[0-9]+\.[0-9]+\.[0-9]+/([a-z][a-z0-9]*)/include/\1\.h")
+HEADER_URL = re.compile(r"https://[!-~]+/v[0-9]+\.[0-9]+\.[0-9]+/([a-z][a-z0-9]*)/include/\1\.h")
 LINK = re.compile(r"(\]\()([^)#\s]+)")
 # Neither the user's settings nor a calling Git may change the result.
 ENV = {**{name: value for name, value in os.environ.items() if not name.startswith("GIT_")},

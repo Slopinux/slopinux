@@ -1157,10 +1157,26 @@ def test_header(work, component):
         served.unlink()
         refused("a broken download", "curl: broken")
         served.write_text(text)
-        pin.write_text(pinned.rstrip("\n"))
+        # The pin has the form of a NAME.lock (#551), whether the header is there or not.
+        line, one_line = pinned.rstrip("\n"), "is not one line with a SHA-256 and an https address"
+        bad = (f"{line} extra\n", f"{line}\n{line}\n", f"{line}\n\n", f" {line}\n",
+               f"{line[:64].upper()}{line[64:]}\n", line.replace("https", "http") + "\n", "")
+        for other in bad:
+            pin.write_text(other)
+            refused(f"the pin {other!r}", f"{pin.name} {one_line}")
+            check(not (out / name).exists(), f"{path.name} was kept")
+        for other in (line, line.replace(" ", "  ") + "\n", line.replace(" ", "\t") + "\n"):
+            pin.write_text(other)
+            status, output = make(out, audit)
+            check(status == 0 and there.read_text() == text
+                  and ordinary(out / "build/bin", [component]), output)
+            shutil.rmtree(out / name)
+        pin.write_text(pinned)
         status, output = make(out, audit)
-        check(status == 0 and there.read_text() == text
-              and ordinary(out / "build/bin", [component]), output)
+        check(status == 0, output)
+        for other in bad:
+            pin.write_text(other)
+            refused(f"the pin {other!r} and the header there")
         pin.write_text(pinned)
 
 

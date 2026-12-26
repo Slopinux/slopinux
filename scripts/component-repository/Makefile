@@ -27,13 +27,14 @@ all:
 # are 0.
 GET = curl --fail --silent --show-error --location --proto '=https' --output "$$file.part" "$$url"; \
     echo "$$sum  $$file.part" | sha256sum --check --strict --quiet; mv "$$file.part" "$$file"
+ONE_LINE = if [ "$$(grep -ac '' $(1))" != 1 ] || \
+        ! LC_ALL=C grep -aExq '[0-9a-f]{64}[[:blank:]]+https://[!-~]+' $(1); then \
+        echo "$(1) is not one line with a SHA-256 and an https address" >&2; exit 1; \
+    fi
 define FETCH
 	@set -eu; \
 	if [ -e $(@D) ]; then echo "$(@D)/ is older than $<: $(1)" >&2; exit 1; fi; \
-	if [ "$$(grep -ac '' $<)" != 1 ] || \
-	    ! LC_ALL=C grep -aExq '[0-9a-f]{64}[[:blank:]]+https://[!-~]+' $<; then \
-	    echo "$< is not one line with a SHA-256 and an https address" >&2; exit 1; \
-	fi; \
+	$(call ONE_LINE,$<); \
 	read -r sum url <$< || [ -n "$$url" ]; file="build/$${url##*/}"; mkdir -p build; \
 	if [ ! -e "$$file" ]; then $(GET); fi; \
 	echo "$$sum  $$file" | sha256sum --check --strict --quiet; \
@@ -45,8 +46,9 @@ endef
 PROTOCOLS := $(basename $(wildcard *.header))
 HEADERS   := $(foreach name,$(PROTOCOLS),$(name)/include/$(name).h)
 $(HEADERS):
-	@set -eu; read -r sum url <$(basename $(@F)).header || [ -n "$$url" ]; file=build/$(@F); \
-	mkdir -p build; $(GET); mkdir -p $(@D); mv "$$file" $@
+	@set -eu; $(call ONE_LINE,$(basename $(@F)).header); \
+	read -r sum url <$(basename $(@F)).header || [ -n "$$url" ]; file=build/$(@F); mkdir -p build; \
+	$(GET); mkdir -p $(@D); mv "$$file" $@
 
 sdk/component.mk: sdk.lock | $(HEADERS)
 	$(call FETCH,run make clean)
@@ -66,7 +68,7 @@ $(foreach name,$(UNPACKED),$(if \
     $(shell $(call CONTENTS,$(name)) | cmp -s - $(name)/.unpacked && echo same),,\
     $(error $(name)/ is not what $(name).lock pins: delete it and run make again)))
 $(foreach name,$(PROTOCOLS),$(if $(wildcard $(name)/.),$(if \
-    $(shell read -r sum url <$(name).header; \
+    $(shell $(call ONE_LINE,$(name).header); read -r sum url <$(name).header; \
         [ "$$(find $(name) ! -type d -exec sha256sum {} +)" = "$$sum  $(name)/include/$(name).h" ] \
         && echo same),,\
     $(error $(name)/ is not what $(name).header pins: delete it and run make again))))
