@@ -132,6 +132,10 @@ def main():
         (split / "build").mkdir()
         for archive in (sdk_test.ARCHIVE, *split_test.LIBRARIES):
             shutil.copy(archive, split / "build")  # so that make need not download it
+        for header in split_test.HEADERS:
+            there = split / header.relative_to(split_test.ROOT)
+            there.parent.mkdir(parents=True)
+            shutil.copy(header, there)
     for name, text in SCRIPTS.items():
         (WORK / "slopfetch" / f"{name}.sl").write_text(text)
     sdk_test.repository(WORK / "slophello", ["slophello"],
