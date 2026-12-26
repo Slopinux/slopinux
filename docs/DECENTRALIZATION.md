@@ -98,12 +98,16 @@ No base package is published yet, so there is no lock in this repository. Until 
 image is a development image, built from this tree. Only an owner signs, publishes and merges:
 
 1. **Owner:** decide who signs for `core`. All base packages, `slopfetch` too, must be in the
-   one repository that the images use (D-256). `core` is the one meant for that. Decide which
-   kernel the images have.
-2. **Owner:** sign and publish the packages that `make packages` writes
-   ([LIVE-REPO.md](spam/LIVE-REPO.md#publishing)). First raise `VERSION` in
-   `slopfetch/main.c` as described there. Leave out a component that has moved: its package comes
-   from its own release ([step 8](#moving-a-component)). A version never has two archives.
+   one repository that the images use (D-256). `core` is the one meant for that. Publish the
+   first release of [Slopinux/kernel](https://github.com/Slopinux/kernel), Linux 7.4 (D-257).
+   **Agent:** then a pull request here that makes this kernel the default in place of Arch's,
+   pinned by its SHA-256, and raises `VERSION` in `slopfetch/main.c` to the version in
+   `packages/base.toml`. Neither is written yet, and without the first the locks would name
+   Arch's kernel. **Owner:** merge it.
+2. **Owner:** on the merged commit, sign and publish the packages that `make packages` writes
+   ([LIVE-REPO.md](spam/LIVE-REPO.md#publishing)). Leave out a component that has moved: its
+   package comes from its own release ([step 8](#moving-a-component)). A version never has two
+   archives.
 3. **Owner or agent:** on the system that will build the images, best the container and
    package snapshot of CI, write the locks. `HEX` is the fingerprint a client gives to
    `spam repo add`, and `FILE` the CA file for `https`.

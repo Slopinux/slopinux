@@ -320,9 +320,9 @@ path from `KERNEL`. Its default is `/boot/vmlinuz-linux-zen`, the stable name th
 survives package upgrades (Stage 2 #7). Because the file behind that name changes, every
 QEMU report records the booted version, read from the bzImage header by
 `scripts/kernel-version.py`. A missing or unset kernel fails with a message naming
-`KERNEL=`. Later, Slopinux builds its own kernel from upstream
-source with a small config stored in `kernel/` (the source itself is never committed;
-fetching it needs owner approval).
+`KERNEL=`. The images are to get Linux 7.4 from kernel.org instead (D-257). Its
+configuration and build scripts are in [Slopinux/kernel](https://github.com/Slopinux/kernel);
+the kernel's source is never committed.
 
 ## 4. Toolchain
 
@@ -1145,7 +1145,6 @@ sloptls/     TLS library in Rust: X.509, chain validation, host names (D-115, do
 slopuser/    account tool, getty, login, login-verify and passwd (Stage 6)
 slopgfx/     framebuffer drawing, desktop, private display channel, Counter, Palette, Bars and terminal
 tests/       cross-component and system (QEMU) tests
-kernel/      kernel config and notes (no kernel source)
 config/      files installed into the image's /etc: unit sets under config/slop/ (services/
              for the self-test images, services-nolog/ without sloplogd,
              services-shell/ for make run, services-net/ and services-net-dhcp/

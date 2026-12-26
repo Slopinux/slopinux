@@ -109,6 +109,8 @@ Shared build, test, CI and image issues. Component issues are in the component's
   `kernel version:` line. Its embedded config could not be extracted, so serial-console
   and initramfs support are proven by an actual boot, nothing more. `KERNEL=` overrides
   the path.
+- Nobody watches yet for the fixes of Linux 7.4 (7.4.1 and later), which the images are to get.
+  The owners still have to decide who does (D-257).
 - The initramfs is uncompressed. The Stage 1/2 test archives contain only `/init`; the
   slopinit archives (self-test variants, no-journal and `slopsh-initramfs.cpio`) contain
   slopinit, its tools, slopbox, slopsh, test services, units and `/dev/console`.
@@ -178,8 +180,9 @@ Shared build, test, CI and image issues. Component issues are in the component's
    need the owner's confirmation before it starts. A bug that blocks current work is
    still fixed in that work.
 6. Independent review of `passwd`: [slopuser](slopuser/STATUS.md#next-tasks).
-7. Replace Arch's kernel (D-010) once the owners have chosen how (D-256, item 6). A kernel from
-   kernel.org needs a recorded config.
+7. Replace Arch's kernel (D-010) by Linux 7.4 from
+   [Slopinux/kernel](https://github.com/Slopinux/kernel) (D-257). An owner has to publish its
+   first release before that.
 8. CI (D-085): the owners can make the `make check` and `make run-tests` jobs required
    checks for merging; only they can change repository settings. Re-derive a deadline by
    D-081's rule when a suite changes much, from a TCG run's `qemu-timing:` lines.
