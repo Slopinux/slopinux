@@ -77,6 +77,7 @@ SLOPLIBC_START       := $(SDK_LIB)/start.o
 SLOPLIBC_LIB         := $(SDK_LIB)/libsloplibc.a
 SLOPLIBC_UBSAN_START := $(SLOPLIBC_START)
 SLOPLIBC_UBSAN_LIB   := $(SDK_LIB)/test/libsloplibc-ubsan.a
+SLOPLIBC_DEBUG_LIB   := $(SDK_LIB)/test/libsloplibc-debug.a
 SLOPLIBC_RLIB        := $(LIBDIR)/libsloplibc.rlib
 
 $(SLOPLIBC_RLIB): $(wildcard $(SDK)/sloplibc/rust/*.rs)

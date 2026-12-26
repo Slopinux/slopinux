@@ -3954,6 +3954,7 @@ one and mark the old one `Superseded by D-NNN`.
   4. `sloplogd`'s repository runs two of the three fuzz builds. `journal-fuzz-debug` needs `sloplibc` with
      the debug allocator, which the SDK does not have. It keeps running here. Before step 9 of
      `sloplogd`'s move removes its source here, an SDK must have that library.
+     `sdk-3` has it, so `sloplogd`'s repository runs all three when it pins that SDK.
   5. The documents divide too: `docs/sloplogd/` has what `docs/sloplog/` said about the daemon, with all
      decisions, and `docs/sloplog/` is about the client only.
 - **Alternatives:**

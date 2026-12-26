@@ -44,7 +44,6 @@ Only verified facts, current state only: replace outdated text, do not add a log
 
 1. Move to its own repository ([the steps](../DECENTRALIZATION.md#moving-a-component), D-273). The
    files are ready; the first release there is 0.1.1. `sloplog` and `stage6-journal-record` wait for
-   that release, because they pin the header (D-272). Nobody has created the repository yet.
-2. Before the last step of the move removes the source here: an SDK with the debug allocator's
-   `sloplibc`, for `journal-fuzz-debug` (D-273).
-3. Stage 7: kernel log capture and priorities.
+   that release, because they pin the header (D-272). It needs `sdk-3`, which an owner has to publish:
+   with it `journal-fuzz-debug` runs there too (D-273). The repository exists and is empty.
+2. Stage 7: kernel log capture and priorities.
