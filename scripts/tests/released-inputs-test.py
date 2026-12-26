@@ -499,6 +499,11 @@ refused(run({"slopbox": "0.1.1", "slopfetch": "0.1.4"}, [box, FETCH]),
 refused(run(VERSIONS, GOOD, "--library", "slopssl=0.1.1"), "no package contains the library slopssl")
 git("sloptls", "tag", "--delete", "v0.1.9", "v0.1.10")
 refused(run(VERSIONS, GOOD), f"spam 0.1.5: built with {new_tls}, but sloptls has no release")
+# Nor is one that --library names, also for a spam made here. It passed, because the address in
+# sloptls.lock is the right one.
+for records in (GOOD, [FETCH, INIT, SPAM_HERE]):
+    stopped(run({key.split()[0]: key.split()[1] for key in records}, records,
+                "--library", "sloptls=0.1.10"), "sloptls has no tag v0.1.10")
 
 for lines, message in (([*GOOD, "slopnet 0.1.0"], "not NAME VERSION SHA256 REPOSITORY COMMIT"),
                        ([FETCH.replace(" slopfetch ", " ../slopfetch "), INIT, SPAM],
