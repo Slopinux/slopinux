@@ -31,6 +31,10 @@ SDK: the tag `v0.1.3` in [Slopinux/slopfetch](https://github.com/Slopinux/slopfe
 its release an ordinary user in QEMU built it from the recipe with `slopcc` 0.1.1 from `dev`, and
 installed and ran the published package.
 
+Neither `slopcc` has `slopio.h` or `slop_write_all`. The recipes of `slopfetch` and `slophello` build
+with 0.1.1. The twelve that D-277 names ask for 0.1.2, which is not published yet and has to be before
+any of these twelve.
+
 `slopcc` has no recipe there, and `slopcc-bootstrap`, which its recipe needs, is not
 published. A program built with `cc`:
 

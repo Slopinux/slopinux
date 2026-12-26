@@ -22,9 +22,10 @@
     slopsh-test-ubsan-slopcc slopuser-test-ubsan-slopcc passwd-test-ubsan-slopcc \
     slopuser-auth-test-ubsan-slopcc slopcrypto-test-ubsan-slopcc journal-fuzz-ubsan-slopcc \
     slopgfx-test-ubsan-slopcc slopsh-fuzz-ubsan-slopcc userdb-fuzz-ubsan-slopcc \
-    config-fuzz-ubsan-slopcc slopcc-package-initramfs run-test-slopcc-package
+    config-fuzz-ubsan-slopcc slopcc-package-initramfs run-test-slopcc-package recipe-compiler-test
 
-CHECK_TARGETS += slopcc-pinned-test slopsh-spam-path-test slopsh-left-out-test slopcc-libc slopcc-libc-test \
+CHECK_TARGETS += slopcc-pinned-test recipe-compiler-test slopsh-spam-path-test \
+    slopsh-left-out-test slopcc-libc slopcc-libc-test \
     slopcc-libc-compare slopcc-build-check-test slopcc-libc-compare-test slopcc-libc-repro \
     slopcc-libc-stage2
 SLOPCC_QEMU_SUITES += run-test-libc-slopcc run-test-libc-slopcc-debug run-test-slopcc \
@@ -252,6 +253,12 @@ slopcc-pinned-test: $(SLOPB_AUDITS) $(SLOPCC_INITRAMFS) $(SLOPCC_PACKAGES)/SHA25
 	@$(SLOPB_VERIFY)
 	@BUILD="$(BUILD)" IMAGE="$(SLOPCC_INITRAMFS)" MAKE="$(MAKE_COMMAND)" \
 	    $(PYTHON) -B tests/slopcc-build/pinned_test.py
+
+# The components' recipes with the slopcc package that is made here, and with older ones (D-277).
+recipe-compiler-test: $(SLOPCC_PACKAGES)/SHA256SUMS $(SLOPSH_AUDIT) $(BUILD)/.audit-spam \
+        $(BUILD)/.audit-spam-build-fixture
+	@BUILD="$(BUILD)" MAKE="$(MAKE_COMMAND)" ARCHIVE="$(SDK_ARCHIVE)" \
+	    $(PYTHON) -B tests/slopcc-build/recipe_compiler_test.py
 
 # Two clean slopcc builds of sloplibc byte-identical; apart from repro-check and last in
 # make check, so that a failure of the slopcc build hides no default-build result (14i,

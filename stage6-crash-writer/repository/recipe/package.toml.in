@@ -11,7 +11,7 @@ architecture = ["x86_64"]
 
 [dependencies]
 runtime = []
-build = ["slopcc"]
+build = ["slopcc@>=0.1.2,<0.2.0"]
 optional = []
 
 [source]

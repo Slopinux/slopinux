@@ -108,8 +108,10 @@ gets its repository when it becomes a package.
 
 ### The order
 
-1. **The SDK, then the seven prepared components**, `slopfetch` first as the pilot. Their two
-   releases and the images follow [the steps below](#moving-a-component).
+1. **The SDK, then the seven prepared components**, `slopfetch` first as the pilot. Its
+   recipe builds with the `slopcc` 0.1.1 that is in `dev`. The twelve recipes that D-277 names, of
+   programs here and in the items below, ask for 0.1.2, so that has to be in `dev` before the first
+   of them is released. Their two releases and the images follow [the steps below](#moving-a-component).
 2. **`sloplibc`, then `slopcrypto`.** After that the SDK is made from their pinned releases, not
    from files here. The work can be prepared side by side with item 1. Both are prepared, and
    neither needs a release of the other for a changed function of `slopcrypto` (D-263).
@@ -447,7 +449,9 @@ build on its own.
 6. **Owner:** tag the release there, `X.Y.Z` being the version. CI tests it and keeps the
    unsigned files as the artifact `release`. Check, sign and publish them to `dev`
    ([LIVE-REPO.md](spam/LIVE-REPO.md#publishing)). The recipes need the package
-   `slopcc` in one of the channels that the user has added; `dev` has 0.1.1.
+   `slopcc` in one of the channels that the user has added: any version for `slopfetch` and
+   `slophello`, 0.1.2 for the twelve that D-277 names. `dev` has only 0.1.1, so release `slopcc`
+   before those twelve.
 
    ```sh
    git tag vX.Y.Z RELEASE_COMMIT

@@ -31,6 +31,12 @@ const WITH_PATHS: &str = "/deps/slopcc/bin/slopcc -c -I/deps/sloplibc/include -o
 /deps/slopcc/bin/slopld -static -o \"$DESTDIR/bin/slophello\" slophello.o \\
     /deps/sloplibc/lib/start.o /deps/sloplibc/lib/libsloplibc.a
 ";
+/// As the components' recipes are until then, and what they ask for (D-277).
+const BEFORE_PATHS: &str = "/deps/slopcc/bin/slopcc -c -I/deps/slopcc/include -o slophello.o slophello.c
+/deps/slopcc/bin/slopld -static -o \"$DESTDIR/bin/slophello\" slophello.o \\
+    /deps/slopcc/lib/start.o /deps/slopcc/lib/libsloplibc.a
+";
+const BEFORE_ASKS: &str = "[\"slopcc@>=0.1.2,<0.2.0\"]";
 /// A build script that hands on the starting package's tools and compiles nothing.
 const COPIED: &str = "# slopsh-version: 1
 set -eu
@@ -125,7 +131,7 @@ fn copied_tools(c: &mut Checks) -> Result<(), String> {
     write_file(&format!("{}/build.sh", recipe), COPIED.as_bytes(), 0o644, USER)?;
     let r = build(c, "copied", &[]);
     expect(c, &r, 0, "build dependency: slopcc-bootstrap@0.1.0", "a recipe that copies the starting package's tools builds");
-    let archive = read_file("/home/guest/out/copied-0.1.1-x86_64.slpkg").unwrap_or_default();
+    let archive = read_file("/home/guest/out/copied-0.1.2-x86_64.slpkg").unwrap_or_default();
     let package = spam::package::inspect(&archive).map_err(|e| e.text())?;
     for tool in TOOLS {
         let path = format!("bin/{}", tool);
@@ -215,7 +221,7 @@ fn installed(sloplibc: Option<&str>) -> bool {
     let list = spam(Some(USER), &["list"]).out;
     match sloplibc {
         Some(version) => list.contains(&format!("sloplibc {}", version)) && list.contains("slopcc 0.2.0"),
-        None => !list.contains("sloplibc") && list.contains("slopcc 0.1.1"),
+        None => !list.contains("sloplibc") && list.contains("slopcc 0.1.2"),
     }
 }
 
@@ -258,6 +264,13 @@ fn split_library(c: &mut Checks, digest: &str) -> Result<(), String> {
             "split: the build sees sloplibc, which only slopcc names");
     c.check(Some(built_hello("/home/guest/split-out")?) == read_file(&format!("{}/slophello/payload/bin/slophello", PACKAGES)),
             "split: cc in the sandbox gives the slophello of the two commands");
+    // A recipe from before the change still finds the compiler that has the library.
+    let before = hello_recipe("before", BEFORE_ASKS, BEFORE_PATHS)?;
+    mkdir("/home/guest/before-out", 0o700, USER)?;
+    let r = spam(Some(USER), &["build", &before, "--sign-key", KEY, "--output", "/home/guest/before-out"]);
+    expect(c, &r, 0, "build dependency: slopcc@0.1.2 from repository main at /deps/slopcc", "split: a recipe for the old layout builds with the older slopcc");
+    c.check(Some(built_hello("/home/guest/before-out")?) == read_file(&format!("{}/slophello/payload/bin/slophello", PACKAGES)),
+            "split: it gives the same slophello as before");
     // The recipe of sloplibc cannot use such a slopcc, only the starting package. Without
     // the version SPAM would take the older slopcc, as long as the repository has it.
     let toml = format!("{}/package.toml", recipe);
@@ -298,7 +311,7 @@ fn real_library(c: &mut Checks, digest: &str) -> Result<(), String> {
     let old = read_file(&format!("{}/slophello/payload/bin/slophello", PACKAGES)).unwrap_or_default();
     let wanted = read_file(REFERENCE).unwrap_or_default();
     c.check(!wanted.is_empty() && wanted != old, "real: the library is another one than slopcc's");
-    for (name, asks, commands) in [("realcc", "[\"slopcc\"]", WITH_CC), ("realpaths", "[\"slopcc\", \"sloplibc\"]", WITH_PATHS)] {
+    for (name, asks, commands) in [("realcc", "[\"slopcc\"]", WITH_CC), ("realpaths", "[\"slopcc@>=0.1.2\", \"sloplibc\"]", WITH_PATHS)] {
         let recipe = hello_recipe(name, asks, commands)?;
         let out = format!("{}/{}-out", HOME, name);
         mkdir(&out, 0o700, USER)?;
@@ -351,7 +364,7 @@ pub fn checks(c: &mut Checks) -> Result<(), String> {
     // The three prepared trees are what `spam package` takes; the starting package, its
     // tools marked, and, for the comparison below, the content the two builds must have.
     let mut public = String::new();
-    for (name, version) in [("slopcc-bootstrap", "0.1.0"), ("slopcc", "0.1.1"), ("slophello", "0.1.0")] {
+    for (name, version) in [("slopcc-bootstrap", "0.1.0"), ("slopcc", "0.1.2"), ("slophello", "0.1.0")] {
         let own = format!("{}/{}", HOME, name);
         copy_tree(&format!("{}/{}", PACKAGES, name), &own)?;
         if name == "slopcc-bootstrap" {
@@ -378,14 +391,14 @@ pub fn checks(c: &mut Checks) -> Result<(), String> {
     for what in ["libsloplibc.a", "slopcc", "slopas", "slopld", "sloparc", "cc"] {
         c.check(r.err.contains(&format!("built {}\n", what)), &format!("the sandbox built {}", what));
     }
-    publish(c, &digest, &["/home/guest/out/slopcc-0.1.1-x86_64.slpkg"], "the built slopcc is published in the same repository");
+    publish(c, &digest, &["/home/guest/out/slopcc-0.1.2-x86_64.slpkg"], "the built slopcc is published in the same repository");
     expect(c, &spam(Some(USER), &["update"]), 0, "", "the repository's new metadata is fetched");
 
     // A C program of Slopinux with that package, installed and run.
     let r = build(c, "slophello", &["--install"]);
-    expect(c, &r, 0, "build dependency: slopcc@0.1.1 from repository main at /deps/slopcc", "slophello builds with the slopcc package");
+    expect(c, &r, 0, "build dependency: slopcc@0.1.2 from repository main at /deps/slopcc", "slophello builds with the slopcc package");
     c.check(!r.out.contains("slopcc-bootstrap"), "the second build does not see the starting package");
-    let slopcc = stored("/home/guest/out/slopcc-0.1.1-x86_64.slpkg");
+    let slopcc = stored("/home/guest/out/slopcc-0.1.2-x86_64.slpkg");
     let prepared = format!("{}/slopcc/payload", PACKAGES);
     same(c, &slopcc, &prepared, &REQUIRED, "slopcc");
     same(c, &stored("/home/guest/out/slophello-0.1.0-x86_64.slpkg"), &format!("{}/slophello/payload", PACKAGES), &["bin/slophello"], "slophello");
