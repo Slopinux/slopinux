@@ -24,6 +24,7 @@
 #ifdef SLOPPASSWD_TEST
 #include <signal.h>
 #endif
+#include <slopio.h>
 #include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -677,22 +678,6 @@ static int cleanup_stale_state(const char *root)
     return 0;
 }
 
-static int write_all_state(int fd, const char *data, size_t length)
-{
-    size_t done = 0;
-
-    while (done < length) {
-        ssize_t written = write(fd, data + done, length - done);
-
-        if (written < 0 && errno == EINTR)
-            continue;
-        if (written <= 0)
-            return -1;
-        done += (size_t)written;
-    }
-    return 0;
-}
-
 static int sync_directory(const char *path)
 {
     char directory[4096];
@@ -788,7 +773,7 @@ static int write_state_atomic(const char *path, const char *data, size_t length,
     if (fd < 0)
         return -1;
     if (fchown(fd, owner, group) != 0 || fchmod(fd, 0600) != 0 ||
-        write_all_state(fd, data, length) != 0 || fsync(fd) != 0) {
+        slop_write_all(fd, data, length) != 0 || fsync(fd) != 0) {
         saved = errno;
         (void)close(fd);
         (void)unlink(temporary);

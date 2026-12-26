@@ -5,7 +5,7 @@ SLOPLOGD_OBJ   := $(OBJ)/sloplog/logd.o $(OBJ)/sloplog/config.o \
                   $(OBJ)/sloplog/journal.o $(OBJ)/sloplog/ratelimit.o
 SLOPLOGD_AUDIT := $(BUILD)/.audit-sloplogd
 SLOPLOG        := $(BIN)/sloplog
-SLOPLOG_OBJ    := $(OBJ)/sloplog/sloplog.o $(OBJ)/slopinit/util.o
+SLOPLOG_OBJ    := $(OBJ)/sloplog/sloplog.o
 SLOPLOG_AUDIT  := $(BUILD)/.audit-sloplog
 JOURNAL_TEST       := $(BIN)/journal-test
 JOURNAL_TEST_OBJ   := $(OBJ)/tests/sloplog/journal-test.o

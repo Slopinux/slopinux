@@ -2,6 +2,7 @@
 
 #include <errno.h>
 #include <fcntl.h>
+#include <slopio.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -79,20 +80,6 @@ void sh_history_init(struct sh_history *history, const char *home)
     free(bytes);
 }
 
-static int write_all(int fd, const char *bytes, size_t length)
-{
-    while (length != 0) {
-        ssize_t n = write(fd, bytes, length);
-        if (n < 0 && errno == EINTR)
-            continue;
-        if (n <= 0)
-            return -1;
-        bytes += n;
-        length -= (size_t)n;
-    }
-    return 0;
-}
-
 static void replace_snapshot(const char *path, const char *bytes, size_t length,
                              const char *text, size_t size)
 {
@@ -104,8 +91,8 @@ static void replace_snapshot(const char *path, const char *bytes, size_t length,
     if (fd < 0)
         return;
     struct stat info;
-    int ok = private_file(fd, &info) && write_all(fd, bytes, length) == 0 &&
-        write_all(fd, text, size) == 0;
+    int ok = private_file(fd, &info) && slop_write_all(fd, bytes, length) == 0 &&
+        slop_write_all(fd, text, size) == 0;
     if (close(fd) < 0)
         ok = 0;
     if (!ok || rename(temp, path) < 0) {

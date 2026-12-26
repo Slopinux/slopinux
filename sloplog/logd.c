@@ -13,6 +13,7 @@
 #include <fcntl.h>
 #include <poll.h>
 #include <signal.h>
+#include <slopio.h>
 #include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -76,26 +77,6 @@ static unsigned long long refused_ingest_connections;
 static int ingest_refusing;
 static uid_t daemon_uid;
 static gid_t daemon_gid;
-
-static int write_all(int fd, const void *buffer, size_t len)
-{
-    const unsigned char *p = buffer;
-    size_t done = 0;
-
-    while (done < len) {
-        ssize_t n = write(fd, p + done, len - done);
-
-        if (n < 0) {
-            if (errno == EINTR)
-                continue;
-            return -1;
-        }
-        if (n == 0)
-            return -1;
-        done += (size_t)n;
-    }
-    return 0;
-}
 
 static int parse_u64(const char *text, unsigned long long *value)
 {
@@ -648,8 +629,8 @@ static int emit_visit(const struct journal_record *record, void *context)
                  (unsigned int)record->gid, record->origin, service, ident,
                  stream, record->len);
     if (n <= 0 || (size_t)n >= sizeof header ||
-        write_all(emit->fd, header, (size_t)n) != 0 ||
-        (record->len != 0 && write_all(emit->fd, record->data, record->len) != 0)) {
+        slop_write_all(emit->fd, header, (size_t)n) != 0 ||
+        (record->len != 0 && slop_write_all(emit->fd, record->data, record->len) != 0)) {
         emit->failed = 1;
         return 1;
     }
@@ -739,7 +720,7 @@ static void handle_query(int fd)
                  malformed_datagrams, refused_ingest_connections,
                  trusted_drops, untrusted_drops, byte_drops);
     if (n > 0 && (size_t)n < sizeof footer)
-        (void)write_all(fd, footer, (size_t)n);
+        (void)slop_write_all(fd, footer, (size_t)n);
     (void)close(fd);
 }
 

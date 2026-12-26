@@ -538,8 +538,9 @@ syscalls: do not use them for a process-wide privilege change after spawning.
   in one table per architecture, each with a reference to the kernel documentation.
 - Besides the POSIX-style headers, sloplibc has Slopinux headers for shared services:
   `slopconfig.h` (the configuration parser, D-049), `slopresolv.h` (name resolution and
-  TCP connect with a time limit, re-entrant, for C callers and Rust through FFI, D-074)
-  and `slopcursor.h` (the bounds-checked reader the network parsers use).
+  TCP connect with a time limit, re-entrant, for C callers and Rust through FFI, D-074),
+  `slopcursor.h` (the bounds-checked reader the network parsers use) and `slopio.h`
+  (`slop_write_all`, which writes a whole buffer, D-266).
 - SPAM's build sandbox (D-112) adds `sched.h` (`CLONE_NEW*`, `unshare`, and the
   Slopinux call `slop_clone(flags)`: a fork whose child starts in new namespaces; any
   flag other than a namespace flag is refused with EINVAL), `pivot_root` in

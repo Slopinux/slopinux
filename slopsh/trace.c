@@ -1,9 +1,8 @@
 #include "shell.h"
 
-#include <errno.h>
+#include <slopio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <unistd.h>
 
 /*
  * `set -x` trace lines (D-036). A line is collected in memory and written with a
@@ -78,14 +77,8 @@ void sh_trace_word(struct sh_trace *trace, const char *word, char before)
 void sh_trace_finish(struct sh_trace *trace)
 {
     add(trace, "\n", 1);
-    for (size_t offset = 0; !trace->failed && offset < trace->length;) {
-        ssize_t written = write(2, trace->text + offset, trace->length - offset);
-        if (written < 0 && errno == EINTR)
-            continue;
-        if (written <= 0)
-            break;
-        offset += (size_t)written;
-    }
+    if (!trace->failed)
+        (void)slop_write_all(2, trace->text, trace->length);
 }
 
 void sh_trace_discard(struct sh_trace *trace)

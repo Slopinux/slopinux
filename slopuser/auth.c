@@ -10,6 +10,7 @@
 #include <fcntl.h>
 #include <poll.h>
 #include <shadow.h>
+#include <slopio.h>
 #include <stddef.h>
 #include <stdio.h>
 #include <string.h>
@@ -248,23 +249,6 @@ done:
     return result;
 }
 
-static int write_all(int fd, const void *data, size_t length)
-{
-    const char *bytes = data;
-    size_t done = 0;
-
-    while (done < length) {
-        ssize_t written = write(fd, bytes + done, length - done);
-
-        if (written < 0 && errno == EINTR)
-            continue;
-        if (written <= 0)
-            return -1;
-        done += (size_t)written;
-    }
-    return 0;
-}
-
 int auth_read_line(int fd, const char *prompt, char *out, size_t size)
 {
     /* The tools read one stream sequentially. Never block looking ahead
@@ -283,7 +267,7 @@ int auth_read_line(int fd, const char *prompt, char *out, size_t size)
         errno = EINVAL;
         return -1;
     }
-    if (prompt != NULL && write_all(2, prompt, strlen(prompt)) != 0) {
+    if (prompt != NULL && slop_write_all(2, prompt, strlen(prompt)) != 0) {
         saved = errno;
         goto done;
     }
@@ -356,7 +340,7 @@ int auth_read_password(int fd, const char *prompt, char *out, size_t size)
     result = auth_read_line(fd, prompt, out, size);
     if (hidden) {
         (void)tcsetattr(fd, TCSANOW, &old);
-        (void)write_all(2, "\n", 1);
+        (void)slop_write_all(2, "\n", 1);
     }
     return result;
 }

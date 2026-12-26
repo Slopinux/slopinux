@@ -8,6 +8,7 @@
 #include <grp.h>
 #include <poll.h>
 #include <signal.h>
+#include <slopio.h>
 #include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>

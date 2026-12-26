@@ -54,6 +54,7 @@
 
 #include <errno.h>
 #include <fcntl.h>
+#include <slopio.h>
 #include <stdio.h>
 #include <string.h>
 #include <sys/stat.h>
@@ -122,8 +123,6 @@ static size_t ident_len(const char *s)
     return n;
 }
 
-static int write_all(int fd, const char *data, size_t len);
-
 /*
  * The output: standard output, or the file `path`, opened only when the first byte is
  * written, so that an error found before (every refusal and error of the input) never
@@ -173,8 +172,8 @@ static int sink_write(void *ctx, const char *data, size_t len)
 
     if (sink_open(k) < 0)
         return -1;
-    if (write_all(k->fd, data, len) < 0) {
-        k->failed = errno != 0 ? errno : EIO;
+    if (slop_write_all(k->fd, data, len) < 0) {
+        k->failed = errno;
         (void)fprintf(stderr, "slopcc: cannot write %s: %s\n",
                       k->path != NULL ? k->path : "standard output", strerror(k->failed));
         return -1;
@@ -313,22 +312,6 @@ static int is_asm_text(const char *name)
     size_t n = strlen(name);
 
     return n >= 2 && strcmp(name + n - 2, ".s") == 0;
-}
-
-static int write_all(int fd, const char *data, size_t len)
-{
-    while (len != 0) {
-        ssize_t n = write(fd, data, len);
-
-        if (n < 0) {
-            if (errno == EINTR)
-                continue;
-            return -1;
-        }
-        data += n;
-        len -= (size_t)n;
-    }
-    return 0;
 }
 
 /* Appends "#define NAME VALUE\n" or "#undef NAME\n" for one -D/-U option. Each option

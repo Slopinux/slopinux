@@ -51,6 +51,7 @@ SLOPLIBC_COMMON_OBJS := $(OBJ)/sloplibc/arch/x86_64/syscall.o \
                         $(OBJ)/sloplibc/src/resolv.o \
                         $(OBJ)/sloplibc/src/resource.o \
                         $(OBJ)/sloplibc/src/signal.o \
+                        $(OBJ)/sloplibc/src/slopio.o \
                         $(OBJ)/sloplibc/src/socket.o \
                         $(OBJ)/sloplibc/src/startup.o \
                         $(OBJ)/sloplibc/src/static-tls.o \

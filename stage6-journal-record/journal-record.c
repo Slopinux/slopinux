@@ -7,6 +7,7 @@
  */
 
 #include <errno.h>
+#include <slopio.h>
 #include <stddef.h>
 #include <stdio.h>
 #include <string.h>
@@ -16,26 +17,6 @@
 #include <unistd.h>
 
 #define INGEST_PATH "/run/slop/log.sock"
-
-static int write_all(int fd, const void *buffer, size_t length)
-{
-    const unsigned char *bytes = buffer;
-    size_t done = 0;
-
-    while (done < length) {
-        ssize_t n = write(fd, bytes + done, length - done);
-
-        if (n < 0) {
-            if (errno == EINTR)
-                continue;
-            return -1;
-        }
-        if (n == 0)
-            return -1;
-        done += (size_t)n;
-    }
-    return 0;
-}
 
 int main(int argc, char **argv)
 {
@@ -78,8 +59,8 @@ int main(int argc, char **argv)
                               (unsigned long long)now.tv_nsec,
                           (int)getpid(), argv[1], (unsigned long)strlen(argv[2]));
     if (header_len < 0 || (size_t)header_len >= sizeof header ||
-        write_all(fd, header, (size_t)header_len) != 0 ||
-        write_all(fd, argv[2], strlen(argv[2])) != 0) {
+        slop_write_all(fd, header, (size_t)header_len) != 0 ||
+        slop_write_all(fd, argv[2], strlen(argv[2])) != 0) {
         (void)fprintf(stderr, "stage6-journal-record: write: %s\n",
                       strerror(errno));
         (void)close(fd);

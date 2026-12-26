@@ -3700,15 +3700,16 @@ one and mark the old one `Superseded by D-NNN`.
 ## D-266 — Shared code has one place, packages come as source and binary, the compiler is one package (amends D-219, D-258, D-261)
 
 - **Date:** 2026-12-25 · **Status:** decided by the owners. What is marked *proposed* is the agent's
-  and is for review. Nothing of it is implemented yet.
+  and is for review. Of it only item 2 is implemented so far, in all
+  programs but not yet in those that are only tests.
 - **Problem:** D-258 left open who owns the code that several programs compile in, and D-261 which
   compiler makes the package of a library and what the package of `sloptls` holds.
 - **Choice, shared code:**
   1. The same code is never in two places, because every fix would have to be made in each of
      them. This comes before every other rule of the split. It also counts for small functions
-     that are written out several times today: twelve private "write everything" functions, the
-     rule for a valid account name in four files, and the journal protocol in `slopuser/auth.c`
-     and `journal-record.c`.
+     that are written out several times today: "write everything" in twelve private functions
+     and seven loops, the rule for a valid account name in four files, and the journal protocol
+     in `slopuser/auth.c` and `journal-record.c`.
   2. "Write everything" (`slop_write_all`) goes into `sloplibc`, before `sdk-2` is published.
   3. The program that listens owns a protocol and publishes it as one header: `slopinit` the
      control of services, `sloplogd` the journal. The others pin it.

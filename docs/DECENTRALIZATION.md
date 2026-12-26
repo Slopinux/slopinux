@@ -87,10 +87,10 @@ the one place where the source is changed, also if there is already a copy elsew
 | `sloplibc` | library, `start.o`, headers, Rust interface | `sloplibc/` | here | nothing | every program, SDK, `slopcc`'s package | prepared (D-260); [D-261](DECISIONS.md) has the order in which `slopcc` starts to use its package ([#523](https://github.com/Slopinux/slopinux/issues/523)) |
 | `slopcrypto` | library, header, Rust interface | `slopcrypto/` | here | nothing | `sloptls`, `spam`, the account programs, SDK | prepared (D-263) |
 | `slopnet` | program | `slopnet/` | here | nothing | images, SDK | prepared |
-| `slopinit` | program | `slopinit/` | here | `slopctl`: `util.c`, `control.h`; `sloplogd`: `protocol.h` | images, SDK | not prepared |
+| `slopinit` | program | `slopinit/` | here | `slopctl`: `control.h`; `sloplogd`: `protocol.h` | images, SDK | not prepared |
 | `slopctl` | program | `slopinit/` | here | see `slopinit` | images, SDK | not prepared |
 | `sloplogd` | program | `sloplog/` | here | `slopinit`, `sloplog`: `protocol.h` | images, SDK | not prepared |
-| `sloplog` | program | `sloplog/` | here | `sloplogd`: `protocol.h`; `slopinit`: `util.c` | images | not prepared |
+| `sloplog` | program | `sloplog/` | here | `sloplogd`: `protocol.h` | images | not prepared |
 | `slopauth` | library: checking passwords and changing accounts (D-266) | `slopuser/`: `auth.c`, `db.c`, `attempts.c`, `login-policy.c` | here | nothing | the five account programs | not written |
 | `getty`, `login`, `login-verify`, `passwd`, `slopuser` | one program each | `slopuser/` | here | each other: the files that become `slopauth` | images; `slopgfx` starts `login-verify` | not prepared |
 | `stage10-firstboot` | program, `/init` of a fresh disk | `stage10-firstboot/` | here | nothing; starts `slopuser` and `passwd` | disk | prepared (D-264) |
@@ -114,9 +114,8 @@ gets its repository when it becomes a package.
    from files here. The work can be prepared side by side with item 1. Both are prepared, and
    neither needs a release of the other for a changed function of `slopcrypto` (D-263).
 3. **`slopnet`**, which shares no code. It is prepared.
-4. **`sloplogd`, `sloplog`, `slopinit`, `slopctl`**, after `slop_write_all` is in `sloplibc`, which
-   comes before the SDK of item 1 is published, and after `sloplogd` and `slopinit` have a header
-   each for their protocol (D-266).
+4. **`sloplogd`, `sloplog`, `slopinit`, `slopctl`**, after `sloplogd` and `slopinit` have a header
+   each for their protocol (D-266). `slop_write_all`, which they all use, is in `sloplibc`.
 5. **`slopauth`, then the account programs**, after their shared code is that library. They check
    passwords, so each step needs a review of its own.
 6. **`stage10-firstboot` and `stage10-install`, then `stage6-journal-record` and

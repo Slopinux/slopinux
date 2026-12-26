@@ -5,6 +5,7 @@
 #include <ctype.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <slopio.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -164,8 +165,6 @@ int cmd_cat(int argc, char **argv)
         }
         for (;;) {
             ssize_t got = read(fd, buffer, sizeof buffer);
-            size_t done = 0;
-            int write_failed = 0;
 
             if (got == 0)
                 break;
@@ -176,22 +175,7 @@ int cmd_cat(int argc, char **argv)
                 result = 1;
                 break;
             }
-            while (done < (size_t)got) {
-                ssize_t written = write(1, buffer + done, (size_t)got - done);
-
-                if (written < 0) {
-                    if (errno == EINTR)
-                        continue;
-                    write_failed = 1;
-                    break;
-                }
-                if (written == 0) {
-                    write_failed = 1;
-                    break;
-                }
-                done += (size_t)written;
-            }
-            if (write_failed) {
+            if (slop_write_all(1, buffer, (size_t)got) != 0) {
                 box_write_error();
                 result = 1;
                 break;

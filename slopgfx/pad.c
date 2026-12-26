@@ -2,6 +2,7 @@
  * editor and clipboard; only that line and its number cross the client IPC. */
 #include <errno.h>
 #include <fcntl.h>
+#include <slopio.h>
 #include <stdio.h>
 #include <string.h>
 #include <unistd.h>
@@ -145,16 +146,7 @@ void pad_save(struct pad *p, const char *dir)
             bytes[n++] = c < 128 ? c : 0x80 | (c&63);
         }
         bytes[n++] = '\n';
-        for (size_t at = 0; at < n;) {
-            ssize_t wrote = write(fd, bytes+at, n-at);
-            if (wrote < 0 && errno == EINTR)
-                continue;
-            if (wrote <= 0) {
-                failed = 1;
-                break;
-            }
-            at += (size_t)wrote;
-        }
+        failed = slop_write_all(fd, bytes, n) != 0;
     }
     if (close(fd) || failed) {
         if (unlink(name))

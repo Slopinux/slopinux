@@ -17,6 +17,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <signal.h>
+#include <slopio.h>
 #include <slopuserdb.h>
 #include <stddef.h>
 #include <stdio.h>
@@ -222,20 +223,6 @@ fail:
     return -1;
 }
 
-static int write_all(int fd, const char *data, size_t length)
-{
-    size_t done = 0;
-
-    while (done < length) {
-        ssize_t written = write(fd, data + done, length - done);
-
-        if (written <= 0)
-            return -1;
-        done += (size_t)written;
-    }
-    return 0;
-}
-
 #if defined(SLOPUSER_TEST) || defined(SLOPPASSWD_TEST)
 /*
  * Test builds only (D-083): SLOPUSER_TEST_KILL_AT=STEP sends this process SIGKILL,
@@ -421,7 +408,7 @@ static int stage_file(const char *path, const char *data, size_t length, mode_t 
     if (fd < 0)
         return -1;
     if (fchown(fd, owner, group) != 0 || fchmod(fd, mode) != 0 ||
-        write_all(fd, data, length) != 0 || fsync(fd) != 0) {
+        slop_write_all(fd, data, length) != 0 || fsync(fd) != 0) {
         int saved = errno;
 
         (void)close(fd);

@@ -6,6 +6,7 @@
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <slopio.h>
 #include <stdarg.h>
 #include <stdlib.h>
 #include <string.h>
@@ -509,23 +510,9 @@ int box_copy_file(const char *source, const char *destination, int preserve)
         ssize_t got;
 
         while ((got = read(input, buffer, sizeof buffer)) > 0) {
-            ssize_t written = 0;
-
-            while (written < got) {
-                ssize_t n = write(output, buffer + written,
-                                  (size_t)(got - written));
-
-                if (n < 0) {
-                    if (errno == EINTR)
-                        continue;
-                    box_perror(destination);
-                    goto done;
-                }
-                if (n == 0) {
-                    box_error("%s: short write", destination);
-                    goto done;
-                }
-                written += n;
+            if (slop_write_all(output, buffer, (size_t)got) != 0) {
+                box_perror(destination);
+                goto done;
             }
         }
         if (got < 0) {

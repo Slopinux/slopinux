@@ -9,6 +9,7 @@
 
 #include <errno.h>
 #include <fcntl.h>
+#include <slopio.h>
 #include <stdio.h>
 #include <string.h>
 #include <sys/stat.h>
@@ -20,24 +21,6 @@
 #define TMP_PATH_MAX 256
 /* The comment line and more nameserver lines than any caller has (3). */
 #define TEXT_MAX 512
-
-/* Write all of buf, going on after EINTR and short writes. 0 or a negative errno. */
-static int write_all(int fd, const char *buf, size_t len)
-{
-    while (len > 0) {
-        ssize_t n = write(fd, buf, len);
-
-        if (n < 0 && errno == EINTR)
-            continue;
-        if (n < 0)
-            return -errno;
-        if (n == 0)
-            return -EIO;
-        buf += n;
-        len -= (size_t)n;
-    }
-    return 0;
-}
 
 /* slopnet.h. A name without a slash is in "."; "/x" keeps its slash as "/". */
 int net_resolv_dir(const char *path, char *dir, size_t size)
@@ -108,7 +91,7 @@ int net_write_resolv_file(const char *path, const struct slop_addr *ns, int coun
     if (fd < 0)
         return -errno;
     /* A stricter umask must not hide the file from ordinary users either. */
-    ret = fchmod(fd, 0644) < 0 ? -errno : write_all(fd, buf, len);
+    ret = fchmod(fd, 0644) < 0 || slop_write_all(fd, buf, len) < 0 ? -errno : 0;
     /* On disk before the rename: a crash must not leave an empty resolv.conf. */
     if (ret == 0 && fsync(fd) < 0)
         ret = -errno;

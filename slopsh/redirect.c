@@ -2,6 +2,7 @@
 
 #include <errno.h>
 #include <fcntl.h>
+#include <slopio.h>
 #include <stdio.h>
 #include <string.h>
 #include <sys/mman.h>
@@ -50,13 +51,7 @@ static void report_restore_error(int diagnostic_fd, int fd, int error, int fatal
         : "slopsh: restore fd %d: %s\n", fd, strerror(error));
     if (length <= 0 || (size_t)length >= sizeof message)
         return;
-    for (size_t offset = 0; offset < (size_t)length;) {
-        ssize_t written = write(diagnostic_fd, message + offset, (size_t)length - offset);
-        if (written > 0)
-            offset += (size_t)written;
-        else if (written == 0 || errno != EINTR)
-            break;
-    }
+    (void)slop_write_all(diagnostic_fd, message, (size_t)length);
 }
 
 /* Keeps the new descriptors: only the backups are closed. */
@@ -176,19 +171,8 @@ static int redirect_heredoc(const struct sh_redirect *redirect, const char *body
     int memory = sh_move_fd(fd, SH_FD_MAX + 1);
     if (memory < 0)
         return -1;
-    for (size_t offset = 0; offset < length;) {
-        ssize_t written = write(memory, body + offset, length - offset);
-        if (written < 0 && errno == EINTR)
-            continue;
-        if (written <= 0) {
-            int error = written < 0 ? errno : EIO;
-            (void)sh_close(memory);
-            errno = error;
-            return -1;
-        }
-        offset += (size_t)written;
-    }
-    int result = lseek(memory, 0, SEEK_SET) < 0 ? -1 : sh_dup(memory, redirect->fd);
+    int result = slop_write_all(memory, body, length) < 0 || lseek(memory, 0, SEEK_SET) < 0
+        ? -1 : sh_dup(memory, redirect->fd);
     int error = errno;
     if (sh_close(memory) < 0 && result >= 0)
         return -1;

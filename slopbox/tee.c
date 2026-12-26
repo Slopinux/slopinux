@@ -7,6 +7,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <signal.h>
+#include <slopio.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -18,26 +19,6 @@ struct tee_output {
     int fd;
     const char *name;
 };
-
-static int write_all(int fd, const char *data, size_t length)
-{
-    while (length > 0) {
-        ssize_t written = write(fd, data, length);
-
-        if (written < 0) {
-            if (errno == EINTR)
-                continue;
-            return -1;
-        }
-        if (written == 0) {
-            errno = EIO;
-            return -1;
-        }
-        data += written;
-        length -= (size_t)written;
-    }
-    return 0;
-}
 
 int cmd_tee(int argc, char **argv)
 {
@@ -111,7 +92,7 @@ int cmd_tee(int argc, char **argv)
         if (got == 0)
             break;
         if (!stdout_failed &&
-            write_all(1, buffer, (size_t)got) != 0) {
+            slop_write_all(1, buffer, (size_t)got) != 0) {
             box_error("standard output: write error: %s", strerror(errno));
             stdout_failed = 1;
             result = 1;
@@ -119,7 +100,7 @@ int cmd_tee(int argc, char **argv)
         for (int i = 0; i < count; i++) {
             if (outputs[i].fd < 0)
                 continue;
-            if (write_all(outputs[i].fd, buffer, (size_t)got) != 0) {
+            if (slop_write_all(outputs[i].fd, buffer, (size_t)got) != 0) {
                 int saved = errno;
 
                 (void)close(outputs[i].fd);
