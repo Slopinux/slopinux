@@ -4018,7 +4018,8 @@ one and mark the old one `Superseded by D-NNN`.
 
 ## D-277 — Which `slopcc` the recipes of the components ask for (amends D-261)
 
-- **Date:** 2026-12-26 · **Status:** proposed for review.
+- **Date:** 2026-12-26 · **Status:** approved by ZBager, with both consequences: `slopcc`
+  0.1.2 is published before the twelve programs, and a 0.1 version stays in the channel after 0.2.0.
 - **Problem:** the recipes asked for any `slopcc`. The published 0.1.1 has no `slopio.h` and no
   `slop_write_all`, so `slopbox`, `slopsh`, `slopnet`, `slopgfx`, `stage6-crash-writer` and
   `stage6-journal-record` failed in the compiler
