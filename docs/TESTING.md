@@ -424,7 +424,10 @@ the file of the component it tests.
   other one of the two libraries. `slopas` is built with such a lock too, from exactly the files of
   its archive, and so is a release of `sloptls`.
   What is the same for every component is tested with `slopfetch` only: all of `make check`, a
-  made-up history with merges and renames, one with the same change on two branches, and what
+  made-up history with merges and renames, one with the same change on two branches, a repository
+  written again with `--published` after a copied file left the list (#531: both branches must
+  contain the published ones and keep changes made only there; a change in the published `main` and
+  a conflict must be refused), and what
   must fail: each path left out of the list or in two, a UBSan program that `settings.mk` does not
   name, a release with the SDK's test or source part or with another `BUILD`, a shallow clone, a
   broken download, a changed archive, and a wrong SDK, version, commit or output directory. As root it

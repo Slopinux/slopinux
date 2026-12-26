@@ -373,17 +373,14 @@ build on its own.
 
    Both branches can be pushed before steps 1 and 2, but then CI there fails until a commit
    puts the published SDK into `sdk.lock` and a commit of `main` into
-   `.github/workflows/ci.yml`. If the component's files changed here in between, run the script
-   again with a new directory. Its `main` then usually has only additional commits. Push it only if
-   this succeeds, never with force, and merge it into the pull request:
+   `.github/workflows/ci.yml`.
 
-   ```sh
-   git fetch https://github.com/Slopinux/NAME.git main
-   git merge-base --is-ancestor FETCH_HEAD main
-   ```
-
-   If it fails, commit the changes there by hand instead. The same goes for the second branch if
-   it was pushed before: write what changed as a new commit on it.
+   If the repository has these branches already, run the script again with a new directory and
+   `--published https://github.com/Slopinux/NAME.git`, and push both branches as above, never with
+   force. They then contain the published ones, also if the history written now does not (D-262).
+   Changes made only in the pull request there stay. The script stops if the published `main` has
+   changes that were not made here, or if the pull request and the new files changed the same lines.
+   Look at these changes and merge them there by hand.
 
    Before the next step, compare the moved files with those of `COMMIT`, and require a new CI run
    with exactly the published SDK. `slophello`'s pull request still names `sdk-1`. The shared files

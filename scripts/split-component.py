@@ -3,7 +3,8 @@
 
 usage, in this repository:
   split-component.py COMPONENT OUT --sdk-url URL --sdk-sha256 SUM --workflow COMMIT
-                     [--library URL SUM]... [--commit COMMIT] [--allow-shallow]
+                     [--library URL SUM]... [--commit COMMIT] [--published REPOSITORY]
+                     [--allow-shallow]
 
 OUT is a new directory. It becomes a Git repository with two branches:
 
@@ -37,16 +38,22 @@ The paths stay the same there. Every file with the component's name in its path 
 of the lists, and no listed path may be, or be below, one of another list. So each is written in
 one way only: no `./`, `..` or slash at the end. split-test.py uses the other keys.
 
-The same arguments and commits give the same two commit IDs. A later --commit usually only adds
-commits to main. But if a merge since then brought a change that was here already, main can have
-the other one of the two commits and no longer contain the earlier main. So before a push to a
-repository that has a main, this must succeed, and it must never be forced:
+The same arguments and commits give the same two commit IDs. But a later --commit can give a main
+that does not contain the earlier one: the lists of split.toml count for the whole history, and
+after some merges Git lists another one of two equal changes. So if the repository exists already,
+name it with --published, as an address or a directory. Then both branches contain the published
+ones, and a push never has to be forced:
 
-  git -C OUT fetch URL main && git -C OUT merge-base --is-ancestor FETCH_HEAD main
+  main                 as above if that contains the published main. If not, one commit on top of
+                       the published main, with everything that changed here since then. The script
+                       refuses if the published main has a change that was not made here
+  build/slopinux-sdk   the published one, with the difference between what this script wrote then
+                       and what it writes now. So changes made only there stay, and the script
+                       refuses if both changed the same lines
 
-The script reads no file that is not committed, uses no network, changes nothing here and
-pushes nothing. It refuses a shallow clone, which would give a history that is cut off;
---allow-shallow is for tests in CI, which has no other.
+The script reads no file that is not committed, uses the network only for --published, changes
+nothing here and pushes nothing. It refuses a shallow clone, which would give a history that is
+cut off; --allow-shallow is for tests in CI, which has no other.
 """
 import argparse
 import os
@@ -60,6 +67,13 @@ import tomllib
 SHARED = "scripts/component-repository"
 BRANCH = "build/slopinux-sdk"
 WORKFLOW = ".github/workflows/component.yml"
+PUBLISHED = "refs/published"
+# How the message of the commit on top names the commit here that main was written from. Before
+# there was --published, two merges were made by hand. They name none.
+EXPORTED = re.compile(r"\nup to ([0-9a-f]{40})\.\n"
+                      r"scripts/split-component\.py wrote it and this commit")
+BY_HAND = ("\nThe files are those that scripts/split-component.py in Slopinux/slopinux writes "
+           "for this main.")
 WEB = "https://github.com/Slopinux/slopinux/blob/main/"
 SLOPINUX = "https://github.com/Slopinux/slopinux.git"
 SDK_URL = re.compile(r"https://\S+/slopinux-sdk-([1-9][0-9]*)\.tar\.gz")
@@ -86,6 +100,12 @@ def git(directory, *args, env=None):
     if result.returncode != 0:
         refuse(f"git {args[0]} failed: {result.stderr}")
     return result.stdout
+
+
+def contains(repository, commit, earlier):
+    """Whether commit contains the earlier one. No if the repository does not have that."""
+    return subprocess.run(["git", "-C", repository, "merge-base", "--is-ancestor", earlier, commit],
+                          env=ENV, capture_output=True).returncode == 0
 
 
 def files(repository, commit, *paths):
@@ -156,6 +176,88 @@ def history(source, commit, paths, out):
         refuse("the copied history does not end with the files of the commit")
 
 
+def last_change(source, commit, *paths):
+    """The last change to the paths here: author and date as an environment, and the credit."""
+    name, mail, date, credit = git(
+        source, "log", "-1", "--format=%an%x00%ae%x00%aI%x00%(trailers:key=Co-Authored-By)",
+        commit, "--", *paths).split("\0")
+    return {f"GIT_{who}_{what}": value for who in ("AUTHOR", "COMMITTER")
+            for what, value in (("NAME", name), ("EMAIL", mail), ("DATE", date))}, credit
+
+
+def last_export(out):
+    """The newest commit of the published branch whose files this script wrote, and the commit here
+    that they are from. What came after it was changed there."""
+    tip = f"{PUBLISHED}/{BRANCH}"
+    for line in git(out, "rev-list", "--first-parent", "--parents", tip,
+                    f"^{PUBLISHED}/main").splitlines():
+        commit, *parents = line.split()
+        for found in (*parents[1:], commit):  # a refresh merges what the script wrote
+            message = git(out, "show", "--no-patch", "--format=%B", found)
+            if named := EXPORTED.search(message):
+                return found, named[1]
+            if BY_HAND in message:
+                return found, None
+    refuse(f"the published {BRANCH} has no commit that this script wrote on top of main")
+
+
+def follow_main(source, commit, component, paths, out, previous):
+    """Let main contain the published one, with one commit on top of that if it does not yet."""
+    published = f"{PUBLISHED}/main"
+    if contains(out, "main", published):
+        return
+    if previous is None or not contains(source, commit, previous):
+        refuse("the published main is not in the new one, and it was written from "
+               f"{previous or 'a commit that nothing names'}, which {commit} does not contain")
+    lists = settings(source, previous, component)
+    old = lists["moves"] + lists["copies"]
+    then, there, now = files(source, previous, *old), files(out, published), files(out, "main")
+    changed = sorted(path for path in then.keys() | there.keys()
+                     if then.get(path) != there.get(path))
+    if changed:
+        refuse(f"the published main has changes that were not made here: {', '.join(changed)}")
+    if there == now:
+        git(out, "update-ref", "refs/heads/main", published)
+        return
+    both = sorted({*old, *paths})
+    changes = git(source, "log", "--no-merges", "--reverse", "--abbrev=12", "--format=- %h %s",
+                  f"{previous}..{commit}", "--", *both)
+    gone = "".join(f"- {path}\n" for path in sorted(there.keys() - now.keys()))
+    env, credit = last_change(source, commit, *both)
+    message = (f"{component}: follow Slopinux/slopinux\n\n"
+               f"The history that scripts/split-component.py writes there for\n{commit}\n"
+               "does not contain this one. So this commit has all changes since\n"
+               f"{previous} at once:\n\n{changes}"
+               + (f"\nThese files are no longer here:\n\n{gone}" if gone else "")
+               + f"\n{credit}").rstrip()
+    git(out, "update-ref", "refs/heads/main",
+        git(out, "commit-tree", "main^{tree}", "-p", published, "-m", message, env=env).strip())
+
+
+def follow_branch(source, commit, component, out, export):
+    """Merge what the script wrote now into the published branch."""
+    published = f"{PUBLISHED}/{BRANCH}"
+    if files(out, export) == files(out, BRANCH) and contains(out, published, "main"):
+        git(out, "checkout", "--quiet", "-B", BRANCH, published)
+        return
+    merged = subprocess.run(
+        ["git", "-C", out, "merge-tree", "--write-tree", "--name-only", "--no-messages",
+         f"--merge-base={export}", published, BRANCH], env=ENV, text=True, capture_output=True)
+    if merged.returncode not in (0, 1):
+        refuse(f"git merge-tree failed: {merged.stderr}")
+    tree, *conflicts = merged.stdout.split("\n")
+    if merged.returncode:
+        refuse(f"the published {BRANCH} has other changes in {', '.join(filter(None, conflicts))}: "
+               "merge there by hand")
+    env, credit = last_change(source, commit, f"{component}/repository", SHARED)
+    message = (f"{component}: take the new files from Slopinux/slopinux\n\n"
+               "Merges what scripts/split-component.py writes now. Changes made only here stay."
+               f"\n\n{credit}").rstrip()
+    git(out, "checkout", "--quiet", "-B", BRANCH,
+        git(out, "commit-tree", tree, "-p", published, "-p", BRANCH, "-m", message,
+            env=env).strip())
+
+
 def edit(path, change):
     text = path.read_text(encoding="utf-8")
     if change(text) != text:
@@ -205,9 +307,7 @@ def own_files(source, commit, component, out, locks, generated, workflow):
         edit(document, lambda text: LINK.sub(link, text))
 
     # The author, date and model credit are those of the last change to these files here.
-    name, mail, date, credit = git(
-        source, "log", "-1", "--format=%an%x00%ae%x00%aI%x00%(trailers:key=Co-Authored-By)",
-        commit, "--", f"{component}/repository", SHARED).split("\0")
+    env, credit = last_change(source, commit, f"{component}/repository", SHARED)
     pinned = " and ".join(["the SDK", *sorted(locks.keys() - {"sdk"})])
     git(out, "add", "--all")
     git(out, "commit", "--quiet", "--message",
@@ -217,9 +317,7 @@ def own_files(source, commit, component, out, locks, generated, workflow):
         f"scripts/split-component.py wrote it and this commit, which moves the files of\n"
         f"{component}/repository/ to the top, adds those that every component's repository has,\n"
         f"pins {pinned} and the shared CI, and turns links to documents that stayed there into web\n"
-        f"addresses.\n\n{credit}".rstrip(),
-        env={f"GIT_{who}_{what}": value for who in ("AUTHOR", "COMMITTER")
-             for what, value in (("NAME", name), ("EMAIL", mail), ("DATE", date))})
+        f"addresses.\n\n{credit}".rstrip(), env=env)
 
 
 def main():
@@ -234,6 +332,8 @@ def main():
     parser.add_argument("--workflow", required=True, metavar="COMMIT",
                         help=f"full ID of a commit on main of Slopinux/slopinux with {WORKFLOW}")
     parser.add_argument("--commit", default="HEAD", help="the last commit to take (HEAD)")
+    parser.add_argument("--published", metavar="REPOSITORY",
+                        help="the component's repository, if it has these branches already")
     parser.add_argument("--allow-shallow", action="store_true",
                         help="take a history that is cut off, only for tests")
     args = parser.parse_args()
@@ -269,11 +369,24 @@ def main():
         refuse(f"--workflow is not the full ID of a commit with {WORKFLOW}")
 
     history(source, commit, paths, out)
+    if args.published:
+        published = os.path.abspath(args.published) if os.path.isdir(args.published) \
+            else args.published
+        git(out, "fetch", "--quiet", "--no-tags", "--", published,
+            *(f"refs/heads/{name}:{PUBLISHED}/{name}" for name in ("main", BRANCH)))
+        export, previous = last_export(out)
+        follow_main(source, commit, args.component, paths, out, previous)
     own_files(source, commit, args.component, out, locks, generated, args.workflow)
+    if args.published:
+        follow_branch(source, commit, args.component, out, export)
+        for name in ("main", BRANCH):
+            if not contains(out, name, f"{PUBLISHED}/{name}"):
+                refuse(f"{name} does not contain the published one")
+            git(out, "update-ref", "-d", f"{PUBLISHED}/{name}")
     count = git(out, "rev-list", "--count", "main").strip()
     print(f"split-component.py: {out} has the history of {args.component} ({count} commits) as\n"
           f"main {git(out, 'rev-parse', 'main').strip()}\n"
-          f"and one commit on top as\n"
+          f"and, on top, as\n"
           f"{BRANCH} {git(out, 'rev-parse', BRANCH).strip()}\n"
           f"These files also stay here: {', '.join(lists['copies'])}\n"
           "Nothing was pushed.")
