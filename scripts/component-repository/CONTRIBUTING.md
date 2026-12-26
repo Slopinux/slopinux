@@ -22,7 +22,10 @@ CI is `component.yml` of `Slopinux/slopinux`, pinned to a commit. It runs the th
 in the container that built the SDK. Another compiler can give a working program with
 different bytes.
 
-To use another SDK, change the SHA-256 and the URL in `sdk.lock` and run `make clean`.
+To use another SDK, change the SHA-256 and the URL in `sdk.lock` and run `make clean`. Another
+`NAME.lock` pins the source of the library `NAME` in the same way, and make unpacks it to
+`NAME/`: change the lock and delete that directory. make refuses a directory that
+was edited.
 
 ## Release
 

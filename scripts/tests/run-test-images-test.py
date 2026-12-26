@@ -82,7 +82,7 @@ def step_deadline(name, seconds):
 # apart from the twin's: 4 times the slowest TCG time of each build, rounded up (measured
 # times in docs/slopcc/README.md §17). {suite: {variable: (the twin's text, the suite's)}},
 # None where a rule passes none and the script's default holds.
-MAKE_TIMEOUT = '"$(TIMEOUT)"'  # the Makefile's default, 60 s
+MAKE_TIMEOUT = '"$(TIMEOUT)"'  # toolchain.mk's default, 60 s
 TWIN_DEADLINES = {
     "run-test-libc-slopcc": {"TIMEOUT": (MAKE_TIMEOUT, suite_deadline(90))},
     "run-test-libc-slopcc-debug": {"TIMEOUT": (MAKE_TIMEOUT, suite_deadline(870))},
@@ -110,7 +110,7 @@ TWIN_DEADLINES = {
 }
 
 # What holds where the twin passes no deadline of its own: (file, line).
-DEFAULT_DEADLINES = [("Makefile", "TIMEOUT ?= 60")] + [
+DEFAULT_DEADLINES = [("scripts/toolchain.mk", "TIMEOUT ?= 60")] + [
     (f"scripts/tests/{suite}-test.py",
      f'{name} = float(os.environ.get("{name}") or "25")')
     for suite in ("login-console", "stage6-system")

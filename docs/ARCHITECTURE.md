@@ -753,7 +753,7 @@ what the SDK does not cover.
 
 A component's own repository pins the archive in `sdk.lock` and calls the reusable workflow
 `.github/workflows/component.yml`, which runs `make check`, `make run-tests` and `make
-release` there (D-242). These targets are the same for all components, in the SDK's
+release` there (D-242). A `NAME.lock` pins the source of a library the same way (D-254). These targets are the same for all components, in the SDK's
 `component.mk`; the repository's `settings.mk` has what differs (D-249).
 
 `scripts/split-component.py` writes such a repository from this one, with the history of the

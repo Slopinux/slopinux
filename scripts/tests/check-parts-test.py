@@ -5,8 +5,10 @@ CI runs `make check-rest` and `make check-slopcc-opt` instead of `make check`. F
 database: together the two have exactly the prerequisites of check, none twice; neither
 half starts a suite of the other through a prerequisite; and the suites that need a quiet
 machine keep their place after .WAIT, without a split test, which builds, beside them. From
-.github/workflows/ci.yml: each half has a job as the ordinary user and one as root. `make run-tests-media` runs every suite that boots
-a medium through UEFI and has a job as the ordinary user, which requires KVM. The test then
+.github/workflows/ci.yml: each half has a job as the ordinary user and one as root. `make
+run-tests-media` runs every suite that boots a medium through UEFI and has a job as the
+ordinary user, which requires KVM. The Makefiles may not use a variable before it is defined:
+a target added to a list that way is nothing, and is silently never made (#495). The test then
 breaks each rule itself and must notice it.
 
 Usage: check-parts-test.py MAKE
@@ -22,6 +24,8 @@ ROOT = Path(__file__).resolve().parents[2]
 REST, OPT, MEDIA = "check-rest", "check-slopcc-opt", "run-tests-media"
 JOBS = ((REST, "slop"), (REST, "root"), (OPT, "slop"), (OPT, "root"), (MEDIA, "slop"))
 MEDIA_SUITES = {"run-test-stage10", "run-test-live", "run-test-locked-media"}
+# Variables that only the user sets.
+OPTIONAL = ("ALLOW_UNPINNED_SLOPBOOT",)
 # How the step that runs a target makes KVM a must for the QEMU suites: the accelerator, for
 # which targets it applies, and how it reaches make.
 ACCEL = (
@@ -32,15 +36,22 @@ ACCEL = (
 )
 
 
-def database(make):
-    text = subprocess.run(
-        [make, "--no-print-directory", "-pq", "-f", "Makefile", ".check-parts-probe"],
+def database(make, *options):
+    """The rules make reads, and its warnings about variables that are not defined."""
+    result = subprocess.run(
+        [make, "--no-print-directory", "--warn-undefined-variables", *options, "-pq", "-f",
+         "Makefile", ".check-parts-probe"],
         cwd=ROOT, env=dict(os.environ, LC_ALL="C"), capture_output=True, text=True,
-        check=False).stdout
+        check=False)
+    text = result.stdout
+    # Numbers are arguments that a macro is called without.
+    undefined = [line for line in result.stderr.splitlines()
+                 if re.search(r"undefined variable '(?!\d+')", line)
+                 and not any(f"'{name}'" in line for name in OPTIONAL)]
     rules = {}
     for name, prereqs in re.findall(r"^([^\s#:=]+):(?![:=])([^=\n]*)$", text, re.M):
         rules.setdefault(name, []).extend(prereqs.split("|")[0].split())
-    return rules
+    return rules, undefined
 
 
 def closure(name, rules):
@@ -125,9 +136,11 @@ def self_test(rules, workflow):
 def main():
     if len(sys.argv) != 2:
         sys.exit("usage: check-parts-test.py MAKE")
-    rules = database(sys.argv[1])
+    rules, undefined = database(sys.argv[1])
     workflow = (ROOT / ".github" / "workflows" / "ci.yml").read_text()
-    problems = check(rules, workflow) or self_test(rules, workflow)
+    problems = undefined + check(rules, workflow) or self_test(rules, workflow)
+    if not database(sys.argv[1], "--eval=PROBE := $(NOT_YET_DEFINED)")[1]:
+        problems.append("not noticed: a variable used before it is defined")
     for p in problems:
         print("check-parts-test: FAIL: " + p)
     if problems:

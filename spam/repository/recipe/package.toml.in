@@ -1,0 +1,14 @@
+# The package of spam. It has no recipe: spam is written in Rust, and Slopinux has no Rust
+# compiler. The sources of a version are at its tag in Slopinux/spam.
+[package]
+name = "spam"
+version = "@VERSION@"
+description = "Package manager"
+license = "MIT"
+maintainer = "The Slopinux contributors"
+architecture = ["x86_64"]
+
+[dependencies]
+runtime = []
+build = []
+optional = []

@@ -91,7 +91,7 @@ def main() -> int:
     })
     env.setdefault("LABEL", "QEMU boot (spam-http)")
     try:
-        status = subprocess.run(["sh", str(ROOT / "scripts" / "run-qemu.sh"), "test"], env=env).returncode
+        status = subprocess.run(["sh", os.environ["RUN_QEMU"], "test"], env=env).returncode
     finally:
         server.stop()
     paths = server.paths()

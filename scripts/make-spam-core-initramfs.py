@@ -18,5 +18,5 @@ for name, destination in [("spam-core-selftest", "init"), ("spam", "bin/spam"), 
                           ("slopsh", "bin/slopsh")]:
     shutil.copyfile(build / "bin" / name, work / destination)
     (work / destination).chmod(0o755)
-subprocess.run([sys.executable, root / "scripts/mkcpio.py", work,
+subprocess.run([sys.executable, os.environ.get("MKCPIO", root / "scripts/mkcpio.py"), work,
                 build / "spam-core-initramfs.cpio", "--device", "dev/console:0600:5:1"], check=True)

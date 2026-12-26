@@ -2,6 +2,7 @@
 # Build a reproducible newc initramfs with one file: /init.
 #
 # Usage: make-initramfs.sh <binary> <archive> <rootfs-workdir>
+# MKCPIO is the archive writer if it is not the one beside this script.
 # SOURCE_DATE_EPOCH (default 0) fixes every mtime before packing.
 set -eu
 
@@ -55,6 +56,6 @@ chmod 0755 "$rootfs" "$rootfs/init"
 # reproducible for humans and for the writer's own tests.
 find "$rootfs" -exec touch -d "@${SOURCE_DATE_EPOCH:-0}" {} +
 
-$python "$root/scripts/mkcpio.py" "$rootfs" "$work"
+$python "${MKCPIO:-$root/scripts/mkcpio.py}" "$rootfs" "$work"
 mv "$work" "$archive"
 trap - 0

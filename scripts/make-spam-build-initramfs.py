@@ -172,6 +172,6 @@ script = "./build.sh"
     if name == "hello":
         (recipe / "patches").mkdir(mode=0o755)
         (recipe / "patches" / "fix.patch").write_text(PATCH)
-subprocess.run([sys.executable, root / "scripts/mkcpio.py", work,
+subprocess.run([sys.executable, os.environ.get("MKCPIO", root / "scripts/mkcpio.py"), work,
                 build / f"{image}-initramfs.cpio", "--device", "dev/console:0600:5:1"],
                check=True)

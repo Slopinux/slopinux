@@ -5,7 +5,8 @@
 #
 #   RELEASE_VERSION   the version, MAJOR.MINOR.PATCH
 #   RELEASE_PROGRAMS  the programs of build/bin that the package has in its bin/
-#   RELEASE_SOURCES   the files that the recipe builds them from
+#   RELEASE_SOURCES   the files that the recipe builds them from; none for a program that
+#                     cannot be built on Slopinux: the package then has no recipe
 #   UBSAN_PROGRAMS    the UBSan builds in build/bin, if any: at least all that are named *-ubsan
 #
 # or, for a library, instead of RELEASE_PROGRAMS (D-254):
@@ -15,6 +16,10 @@
 #                     library.mk
 #
 # and adds the boot tests and what else the component needs only there.
+#
+# A component that links a library with its own repository has a NAME.lock, which pins the
+# source of the library NAME as sdk.lock pins the SDK (D-254). The Makefile unpacks it to NAME/,
+# and the library's variables and rule are read before the component's rules.
 
 .PHONY: all check run-tests release analyze clippy repro-check ubsan-check \
     sdk-parts-check
@@ -23,6 +28,7 @@ ALL_TARGETS    :=
 CHECK_TARGETS  :=
 QEMU_SUITES    :=
 UBSAN_PROGRAMS :=
+LIBRARIES      := $(filter-out sdk,$(basename $(wildcard *.lock)))
 include sdk/sdk.mk
 # A release takes its files from build/. With another BUILD the audit would read one program and the
 # package would get another, maybe an older one.
@@ -31,8 +37,8 @@ ifneq ($(abspath $(BUILD)),$(CURDIR)/build)
 $(error make release works only with $(CURDIR)/build, not with BUILD=$(BUILD))
 endif
 endif
-include $(COMPONENT)/vars.mk
-include $(COMPONENT)/rules.mk
+include $(LIBRARIES:%=%/vars.mk) $(COMPONENT)/vars.mk
+include $(LIBRARIES:%=%/library.mk) $(COMPONENT)/rules.mk
 include settings.mk
 
 all: $(ALL_TARGETS)
@@ -109,7 +115,7 @@ release: $(LIBDIR)/$(RELEASE_LIBRARY)
 	@cmp $(LIBDIR)/$(RELEASE_LIBRARY) $(TRIAL)/build/lib/$(RELEASE_LIBRARY)
 	@echo "release: the archive gives the same $(RELEASE_LIBRARY)"
 else
-RELEASE_FILES = --sources $(sort $(RELEASE_SOURCES)) \
+RELEASE_FILES = $(if $(RELEASE_SOURCES),--sources $(sort $(RELEASE_SOURCES))) \
                 --programs $(foreach program,$(RELEASE_PROGRAMS),bin/$(program)=build/bin/$(program))
 release: $(RELEASE_PROGRAMS:%=$(BUILD)/.audit-%) sdk-parts-check
 	$(CHECK_VERSION)

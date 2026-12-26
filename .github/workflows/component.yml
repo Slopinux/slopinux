@@ -40,7 +40,7 @@ jobs:
   test:
     name: check, run-tests and release
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 60
     container:
       image: archlinux:base-20261129.0.632636
       options: --init --device /dev/kvm

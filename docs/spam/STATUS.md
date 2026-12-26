@@ -143,11 +143,14 @@ Only verified facts, current state only: replace outdated text, do not add a log
 Stage 8 items #1 to #13 and the recipe work (#426 to #439) are merged. Start with
 [HANDOFF.md](HANDOFF.md) and [README.md](README.md).
 
-1. Questions recorded as waiting for the owners. Check the decision first, since some may
+1. Move to its own repository, directly after `sloptls`
+   ([the steps](../DECENTRALIZATION.md#moving-a-component), D-254). Before the source is removed
+   here, the build needs a pinned `spam` and `run-test-slopcc-package` must not link its library.
+2. Questions recorded as waiting for the owners. Check the decision first, since some may
    have been answered there: D-093 (confirm the relayed answers), D-114 round 4 (a)–(j),
    D-116 (removing a given-up release's versioned files), D-118 (170, 171, 175, 192),
    D-119 (alert wording, fix round 3), D-120 L–S, D-129, D-130, D-132 (twenty questions, the
    per-file limit first), D-133, D-134 (a)–(s) and seven review questions, D-135 (the two
    file formats first), D-136, D-138 and D-139.
-2. Measure `Targets::parse` and the repository commands on a 16,384-entry document
+3. Measure `Targets::parse` and the repository commands on a 16,384-entry document
    (see *Known issues*).

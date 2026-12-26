@@ -10,7 +10,7 @@ OUT/test/           only for test programs: the UBSan builds of both libraries a
 OUT/sloplibc/rust/  the source of the crate `sloplibc`, the Rust interface to both libraries
 OUT/source/sloplibc/  what libsloplibc.a and start.o are made from, with the build rules, for
                     slopcc, which compiles them itself (D-248)
-OUT/bin/spam        the package manager, which also runs on the build host
+OUT/bin/spam        the package manager SPAM (SDK_SPAM in the Makefile), which also runs on the build host
 OUT/image/base.cpio the test image (make-sdk-image.py)
 OUT/sdk.mk          the rules a component's Makefile includes
 OUT/component.mk    the main targets of a component's own repository (D-249)
@@ -29,7 +29,8 @@ import sys
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPTS = ("sdk.mk", "component.mk", "toolchain.mk", "build-step.sh", "elf-audit.py",
            "analyze.sh", "ubsan-check.sh",
-           "run-qemu.sh", "qemu-accel.sh", "kernel-version.py", "mkcpio.py", "release.py")
+           "run-qemu.sh", "qemu-accel.sh", "kernel-version.py", "kernel-module.py",
+           "mkcpio.py", "release.py")
 
 
 def main():

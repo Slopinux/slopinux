@@ -35,5 +35,5 @@ if network:
     for name in ["load-order", *order]:
         shutil.copyfile(kmods / name, modules / name)
         (modules / name).chmod(0o644)
-subprocess.run([sys.executable, root / "scripts/mkcpio.py", work,
+subprocess.run([sys.executable, os.environ.get("MKCPIO", root / "scripts/mkcpio.py"), work,
                 build / f"spam-{suite}-initramfs.cpio", "--device", "dev/console:0600:5:1"], check=True)

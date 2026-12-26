@@ -24,6 +24,6 @@ for name, destination in [("spam-sandbox-selftest", "init"), ("slopsh", "bin/slo
     (work / destination).chmod(0o755)
 for command in ["cat", "chmod", "cp", "echo", "env", "kill", "ln", "ls", "mkdir", "rm", "sleep"]:
     os.symlink("slopbox", work / "bin" / command)
-subprocess.run([sys.executable, root / "scripts/mkcpio.py", work,
+subprocess.run([sys.executable, os.environ.get("MKCPIO", root / "scripts/mkcpio.py"), work,
                 build / "spam-sandbox-initramfs.cpio", "--device", "dev/console:0600:5:1"],
                check=True)
