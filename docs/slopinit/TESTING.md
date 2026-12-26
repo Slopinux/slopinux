@@ -3,9 +3,21 @@
 Shared rules, deadlines and quality gates: [TESTING.md](../TESTING.md). Statements that cite
 STATUS.md for a result from before 2026-12-22 mean [STATUS-ARCHIVE.md](../STATUS-ARCHIVE.md).
 
-`slopinit-test-run` and `logfwd-test-run` test only the sources in `slopinit/`. `slopctl` has no test of
-its own: `tests/slopinit/selftest.c`, the program of the QEMU suites below, runs it with `slopinit`,
-`sloplogd` and `sloplog`.
+`slopinit-test-run`, `logfwd-test-run` and `slopinit-control-test` test only the sources in `slopinit/`.
+None of them runs `slopinit` itself, which is PID 1. So the program that the recipe builds is only
+built by the tests of the repository, not run (D-274).
+The program of the QEMU suites below, `tests/slopinit-selftest/selftest.c`, runs slopinit with `slopctl`,
+`sloplogd`, `sloplog` and others. They stay in `Slopinux/slopinux` (see the end).
+
+- In its own repository `make run-tests` boots Slopinux in QEMU with this build as PID 1, twice; here
+  `make run-test-sdk` runs it. `tests/slopinit/boot.sl` checks the mounts, `slopinit-control-test` (the next
+  item), a `notify` unit that says it is ready and one that does not, the restart after a failure,
+  `requires` and `after`, and that a stopped service has no process. `tests/slopinit/reboot.sl` sends the
+  kept `REBOOT`, and the machine must restart.
+- `slopinit-control-test` runs as root in a booted Slopinux and sends PID 1 the requests of
+  `tests/slopinit/control-messages.c` without `slopctl`. It checks the answer and the effect on a unit. As a
+  `notify` unit it sends the kept `READY=1`. The list is only ever added to: every later version must
+  understand these messages (D-266).
 
 - Stage 6 #8 adds readiness, reload and `enable --now` coverage. On the host,
   `slopinit-test-run` (203 checks on 2026-12-25) parses `type = notify` and
@@ -60,11 +72,9 @@ its own: `tests/slopinit/selftest.c`, the program of the QEMU suites below, runs
   `sloplogd` mid-run and start the `outage` oneshot while PID 1 waits to restart it
   (`restart_delay = 2` in the test logger unit); after the restarted daemon answers,
   the queued record and the overflow drop note must be in the journal (#163).
-- Every boot with a journal also sends the requests of `tests/slopinit/control-messages.h` to PID 1
-  without `slopctl` and checks the answer and the effect on a unit. Then the control socket gets
-  another name for a moment, and a socket of the test gives the real `slopctl` the kept answers.
-  `POWEROFF` and `REBOOT` end the `-nolog` and the `-reboot` boot. The file is only ever added to:
-  every later version must understand these messages (D-266).
+- Every boot with a journal also sends the kept requests, with the code of `slopinit-control-test`.
+  `POWEROFF` and `REBOOT` end the `-nolog` and the `-reboot` boot. The kept answers are in
+  [slopctl's suite](../slopctl/TESTING.md).
 - `make run-test-slopinit-reboot` / `-sigterm` / `-sigint` — the same boot with a
   `REBOOT` request, SIGTERM poweroff or SIGINT reboot ending. In the SIGTERM boot the
   selftest first leaves PID 1 waiting for `notify-hang` (`ready_timeout = 3600`), so the
@@ -78,3 +88,15 @@ its own: `tests/slopinit/selftest.c`, the program of the QEMU suites below, runs
   rebuilt with `slopinit-ubsan`, `slopctl-ubsan`, `sloplogd-ubsan`, `slopbox-ubsan` and
   `slopsh-ubsan`; it must print the normal `slopinit-selftest: PASS` banner,
   power off and show no kernel panic or UBSan trap (D-056).
+
+## Suites that stay in Slopinux/slopinux
+
+They run it with programs of other components, from `slopinit-selftest/` and `tests/slopinit-selftest/`
+(D-274). After the move they take the pinned package, which has no UBSan build (D-249).
+
+| Suite | Needs |
+|---|---|
+| `run-test-slopinit` and its variants, described above; `slopinit-initramfs-test` | eight components and the self-test |
+| `journal-chain-test`, `journal-chain-test-ubsan` | `sloplogd`, `sloplog` and `logfwd-test` (D-273) |
+| the login, network, graphics, Stage 6 and Stage 10 suites | the images |
+| `slopinit-test-slopcc`, `logfwd-test-slopcc`, `run-test-slopinit-slopcc`, `run-test-slopinit-ubsan-slopcc` | `slopcc` |

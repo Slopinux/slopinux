@@ -492,7 +492,7 @@ have the rest.
   checked tree), one target each:
   `slophello-test-slopcc`, `slopfetch-test-slopcc`, `thread-fault-test-slopcc`,
   `slopbox-test-slopcc`, `slopsh-test-slopcc`, `sloplogd-test-slopcc`,
-  `sloplog-test-slopcc`, `journal-chain-test-slopcc`, `slopinit-test-slopcc`, `logfwd-test-slopcc`,
+  `sloplog-test-slopcc`, `journal-chain-test-slopcc`, `slopinit-test-slopcc`, `slopctl-test-slopcc`, `logfwd-test-slopcc`,
   `journal-fuzz-slopcc`, `slopcrypto-test-slopcc`, `slopuser-test-slopcc`,
   `slopuser-auth-test-slopcc`, `passwd-test-slopcc`, `slopnet-test-slopcc`,
   `slopnet-unit-slopcc`, `slopnet-fuzz-slopcc`, `resolv-unit-slopcc`,
@@ -559,7 +559,7 @@ have the rest.
   the same way on the slopcc build's UBSan programs, with `BUILD=build/slop-ubsan` (a
   suite and its UBSan twin may use the same work files), one target each:
   `ubsan-trap-slopcc`, `libc-test-ubsan-slopcc`, `malloc-debug-ubsan-slopcc`,
-  `sloplogd-test-ubsan-slopcc`, `journal-chain-test-ubsan-slopcc`, `slopbox-test-ubsan-slopcc`, `slopsh-test-ubsan-slopcc`,
+  `slopctl-test-ubsan-slopcc`, `sloplogd-test-ubsan-slopcc`, `journal-chain-test-ubsan-slopcc`, `slopbox-test-ubsan-slopcc`, `slopsh-test-ubsan-slopcc`,
   `slopuser-test-ubsan-slopcc`, `passwd-test-ubsan-slopcc`,
   `slopuser-auth-test-ubsan-slopcc`, `slopcrypto-test-ubsan-slopcc`,
   `journal-fuzz-ubsan-slopcc`, `slopgfx-test-ubsan-slopcc`, `slopsh-fuzz-ubsan-slopcc`,

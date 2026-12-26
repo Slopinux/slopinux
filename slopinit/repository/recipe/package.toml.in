@@ -1,0 +1,21 @@
+# The slopinit package and its recipe. release.py fills in the version and the SHA-256 of
+# the source archive.
+[package]
+name = "slopinit"
+version = "@VERSION@"
+description = "Init system and service manager"
+license = "MIT"
+maintainer = "Slopinux"
+architecture = ["x86_64"]
+
+[dependencies]
+runtime = []
+build = ["slopcc"]
+optional = []
+
+[source]
+file = "slopinit-@VERSION@.tar.gz"
+sha256 = "@SHA256@"
+
+[build]
+script = "./build.sh"

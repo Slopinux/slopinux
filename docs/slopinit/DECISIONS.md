@@ -1,6 +1,6 @@
-# slopinit (and slopctl) decisions
+# slopinit decisions
 
-Decisions that apply only to slopinit (and slopctl). Numbers are shared with every other
+Decisions that apply only to slopinit and its client slopctl. Numbers are shared with every other
 decision file; the rules and the index of all decisions are in
 [docs/DECISIONS.md](../DECISIONS.md).
 

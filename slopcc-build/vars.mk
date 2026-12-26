@@ -67,6 +67,7 @@ slopb = $(patsubst $(LIBDIR)/%,$$(SLOPB)/lib/%,$(patsubst $(OBJ)/%,$$(SLOPB)/obj
 SLOPB_COMPONENT_DIRS := slopcrypto/src tests/slopcrypto slopauth/src slopuser tests/slopuser \
                         tests/login slophello slopfetch tests/stage6 stage6-crash-writer stage6-journal-record \
                         slopinit slopctl sloplogd sloplog tests/sloplogd tests/slopinit \
+                        tests/slopinit-selftest tests/slopctl \
                         slopbox tests/slopbox slopgfx tests/slopgfx slopnet tests/slopnet slopsh \
                         tests/slopsh
 # 14j (D-149): the components' sources, the headers their -I options reach and their
@@ -76,6 +77,7 @@ SLOPB_COMPONENT_DIRS := slopcrypto/src tests/slopcrypto slopauth/src slopuser te
 SLOPB_SOURCE_DIRS += slophello slopfetch slopcrypto slopauth slopuser slopctl sloplog slopbox slopgfx \
                      slopnet slopsh stage6-crash-writer stage6-journal-record \
                      tests/slopcrypto tests/slopuser tests/login tests/stage6 tests/slopinit \
+                     tests/slopinit-selftest tests/slopctl \
                      tests/sloplogd tests/slopbox tests/slopgfx tests/slopnet tests/slopsh
 SLOPB_HEADERS  += $(sort $(foreach d,$(SLOPB_COMPONENT_DIRS) slopcrypto/include \
                     slopauth/include slopinit/include sloplogd/include,$(wildcard $(d)/*.h)))
@@ -96,7 +98,7 @@ SLOPB_COMPONENT_PROGRAMS := slophello slopfetch slopcrypto-test slopuser slopuse
     login-tty-survivor passwd passwd-test passwd-lock-probe slopuser-auth-test stage6-disk-test stage6-journal-record \
     stage6-crash-writer slopinit slopctl sloplogd sloplog journal-test ratelimit-test \
     journal-fuzz journal-fuzz-debug slopinit-test logfwd-test slopinit-selftest \
-    slopinit-test-service slopbox slopbox-guard-test slopbox-ps-race-test \
+    slopinit-test-service slopinit-control-test slopctl-at-path slopbox slopbox-guard-test slopbox-ps-race-test \
     slopbox-find-race-test slopgfx slopgfx-test slopnet slopnet-parser-test resolv-test \
     slopsh slopsh-fault-test thread-fault
 SLOPB_SL  = $(SLOPLIBC_START) $(SLOPLIBC_LIB)
@@ -130,7 +132,9 @@ SLOPB_LINK_journal_fuzz_debug = $(JOURNAL_FUZZ_DEBUG_OBJ) $(JOURNAL_FUZZ_DEBUG_I
 SLOPB_LINK_slopinit_test = $(SLOPINIT_TEST_OBJS) $(SLOPB_SL)
 SLOPB_LINK_logfwd_test = $(LOGFWD_TEST_OBJ) $(LOGFWD_TEST_IMPL) $(OBJ)/slopinit/util.o \
                          $(OBJ)/slopinit/supervise.o $(OBJ)/slopinit/service.o $(SLOPB_SL)
-SLOPB_LINK_slopinit_selftest = $(SLOPINIT_SELFTEST_OBJ) $(SLOPB_SL)
+SLOPB_LINK_slopinit_selftest = $(SLOPINIT_SELFTEST_OBJ) $(SLOPINIT_CONTROL_MESSAGES) $(SLOPB_SL)
+SLOPB_LINK_slopinit_control_test = $(SLOPINIT_CONTROL_TEST_OBJS) $(SLOPB_SL)
+SLOPB_LINK_slopctl_at_path = $(SLOPCTL_AT_PATH_OBJ) $(SLOPB_SL)
 SLOPB_LINK_slopinit_test_service = $(SLOPINIT_SERVICE_OBJ) $(SLOPB_SL)
 SLOPB_LINK_slopbox = $(SLOPBOX_OBJS) $(SLOPB_SL)
 SLOPB_LINK_slopbox_guard_test = $(SLOPBOX_GUARD_TEST_OBJ) $(OBJ)/slopbox/common.o $(SLOPB_SL)
@@ -166,6 +170,7 @@ SLOPB_UBSAN_LIBS      := $(SLOPB)/lib/libsloplibc-ubsan.a $(SLOPB)/lib/libslopli
 SLOPB_UBSAN_PROGRAMS  := libc-test-ubsan libc-test-ubsan-debug malloc-debug-ubsan ubsan-trap \
     slopcrypto-test-ubsan ratelimit-test-ubsan journal-fuzz-ubsan slopgfx-ubsan \
     slopgfx-test-ubsan slopsh-ubsan slopsh-fault-test-ubsan slopinit-ubsan slopctl-ubsan \
+    slopctl-at-path-ubsan \
     sloplogd-ubsan slopbox-ubsan slopuser-ubsan slopuser-test-ubsan login-ubsan login-verify-ubsan \
     passwd-ubsan passwd-test-ubsan
 SLOPB_USL  = $(SLOPLIBC_UBSAN_START) $(SLOPLIBC_UBSAN_LIB)
@@ -185,6 +190,7 @@ SLOPB_LINK_slopsh_ubsan = $(SLOPSH_UBSAN_OBJS) $(SLOPB_USL)
 SLOPB_LINK_slopsh_fault_test_ubsan = $(SLOPSH_UBSAN_OBJS) $(SLOPSH_UBSAN_FAULT_OBJ) $(SLOPB_USL)
 SLOPB_LINK_slopinit_ubsan = $(SLOPINIT_UBSAN_OBJS) $(SLOPB_USL)
 SLOPB_LINK_slopctl_ubsan = $(SLOPCTL_UBSAN_OBJ) $(SLOPB_USL)
+SLOPB_LINK_slopctl_at_path_ubsan = $(SLOPCTL_AT_PATH_UBSAN_OBJ) $(SLOPB_USL)
 SLOPB_LINK_sloplogd_ubsan = $(SLOPLOGD_UBSAN_OBJS) $(SLOPB_USL)
 SLOPB_LINK_slopbox_ubsan = $(SLOPBOX_UBSAN_OBJS) $(SLOPB_USL)
 SLOPB_LINK_slopuser_ubsan = $(SLOPUSER_UBSAN_OBJS) $(SLOPB_UASL)

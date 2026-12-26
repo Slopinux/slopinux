@@ -146,8 +146,14 @@ $(O)/tests-debug/sloplogd/journal-test-impl.o: sloplogd/journal.c
 $(O)/tests/slopinit/%.o: tests/slopinit/%.c
 	$(call COMPILE,-S,-Islopinit)
 
+$(O)/tests/slopinit-selftest/%.o: tests/slopinit-selftest/%.c
+	$(call COMPILE,-S,-Itests/slopinit)
+
+$(O)/tests/slopctl/%.o: tests/slopctl/%.c
+	$(call COMPILE,-S,-Islopinit/include)
+
 $(O)/tests/slopinit/logfwd-test-impl.o: slopinit/logfwd.c
-	$(call COMPILE,-S,-DSLOPLOG_TEST -Isloplibc/src -Isloplogd/include)
+	$(call COMPILE,-S,-DSLOPLOG_TEST -Isloplogd/include)
 
 $(O)/slopbox/%.o: slopbox/%.c
 	$(call COMPILE,-S,-Islopbox)
@@ -250,6 +256,9 @@ $(UB)/slopinit/%.o: slopinit/%.c
 	$(call COMPILE,$(UBS),-Islopinit -Islopinit/include -Isloplogd/include)
 
 $(UB)/slopctl/%.o: slopctl/%.c
+	$(call COMPILE,$(UBS),-Islopinit/include)
+
+$(UB)/tests/slopctl/%.o: tests/slopctl/%.c
 	$(call COMPILE,$(UBS),-Islopinit/include)
 
 $(UB)/sloplogd/%.o: sloplogd/%.c

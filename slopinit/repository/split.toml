@@ -1,0 +1,40 @@
+# What goes from Slopinux/slopinux to slopinit's own repository: split-component.py describes
+# the first four keys and split-test.py the others. slopctl.c was in slopinit/ once (D-271), so these are
+# files and not the directory: its history goes to slopctl's repository.
+moves = [
+    "docs/slopinit",
+    "scripts/tests/logfwd-test.py",
+    "scripts/tests/slopinit-test.sh",
+    "slopinit/control.c",
+    "slopinit/control.h",
+    "slopinit/include",
+    "slopinit/logfwd.c",
+    "slopinit/logfwd.h",
+    "slopinit/main.c",
+    "slopinit/reload.c",
+    "slopinit/reload.h",
+    "slopinit/repository",
+    "slopinit/rescue.c",
+    "slopinit/rescue.h",
+    "slopinit/rules.mk",
+    "slopinit/service.c",
+    "slopinit/service.h",
+    "slopinit/supervise.c",
+    "slopinit/supervise.h",
+    "slopinit/util.c",
+    "slopinit/util.h",
+    "slopinit/vars.mk",
+    "tests/slopinit",
+]
+copies = ["LICENSE"]
+# The images with the programs of many components, and their self-test (D-274).
+stays = [
+    "scripts/make-slopinit-initramfs.sh",
+    "scripts/tests/slopinit-initramfs-test.py",
+    "slopinit-selftest",
+    "tests/slopinit-selftest",
+]
+headers = ["sloplogd"]
+# There is no recipe-suite: slopinit is PID 1 and may not run on the host, and these suites run test
+# programs with its source (D-274).
+suites = ["logfwd-test-run", "slopinit-test-run"]

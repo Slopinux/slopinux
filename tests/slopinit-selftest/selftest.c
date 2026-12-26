@@ -20,7 +20,7 @@
 #include <time.h>
 #include <unistd.h>
 
-#include "control-messages.h"
+#include "control-messages.h" /* slopinit's */
 
 static int failures;
 
@@ -1321,150 +1321,6 @@ static int read_line_fd(int fd, char *buffer, size_t cap)
     return (int)used;
 }
 
-static int control_socket(struct sockaddr_un *addr)
-{
-    memset(addr, 0, sizeof *addr);
-    addr->sun_family = AF_UNIX;
-    (void)strcpy(addr->sun_path, "/run/slop/control.sock");
-    return socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
-}
-
-/* Send exactly these bytes to PID 1, without slopctl, and read the whole answer. */
-static int control_request(const char *request, char *answer, size_t cap)
-{
-    struct sockaddr_un addr;
-    size_t length = strlen(request);
-    size_t used = 0;
-    int fd = control_socket(&addr);
-
-    answer[0] = '\0';
-    if (fd < 0)
-        return -1;
-    if (connect(fd, (struct sockaddr *)&addr, sizeof addr) != 0 ||
-        send(fd, request, length, MSG_NOSIGNAL) != (ssize_t)length) {
-        (void)close(fd);
-        return -1;
-    }
-    while (used + 1 < cap) {
-        ssize_t n = read(fd, answer + used, cap - used - 1);
-
-        if (n < 0 && errno == EINTR)
-            continue;
-        if (n <= 0)
-            break;
-        used += (size_t)n;
-    }
-    answer[used] = '\0';
-    (void)close(fd);
-    return 0;
-}
-
-/* Every request of control-messages.h still has its effect (D-266). */
-static void test_kept_requests(void)
-{
-    char what[128];
-    char answer[8192];
-    char status[1024];
-    int pid = 0;
-
-    for (size_t i = 0; i < sizeof kept_requests / sizeof kept_requests[0]; i++) {
-        const struct kept_request *kept = &kept_requests[i];
-        int sent = control_request(kept->request, answer, sizeof answer);
-        size_t length = strlen(answer);
-        size_t end = strlen(kept->ends);
-        int now;
-
-        (void)snprintf(what, sizeof what, "slopinit answers the kept request %.*s",
-                       (int)strlen(kept->request) - 1, kept->request);
-        check(sent == 0 && strncmp(answer, kept->begins, strlen(kept->begins)) == 0 &&
-                  contains(answer, kept->contains) && length >= end &&
-                  strcmp(answer + length - end, kept->ends) == 0,
-              what);
-        sent = control_request("STATUS now-unit\n", status, sizeof status);
-        now = status_field_int(status, "\npid=");
-        (void)snprintf(what, sizeof what, "the kept request %.*s has its effect",
-                       (int)strlen(kept->request) - 1, kept->request);
-        check(sent == 0 && contains(status, kept->then) &&
-                  (!kept->other_pid || (now > 0 && now != pid)),
-              what);
-        pid = now;
-    }
-}
-
-/* slopctl still understands every answer of control-messages.h (D-266). PID 1's socket gets
- * another name for this time, and one of the test takes its place. */
-static void test_kept_answers(void)
-{
-    static const char path[] = "/run/slop/control.sock";
-    static const char aside[] = "/run/slop/control.aside";
-    char what[128];
-    char output[1024];
-    struct sockaddr_un addr;
-    int server = control_socket(&addr);
-    int ready;
-
-    ready = server >= 0 && rename(path, aside) == 0;
-    check(ready, "PID 1's control socket is moved aside");
-    if (!ready)
-        return;
-    ready = bind(server, (struct sockaddr *)&addr, sizeof addr) == 0 && listen(server, 1) == 0;
-    check(ready, "the test listens in place of PID 1");
-    for (size_t i = 0; ready && i < sizeof kept_answers / sizeof kept_answers[0]; i++) {
-        const struct kept_answer *kept = &kept_answers[i];
-        char *argv[6] = { (char *)"/bin/slopctl" };
-        struct pollfd descriptor = { server, POLLIN, 0 };
-        size_t used = 0;
-        size_t length = strlen(kept->answer);
-        int client = -1;
-        int answered = 0;
-        int status = 0;
-        int fd = -1;
-        pid_t pid = -1;
-
-        for (int j = 0; j < 4 && kept->arguments[j] != NULL; j++)
-            argv[j + 1] = (char *)kept->arguments[j];
-        if (start_capture(argv[0], argv, &fd, &pid) != 0) {
-            check(0, "slopctl starts for a kept answer");
-            break;
-        }
-        if (poll(&descriptor, 1, 5000) == 1)
-            client = accept(server, NULL, NULL);
-        if (client >= 0) {
-            answered = read_line_fd(client, output, sizeof output) > 0 &&
-                       send(client, kept->answer, length, MSG_NOSIGNAL) == (ssize_t)length;
-            /* No boot ends with slopctl reboot: this and the kept REBOOT stand for it. */
-            if (strcmp(kept->arguments[0], "reboot") == 0)
-                check(strcmp(output, "REBOOT") == 0, "slopctl reboot sends REBOOT");
-            (void)close(client);
-        } else {
-            (void)kill(pid, SIGKILL);
-        }
-        while (used + 1 < sizeof output) {
-            ssize_t n = read(fd, output + used, sizeof output - used - 1);
-
-            if (n < 0 && errno == EINTR)
-                continue;
-            if (n <= 0)
-                break;
-            used += (size_t)n;
-        }
-        output[used] = '\0';
-        (void)close(fd);
-        while (waitpid(pid, &status, 0) < 0 && errno == EINTR)
-            ;
-        (void)snprintf(what, sizeof what, "slopctl %s understands kept answer %d",
-                       kept->arguments[0], (int)i + 1);
-        check(answered && WIFEXITED(status) && WEXITSTATUS(status) == kept->status &&
-                  strcmp(output, kept->output) == 0,
-              what);
-    }
-    (void)close(server);
-    (void)unlink(path);
-    check(rename(aside, path) == 0 &&
-              run("/bin/slopctl", "status", "now-unit", output, sizeof output) == 0,
-          "PID 1's control socket is back");
-}
-
 static void test_service_lifecycle(void)
 {
     char output[2048];
@@ -1926,8 +1782,7 @@ int main(void)
         test_reload();
         test_reload_identity();
         test_enable_now();
-        test_kept_requests();
-        test_kept_answers();
+        test_kept_requests(check);
         test_service_lifecycle();
         test_journal();
         test_persistent_journal();

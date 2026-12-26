@@ -38,6 +38,7 @@ Edit a row only when a component's state changes.
 | slophello | SYSTEM-TESTED | below |
 | slopfetch | UNIT-TESTED | [slopfetch](slopfetch/STATUS.md) |
 | slopinit | SYSTEM-TESTED | [slopinit](slopinit/STATUS.md) |
+| slopctl | SYSTEM-TESTED | [slopctl](slopctl/STATUS.md) |
 | slopgfx | INTEGRATION-TESTED | [slopgfx](slopgfx/STATUS.md) |
 | sloplogd | SYSTEM-TESTED | [sloplogd](sloplogd/STATUS.md) |
 | sloplog | SYSTEM-TESTED | [sloplog](sloplog/STATUS.md) |
