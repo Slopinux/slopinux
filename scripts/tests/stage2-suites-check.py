@@ -59,6 +59,7 @@ LEFT_OUT = {
     "slopcc-libc-compare": SLOP_BUILD,
     "slopcc-libc-repro": SLOP_BUILD,
     "slopcc-pinned-test": "makes the slopcc build with the package's tools, which are stage 2's",
+    "recipe-compiler-test": "builds the recipes with the package's tools, which are stage 2's",
     "slopcc-opt-suites": "the suites again with -O1: the jobs' stage2-opt-NAME targets",
     "slopcc-opt-gain": "measures the two stage-2 builds; stage 1's tools only make the "
                        "reference output and size it compares them with",
