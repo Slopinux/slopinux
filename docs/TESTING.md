@@ -393,7 +393,8 @@ the file of the component it tests.
   broken download, a changed archive, and a wrong SDK, version, commit or output directory. As root it
   runs make as user 65534, because `spam package` refuses root. CI checks out one commit, so
   there only the made-up history has more than one. A component takes about 4 s
-  to 12 s, side by side with `make -j`. The whole `make check` of a new repository, with the static
+  to 12 s, side by side with `make -j`. `slopsh` takes 40 s, mostly pauses of `slopsh-test`, and
+  `make check` runs it alone after that suite, because it also builds. The whole `make check` of a new repository, with the static
   analysis, a second build and every UBSan suite, runs there and not here.
 - `make run-test-sdk` (part of `run-tests`) — boots components without this repository, in
   `build/test/sdk-boot/` (D-240). `make run-tests` must pass in the own repository of each
@@ -408,11 +409,14 @@ the file of the component it tests.
   stop make before a boot. Up to three guests run at a time.
 - `make component-ci-test` (part of `check`) — the reusable workflow for components names the
   container image and package snapshot of `ci.yml`, can only read and uses no secret, and
-  `sdk-release.yml` publishes the archive that `ci.yml` keeps (D-242). Both workflows must
+  `sdk-release.yml` publishes only the archive that a successful run of `ci.yml` on main kept
+  for the tagged commit (D-242). `ci.yml` and `component.yml` must
   try up to five times to install their tools, because the package archive is slow at times
-  (#496); the test runs that function with a `pacman` that fails. The Rust of the SDK's
+  (#496); the test runs that function with a `pacman` that fails, and refuses any other `pacman`
+  command except `pacman -Q`. The Rust of the SDK's
   `toolchain.mk` must be installed as in `ci.yml`, and only for a repository with Rust sources
-  (D-254). Seventeen changes to copies of the three files must be noticed. The workflows themselves run only on GitHub.
+  (D-254). The test breaks each of these rules in copies of the three files and must notice it.
+  The workflows themselves run only on GitHub.
 - `make release-test` (part of `check`) — `scripts/release.py` in copies of a repository of
   `slophello`, with the recipe files in `tests/release/slophello/` (D-241). The inputs made
   in two directories, with other modes, times and umask, must be the same and have exactly
@@ -829,7 +833,8 @@ Within each job the suites run side by side, `make -j$(nproc) -k -Otarget` (D-18
 failing suite is reported, and a suite's output appears in one piece when it ends. The
 same options work locally. A suite must therefore use its own scratch directory and
 port 0, and one that depends on timing belongs after the first `.WAIT` in `check`, where
-the slopsh suites and then `spam-http-run` and `spam-https-run` run on a quiet machine.
+the slopsh suites, and then `split-test-slopsh`, `spam-http-run` and `spam-https-run` one after the
+other, run on a quiet machine.
 A manual TCG run keeps
 `make run-tests` serial, because its times are measurements:
 

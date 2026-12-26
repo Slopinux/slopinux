@@ -744,6 +744,30 @@ decision file; the rules and the index of all decisions are in
   171 tests in each shell build, analysis, audits, fuzzing and reproducibility.
   Final QEMU and CI evidence is recorded in STATUS.md.
 
+## slopsh-001 — slopsh's own repository takes slopbox and spam from the SDK
+
+- **Date:** 2026-12-23 · **Status:** the owner approved the step
+  ([DECENTRALIZATION.md](../DECENTRALIZATION.md), phase 4); the details are proposed for review.
+- **Problem:** almost every case of `slopsh-test` runs `slopbox`, and one runs `spam`. slopsh's
+  own repository (D-249) has neither. The recipe there builds slopsh with `slopcc`.
+- **Choice:**
+  1. The suites ask for the target `slopsh-test-tools`. Here it builds both programs. In the new
+     repository `settings.mk` unpacks `slopbox` from the SDK's test image and names the SDK's
+     `spam`. Nothing is added to the SDK, and no case is skipped.
+  2. The two programs are not audited again there: the audit needs the linker map, which the SDK
+     does not have. They were audited when they were built, and the SDK's checksums cover them.
+  3. The recipe compiles with `-O1`. Without it, the three tests of nested scripts with a 1 MiB
+     stack fail (D-149); with it, the whole suite passes.
+  4. The first release is 0.1.0, and that number is only in `settings.mk`, because
+     `slopsh --version` prints the version of the language.
+- **Alternatives:** the signed `slopbox` package needs a repository, keys and the network for
+  every test run. The host's commands instead of `slopbox` would test another combination
+  than Slopinux has. A recipe without `-O1`, as `slopbox` has, gives a shell that crashes on
+  deeply nested scripts sooner.
+- **Limits:** a new `slopbox` or `spam` reaches these tests only with a new SDK. The package is
+  built by slopsh itself, so the first build on a system needs a slopsh that is already there;
+  the images have one.
+
 ## Recorded in other files
 
 - D-137 (Stage 8 #12 part 6): slopsh's Tab asks `spam completion` for the

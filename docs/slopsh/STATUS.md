@@ -57,6 +57,12 @@ Only verified facts, current state only: replace outdated text, do not add a log
   and the right prompt is hidden on a terminal too narrow for both. A blank line keeps
   the previous status and duration; only a command that runs replaces them.
 
+- `slopsh-test` can wait forever instead of failing: several tests open a FIFO for writing
+  without a time limit, and that open waits until a background `cat` of slopsh reads it. If the
+  job never starts, for example in `test_interactive_options`, the suite hangs.
+
 ## Next tasks
 
-1. Stage 7 (bugs and known issues, D-032).
+1. Move to its own repository ([the steps](../DECENTRALIZATION.md#moving-a-component), D-249,
+   slopsh-001). The files are ready; the first release there is 0.1.0.
+2. Stage 7 (bugs and known issues, D-032).

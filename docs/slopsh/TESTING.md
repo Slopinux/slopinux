@@ -15,7 +15,8 @@ STATUS.md for a result from before 2026-12-22 mean [STATUS-ARCHIVE.md](../STATUS
   A separately audited host shell uses linker wrappers to inject script-close,
   backup-close, stderr-restoration, `setsid`, `fork`, history-lock and window-size
   failures. It is not in the boot image. One test requires that slopsh's sources include
-  only slopsh's own headers and those in `sloplibc/include`.
+  only slopsh's own headers and those in `sloplibc/include`. The suite also runs the real
+  `slopbox` and `spam`.
 - `make slopsh-ubsan` — build and audit slopsh and its fault-injection variant
   with `-fsanitize=undefined,float-cast-overflow -fsanitize-trap=all` and
   instrumented sloplibc. `make slopsh-test-ubsan` reruns the whole host suite
@@ -38,3 +39,32 @@ STATUS.md for a result from before 2026-12-22 mean [STATUS-ARCHIVE.md](../STATUS
   `slopctl poweroff` must end the VM cleanly without a kernel panic (D-043). The first
   check is that QEMU got the requested image (from run-qemu.sh's `run: booting` line);
   the report records the requested and the booted image.
+- `tests/slopsh/boot.sl`, in a booted Slopinux in QEMU (D-240) — what needs the real system: a
+  script with a `#!` line that the kernel starts, `~root` from `/etc/passwd`, root's access to
+  a file with mode 0, `/dev/console`, and signals, traps and a background job. `make run-tests`
+  runs it in slopsh's own repository. In `Slopinux/slopinux`, `make run-test-sdk` writes that
+  repository and does the same, and `make split-test-slopsh` runs `slopsh-fuzz`, `make release`
+  and `slopsh-test` with the recipe's program there (D-249).
+
+## In slopsh's own repository
+
+`make check` runs `slopsh-test`, `slopsh-test-ubsan`, `slopsh-fuzz`, GCC's analyzer for every C
+source, a second build of `slopsh` and its two UBSan builds, and the check that those have traps
+and link the UBSan library. The two host suites run alone, because they depend on timing.
+`slopbox` comes from the SDK's test image and `spam` from the SDK's `bin/` (slopsh-001).
+`make run-tests` boots `boot.sl`.
+
+## Suites that stay in Slopinux/slopinux
+
+They need other components or whole images. After the move they run with the pinned `slopsh`
+package.
+
+| Suite | Needs |
+|---|---|
+| `run-test-slopsh` (`scripts/tests/slopsh-console-test.py`) | the `make run` image: `slopinit`, `sloplog`, `slopuser`, `slopbox`, `slopnet` |
+| `smoke.sl`, `posix.sl` and the other slopsh checks of `run-test-slopinit` and its variants | `slopinit` and its self-test; `posix.sl` also runs in `slopsh-test` |
+| `slopsh-left-out-test`, `slopsh-spam-path-test` | the rules of `slopcc`'s slopsh suites, which they check |
+| `slopsh-test-slopcc`, `slopsh-test-ubsan-slopcc`, `slopsh-fuzz-ubsan-slopcc`, `slopcc-slopsh-opt-test`, the `slopcc` builds and comparisons | `slopcc`; phase 3C of [DECENTRALIZATION.md](../DECENTRALIZATION.md) decides where they run |
+| the slopsh limits in `component-limits-test` | the `slopcc` targets |
+| the `spam` sandbox and build suites | `spam`, `slopbox` |
+| the login, network, graphics, Stage 6 and Stage 10 suites | the images |
