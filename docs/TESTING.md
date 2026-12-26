@@ -320,7 +320,8 @@ the file of the component it tests.
   published, and a release named with `--library` that has no tag, and say so if Git fails for
   another reason. A `NAME.lock` must be one line with a lowercase SHA-256 and an https address, with
   spaces or tabs between them: the test gives the same locks, good and bad, to the Makefile of a
-  component's repository, which must accept and refuse the same. A package made here needs the tag
+  component's repository, which must accept and refuse the same, also with an SDK that is unpacked
+  already. A package made here needs the tag
   `NAME-vX.Y.Z` on the recorded commit (D-267). That commit must be in the history of `main` of the
   repository it is from, here or its own, and so must the release of a library and the SDK: the same
   tagged commit must be refused before the merge and pass after it, whatever is checked out.
