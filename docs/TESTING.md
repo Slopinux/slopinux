@@ -294,8 +294,11 @@ the file of the component it tests.
   for byte (D-237). `passwd` comes from `libexec/` of its package (D-243). Each missing
   package of the image, a changed byte in each of its installed programs and in a stored archive, and an archive
   changed in the repository must stop the build with a message that names the file and
-  leave the previous image untouched. A valid package with
-  another program must reach the image, so the test fails if the build reads `build/bin`.
+  leave the previous image untouched. So must two valid packages of which another one than
+  `packages/base.toml` names has `passwd` (D-251); `locked-image-test` tries that for all images. So
+  must another version that is installed during the build, before or after SPAM is asked for the
+  versions, also if it is taken back at once. A valid package with another program must reach the
+  image, so the test fails if the build reads `build/bin`.
   As root it packs as user 65534, because `spam package` refuses root.
 - `make locked-image-test` (part of `check`) — publishes all packages with keys made for the
   run, writes a lock of the Stage 6 image and builds the image from it, which must equal the
@@ -311,15 +314,36 @@ the file of the component it tests.
   alone. If `config/slop`, `make-disk-image.sh` or `mke2fs.conf` changes during the build, the image
   must have the bytes from before. The kernel, loader, modules and media tools are stand-ins here;
   `run-test-locked-media` builds the real media ([stage10](stage10/TESTING.md)). With the stand-ins
-  `scripts/locked_set.py` writes the three locks into `packages/` and builds three images, in a copy
-  of the checkout. A place outside must be refused with nothing changed there or beside it. A
-  replacement that fails or gets a signal at the first, second or third file, a directory or link in
-  the place of a file, and a signal during the work must leave every old file, and no file that was
-  not there before. If the old files cannot be put back, they must be kept. A run that writes or
-  reads the locks while another one has replaced only the first of them must wait, and all three
-  must then be of one run, also if the first run is stopped. No lock may be written if a package
-  does not have a program where `packages/base.toml` says, or if a file changes while the three are
-  written, so that they do not agree with each other or with the checkout. About 150 s.
+  `scripts/locked_set.py` writes the three locks into `packages/` and builds three images with their
+  reports, in a copy of the checkout. A place outside must be refused with nothing changed there or
+  beside it. A replacement that fails or gets a signal at the first, a middle or the last file, a
+  directory or link in the place of a file, and a signal during the work must leave every old file,
+  and no file that was not there before. If the old files cannot be put back, they must be kept. A
+  run that writes or reads the locks while another one has replaced only the first of them must
+  wait, and all three must then be of one run, also if the first run is stopped. No lock may be
+  written if a package does not have a program where `packages/base.toml` says, or if a file changes
+  while the three are written, so that they do not agree
+  with each other or with the checkout. `locked_image.py` alone must also replace an image and all
+  its reports or none. About 220 s.
+- `make image-report-test` (part of `check`) — reads every entry of the Stage 6 image with
+  `debugfs` and requires exactly the entries of `stage6-root.img.report` (D-251). In a copy of
+  the image a changed file, mode and link, an additional file and directory, and a missing
+  file and FIFO must each be found. The same programs must give the same report, and a
+  program of the host in place of `slopsh`, or a file that is no ELF file or is cut off in the
+  place of any program, must stop the build and leave the previous image and report alone. With a
+  link or a directory in the place of the report, or a link in that of the image or its tree, no
+  other file may be written, and either both are replaced or none. An error or SIGTERM at each
+  move of the image, the report and the tree, with previous ones and without, a file in the place
+  of the tree and a tree that overlaps the image or the programs must leave all three as they were,
+  and nothing else. An old tree that cannot be put back must be kept. While one build stops before
+  it makes the filesystem, after each of the three moves, or after it let others replace them again,
+  another one with another program runs: the image, the report and the tree must all be from the
+  build that replaced them last. The test works in a new directory in `build/`; what a link at
+  `build/test` leads to must stay as it is. With the Stage 6
+  image in the place of the disk in an installer, a report of that disk that is
+  missing, is about another disk, lacks a file or is not named by the installer's must be refused.
+  `locked-image-test` and `run-test-locked-media` compare the reports of the other images and
+  check the package and version of each program.
 - `make base-commands-test` (part of `check`) — `BASE_COMMANDS` in `scripts/release.py` must
   be exactly the names in `/bin` of the Stage 6 image, the disk and Live (without the two
   test programs), and no set-user-ID program may belong to a package (D-243). Packages with

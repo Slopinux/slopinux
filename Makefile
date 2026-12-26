@@ -64,7 +64,8 @@ STAGE6_CONFIG := config/slop/services-stage6
 STAGE6_OVERLAY := config/slop/stage6-overlay
 # What every rule that builds this image reads beside the programs.
 STAGE6_ROOT_SOURCES := scripts/stage10.py scripts/mkcpio.py scripts/make-disk-image.sh \
-    scripts/base_packages.py scripts/release.py packages/base.toml \
+    scripts/image_report.py scripts/file_set.py scripts/elf-audit.py scripts/base_packages.py \
+    scripts/release.py packages/base.toml \
     config/slop/sloplog.conf $(wildcard $(STAGE6_CONFIG)/*/*.conf) \
     $(shell find $(STAGE6_OVERLAY) -type f 2>/dev/null | LC_ALL=C sort)
 STAGE6_JOURNAL_RECORD := $(BIN)/stage6-journal-record
@@ -130,7 +131,7 @@ UBSAN_COMPONENT_AUDITS := $(SLOPINIT_UBSAN_AUDIT) $(SLOPCTL_UBSAN_AUDIT) \
     run-test-userdb-recovery clean elf-audit-test clippy-toolchain-probe-rust clippy \
     kernel-module-test rust-version-test run-network-test attribution-test stage6-journal-test \
     check-slopcc-opt check-rest check-parts-test docs-only-test stage6-packages-test \
-    locked-image-test run-test-stage6-packages packages base-commands-test sdk sdk-archive \
+    locked-image-test image-report-test run-test-stage6-packages packages base-commands-test sdk sdk-archive \
     sdk-test run-test-sdk component-ci-test release-test split-test
 
 ALL_TARGETS += $(STAGE6_DISK_TEST_AUDIT) $(UBSAN_COMPONENT_AUDITS)
@@ -141,7 +142,7 @@ CHECK_TARGETS += stage6-journal-test check-env rust-version-test kernel-module-t
     component-selectors-test hostcaps-test initramfs-test run-qemu-test run-network-test \
     console-image-test repro-check elf-audit-test decisions-check decisions-check-test \
     attribution-test check-parts-test docs-only-test stage6-packages-test base-commands-test \
-    locked-image-test sdk-test component-ci-test release-test split-test
+    locked-image-test image-report-test sdk-test component-ci-test release-test split-test
 QEMU_SUITES += run-test-stage6-disk run-test-stage6-system run-test-stage6-packages \
     run-test-stage6-crash \
     run-test-userdb-recovery run-test-stage6-system-ubsan run-test-sdk
@@ -294,6 +295,11 @@ stage6-packages-test: stage6-root-image $(BASE_PACKAGES_AUDITS) stage10-tools $(
 locked-image-test: stage6-root-image $(BASE_PACKAGES_AUDITS) stage10-tools $(SLOPHELLO_AUDIT)
 	@BUILD="$(BUILD)" IMAGE="$(STAGE6_ROOT_IMAGE)" \
 	    $(PYTHON) scripts/tests/locked-image-test.py
+
+# The report of the Stage 6 image is what the image holds, and notices changes (D-251).
+image-report-test: stage6-root-image $(SLOPHELLO_AUDIT)
+	@BUILD="$(BUILD)" IMAGE="$(STAGE6_ROOT_IMAGE)" \
+	    $(PYTHON) scripts/tests/image-report-test.py
 
 # No package has a command of the images' /bin in its bin/, except its own (D-243), and
 # every program of an image is in one package (D-245).

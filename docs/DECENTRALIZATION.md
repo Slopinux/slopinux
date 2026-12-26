@@ -84,8 +84,10 @@ hold programs only; recipes that build them inside Slopinux are not part of this
 Item 1 is done: the CI job `make run-tests-media` boots the disk, the installer and Live
 (D-244). Item 2 is done: `prepare_tree` in `scripts/stage10.py` writes the root tree of the
 Stage 6 image, of the disk, which the installer carries, and of Live (D-247). The build of
-item 3 exists and is tested with keys made by the test (D-250). The first real lock needs
-published packages; the next section has the steps.
+item 3 exists and is tested with keys made by the test (D-250). Item 4 is done: every build
+writes `IMAGE.report` beside the image, and that of the installer also a report of the disk in
+it, `slopinux.iso.disk.report` (D-251). Still open for phase 2: the first real locks,
+which need published packages. The next section has the steps.
 
 Done when: every program in a released image comes from a verified package, all four images
 pass their QEMU suites, and a missing package stops the build.
@@ -113,16 +115,21 @@ image is a development image, built from this tree. Only an owner signs, publish
 4. **Owner:** compare the versions and sums of the three files with what was published, and
    merge them in a pull request of their own.
 5. **Owner or agent:** build the images from the locks, on the merged commit and the same
-   system. They are written to `build/locked/`. Any difference stops the build and is named. If
-   one image is refused or cannot be replaced, all three in `build/locked/` stay as they were.
+   system. They are written to `build/locked/`, each with its report, and with
+   `slopinux.iso.disk.report` for the disk that the installer installs. Any difference stops
+   the build and is named. If one image is refused or cannot be replaced, all files in
+   `build/locked/` stay as they were.
 
    ```sh
    make locked-images SPAM_REPO=https://spam.piwo.ovh/core SPAM_CA=FILE
    ```
 
-6. **Agent:** boot exactly these files with the suites of the media:
+6. **Agent:** compare the reports with the images, for the installer also the report of the
+   disk in it, then boot exactly these files with the suites of the media:
 
    ```sh
+   (cd build/locked && python3 ../../scripts/tests/image_contents.py \
+       slopinux.img slopinux.iso slopinux-live.iso)
    python3 scripts/tests/stage10-test.py build/locked /usr/share/edk2/x64/OVMF.4m.fd
    python3 scripts/tests/live-iso-test.py build/locked /usr/share/edk2/x64/OVMF.4m.fd
    ```

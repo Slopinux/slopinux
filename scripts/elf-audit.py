@@ -249,7 +249,7 @@ def check_map(ctx):
 
 
 def check_headers(ctx):
-    """Check 2: x86_64 ET_EXEC, no PT_INTERP and no PT_DYNAMIC."""
+    """Check 2: x86_64 ET_EXEC, no PT_INTERP, no PT_DYNAMIC, and a file that is complete."""
     findings = []
     try:
         header = run_readelf("-hW", str(ctx["binary"]))
@@ -274,11 +274,21 @@ def check_headers(ctx):
             f"e_type is {etype.group(1) if etype else 'unknown'}, expected EXEC",
         ))
 
+    size = ctx["binary"].stat().st_size
     phdr_types = set()
     for line in program.splitlines():
-        match = re.match(r"^\s{2}([A-Z_]+)\s+0x", line)
+        match = re.match(r"^\s{2}([A-Z_]+)\s+(0x\w+)\s+0x\w+\s+0x\w+\s+(0x\w+)", line)
         if match:
             phdr_types.add(match.group(1))
+            offset, length = int(match.group(2), 16), int(match.group(3), 16)
+            if length and offset + length > size:
+                findings.append(("E_TRUNCATED", f"a {match.group(1)} segment ends after "
+                                 f"the {size} bytes of the file"))
+    table = [int(number) for number in re.findall(
+        r"^\s*(?:Start|Size|Number) of section headers:\s+(\d+)", header, re.MULTILINE)]
+    if len(table) != 3 or table[0] + table[1] * table[2] > size:
+        findings.append(("E_TRUNCATED",
+                         f"the section headers end after the {size} bytes of the file"))
     if "INTERP" in phdr_types:
         findings.append(("E_INTERP", "PT_INTERP requests a dynamic loader"))
     if "DYNAMIC" in phdr_types:
@@ -565,6 +575,15 @@ CHECKS = [
     ("embedded paths", check_strings),
     ("compiler helpers", check_helpers),
 ]
+
+
+def audit_without_map(binary):
+    """For the report of an image (D-251): the number of checks that need no linker map, and
+    their findings. A program from a package has no map any more. This is not the audit,
+    which is all of CHECKS and which the build of every program has to pass."""
+    ctx = {"binary": Path(binary)}
+    checks = (check_headers, check_dynamic, check_symbols, check_strings)
+    return len(checks), [finding for check in checks for finding in check(ctx)]
 
 
 def main(argv):

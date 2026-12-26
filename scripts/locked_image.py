@@ -9,7 +9,8 @@ locked_image.py write IMAGE LOCK REPOSITORY --name NAME --root-sha256 HEX [INPUT
   no lock is written that no image can be built from. Nothing else writes a lock.
 locked_image.py build IMAGE LOCK REPOSITORY --out DIR [INPUTS]
   Install the locked versions into an empty SPAM state, compare all inputs with LOCK and
-  write the image to DIR. Any difference stops the build and leaves DIR as it was.
+  write the image and its report (D-251), for the installer also that of the disk in it, to
+  DIR. Any difference stops the build and leaves DIR as it was.
 locked_image.py check IMAGE LOCK
   Compare LOCK with the tools and with the files of this repository as they are now.
 
@@ -27,7 +28,6 @@ import os
 from pathlib import Path
 import re
 import shutil
-import signal
 import subprocess
 import sys
 import tempfile
@@ -35,6 +35,9 @@ from typing import NamedTuple
 import zlib
 
 import base_packages
+import file_set
+import image_report
+from image_report import Profile, Report, digest
 import stage10
 
 ROOT = stage10.ROOT
@@ -112,11 +115,6 @@ def compare(lock, locked, found, result="no image was built"):
 # The inputs. Files are copied first and the copies compared and used, so that a file
 # changed during the build cannot slip in.
 
-def digest(path):
-    with open(path, "rb") as file:
-        return hashlib.file_digest(file, "sha256").hexdigest()
-
-
 def output(*command):
     """The standard output of a command, which must succeed."""
     result = subprocess.run([str(part) for part in command], capture_output=True, text=True)
@@ -191,10 +189,11 @@ def mke2fs_config(stage):
 
 
 def scripts():
-    """What writes the image: this program, the ones it imports, and what stage10.py runs."""
+    """What writes the image and the report about it: this program, the ones it imports, what
+    stage10.py runs, and the audit, which image_report.py loads by its path."""
     loaded = [Path(module.__file__).resolve() for module in list(sys.modules.values())
               if getattr(module, "__file__", None)]
-    return [ROOT / "scripts/make-disk-image.sh",
+    return [ROOT / "scripts/make-disk-image.sh", ROOT / "scripts/elf-audit.py",
             *(path for path in loaded if path.parent == ROOT / "scripts")]
 
 
@@ -208,7 +207,7 @@ def repository_files(image, checkout):
         copied.parent.mkdir(parents=True, exist_ok=True)
         found[f"file {name}"] = f"- {copy(source, copied, 'a file of the image')}"
         copied.chmod(0o755)  # make-disk-image.sh is run
-    stage10.ROOT = checkout
+    stage10.ROOT = image_report.ROOT = checkout  # also for their names in the report
     return found
 
 
@@ -282,14 +281,18 @@ def gather(image, options, stage, repository, versions=None):
     return found | install(image, options, stage, repository, versions)
 
 
-def finish(image, stage):
-    """Make the image in `stage` from what gather() left there."""
+def finish(options, stage):
+    """Make the image and its reports in `stage` from what gather() left there."""
+    image, file = options.image, IMAGES[options.image].file
     # `stage` has no bin directory, so a program can only come from the profile.
-    profile = stage / "state/profiles/default/current/tree"
+    profile = Profile(options.spam, stage / "state")
     try:
         if image == "stage6":
-            stage10.prepare_tree(stage10.STAGE6, stage / "root", profile, installed=True)
-            stage10.ext4(stage / "root", stage / IMAGES[image].file, stage / "ext4-work")
+            tree, report = stage / "root", Report(stage, profile)
+            stage10.report_root(report, tree, stage10.prepare_tree(
+                stage10.STAGE6, tree, profile.tree, installed=True))
+            stage10.ext4(tree, stage / file, stage / "ext4-work")
+            report.write(stage / file, file)
         else:
             media = {"disk": [stage10.disk], "installer": [stage10.disk, stage10.iso],
                      "live": [stage10.live_iso]}[image]
@@ -305,7 +308,7 @@ def finish(image, stage):
 
 def write(options, stage):
     found = gather(options.image, options, stage, (options.name, options.root_sha256))
-    finish(options.image, stage)
+    finish(options, stage)
     options.lock.write_text(render(options.image, found))
     print(f"locked_image: wrote {options.lock} ({len(found)} inputs)")
 
@@ -322,11 +325,14 @@ def build(options, stage):
         refuse(f"{options.lock} must name one repository")
     versions = {name: locked[f"package {name}"].split()[0] for name in packages(image)}
     compare(options.lock, locked, gather(image, options, stage, repositories[0], versions))
-    finish(image, stage)
+    finish(options, stage)
     # The tools alone are not copied, so one may have been replaced since.
     names = IMAGES[image].tools.split()
     compare(options.lock, {f"tool {name}": locked[f"tool {name}"] for name in names}, tools(names))
-    (stage / file).replace(options.out / file)
+    more = [stage10.INSTALLED_REPORT] if image == "installer" else []
+    with file_set.alone():
+        file_set.publish([stage / name for name in (file, f"{file}.report", *more)], options.out,
+                         stage / "old")
     print(f"locked_image: built {options.out / file} from {options.lock}")
 
 
@@ -335,22 +341,6 @@ def check(options, stage):
     compare(options.lock, {key: value for key, value in locked.items()
                            if key.split()[0] in ("tool", "file", "places")},
             here(options.image, stage), "they changed after it was written")
-
-
-def end_on_signals():
-    """Ctrl-C, SIGTERM and SIGHUP end the program like an error, so that it removes its
-    directory. Returns those of them that were not ignored already."""
-    signals = {number for number in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
-               if signal.getsignal(number) != signal.SIG_IGN}
-
-    def end(number, _):
-        for other in signals:  # a second one must not stop the cleaning
-            signal.signal(other, signal.SIG_IGN)
-        refuse(f"stopped by {signal.Signals(number).name}")
-
-    for number in signals:
-        signal.signal(number, end)
-    return signals
 
 
 def main():
@@ -378,7 +368,7 @@ def main():
             setattr(options, name, value.resolve())
     if options.command != "check" and "://" not in options.repository:
         options.repository = str(Path(options.repository).resolve())
-    end_on_signals()
+    file_set.end_on_signals()
     os.umask(0o022)
     os.chdir(ROOT)
     (ROOT / "build").mkdir(exist_ok=True)

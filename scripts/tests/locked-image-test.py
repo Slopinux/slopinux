@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Images built from a lock file (D-250): the bytes of the ordinary build, or no image.
+Their reports (D-251) must be what the images hold, and name the locked packages.
 
 locked-image-test.py [OVMF]
 
@@ -16,7 +17,8 @@ between two files, every old file must stay, and nothing else may be touched.
 With OVMF (make run-test-locked-media, in the CI job with the media tools) it uses the two
 targets for the owners, `make image-locks` and `make locked-images`, requires the images of
 `make iso live-iso` byte for byte, and boots the disk through firmware to the first question
-of its setup.
+of its setup. Then the disk in the installer gets another version of a package than the disk
+beside it, and must have a report of its own.
 
 Environment: BUILD, IMAGE, and for the media MAKE, KERNEL and optionally QEMU_ACCEL and
 TIMEOUT. Everything is written below BUILD/test/locked-image*.
@@ -33,6 +35,7 @@ import sys
 import tempfile
 import time
 
+import image_contents
 from package_repository import Repository, move_passwd, run
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -57,6 +60,32 @@ def check(ok, what):
 def digest(path):
     with open(path, "rb") as file:
         return hashlib.file_digest(file, "sha256").hexdigest()
+
+
+def check_report(file, normal, **versions):
+    """The report of an image built from its lock is right (D-251)."""
+    wrong = image_contents.differences(out / file, out / f"{file}.report")
+    check(not wrong, "\n".join([f"the report of {file} is wrong:", *wrong]))
+    check_rows(file, normal, **versions)
+
+
+def check_rows(file, normal, **versions):
+    """A report is that of the normal image, but with the package and version of each program."""
+    rows, _ = image_contents.read(out / f"{file}.report")
+    others, _ = image_contents.read(f"{normal}.report")
+    owners = {place: name for name, package in base_packages.PACKAGES.items()
+              for place in package["programs"]}
+    check(any(row["AUDIT"] != "-" for row in rows.values()), f"no program in {file}")
+    for path, row in rows.items():
+        if row["AUDIT"] != "-":
+            package = owners[row["SOURCE"]]
+            expected = package, versions.get(package.replace("-", "_"), "1.0.0")
+            check((row["PACKAGE"], row["VERSION"]) == expected and Path(row["SOURCE"]).name
+                  == Path(others[path]["SOURCE"]).name, f"{path} in {file}: {row}")
+            row |= {name: others[path][name] for name in ("PACKAGE", "VERSION", "SOURCE")}
+            check(row["PACKAGE"] == "-", f"{path} of a development image is from a package")
+    if not versions:
+        check(rows == others, f"the reports of {file} differ in more than the packages")
 
 
 def publish(*names):
@@ -117,16 +146,22 @@ class Locks:
 CONFIG = "config/slop/sloplog.conf"  # in every image
 OUTSIDE = ("", "../" * 40)  # before an absolute path: a place that is no place in a package
 MEDIA = {"disk": "slopinux.img", "installer": "slopinux.iso", "live": "slopinux-live.iso"}
-NAMES = {"write": [f"{image}.lock" for image in MEDIA], "build": list(MEDIA.values())}
+# All files of a set in the order in which they are moved.
+NAMES = {"write": sorted(f"{image}.lock" for image in MEDIA),
+         "build": sorted([*MEDIA.values(), *(f"{file}.report" for file in MEDIA.values()),
+                          "slopinux.iso.disk.report"])}
 # Python reads this file at its start. FAULT is "NUMBER KIND": what the move with this number
 # does in locked_set.py. "error" fails, "errors" too and all after it, and a signal comes
 # when the file has just been moved. "FILE" waits then until FILE, which it makes, is gone.
+# With FAULT_IN it is about locked_image.py and counts only what goes to that directory.
 FAULT = """import errno, os, signal, sys, time
 real, count = os.replace, 0
 number, _, kind = os.environ.get("FAULT", "0 ").partition(" ")
 def replace(*names, **options):
     global count
-    if not sys.argv[0].endswith("locked_set.py"):
+    place = os.environ.get("FAULT_IN")
+    program = "locked_image.py" if place else "locked_set.py"
+    if not sys.argv[0].endswith(program) or place and os.path.dirname(names[1]) != place:
         return real(*names, **options)
     count += 1
     if kind == "error" and count == int(number) or kind == "errors" and count >= int(number):
@@ -258,7 +293,7 @@ def host_sets(locks, checkout):
     for command, place, first, faults, number in (
             ("write", checkout / "packages", "2 SIGTERM", ("3 error", "1 SIGINT"),
              signal.SIGTERM),
-            ("build", build / "images", "3 error", ("3 error", "2 SIGTERM"), signal.SIGINT)):
+            ("build", build / "images", "7 error", ("7 error", "2 SIGTERM"), signal.SIGINT)):
         def expected(value):
             return "made by the test" if "error" in value else f"stopped by {value.split()[1]}"
 
@@ -269,7 +304,7 @@ def host_sets(locks, checkout):
         for value in faults:
             failed(command, place, expected(value), value)
         # What cannot be replaced is found before the first file is.
-        last = place / NAMES[command][2]
+        last = place / NAMES[command][-1]
         for make, remove in ((Path.mkdir, Path.rmdir),
                              (lambda path: path.symlink_to("nowhere"), Path.unlink)):
             last.unlink()
@@ -307,7 +342,7 @@ def host_sets(locks, checkout):
             for name in NAMES[command]:
                 check((kept / name).read_text() == f"old {name}", f"{name} is lost")
             shutil.rmtree(kept.parent)
-        # And without a failure all three are new, and nothing else is.
+        # And without a failure all files of the set are new, and nothing else is.
         fault("")
         before = tree(place)
         run(locks.set_command(command, place), scratch)
@@ -354,6 +389,43 @@ def host_sets(locks, checkout):
 # ---------------------------------------------------------------------------
 # The host suite
 
+def one_image(locks):
+    """locked_image.py alone replaces an image and its reports as one set too."""
+    build = locks.out.parent
+    for image, names in (("stage6", ["stage6-root.img", "stage6-root.img.report"]),
+                         ("installer", ["slopinux.iso", "slopinux.iso.report",
+                                        "slopinux.iso.disk.report"])):
+        place = build / f"one-{image}"
+        place.mkdir()
+
+        def failed(expected, value=""):
+            fault(value)
+            os.environ["FAULT_IN"] = str(place)
+            before = tree(place)
+            error = locks.run("build", image, "--out", place, fails=True)
+            del os.environ["FAULT_IN"]
+            check(expected in error, f"the error does not say {expected!r}:\n{error}")
+            check(tree(place) == before, f"something in {place} changed:\n{error}")
+
+        failed("made by the test", f"{len(names)} error")  # nothing is there yet
+        for name in names:
+            (place / name).write_text(f"old {name}")
+        failed("made by the test", f"{len(names)} error")
+        failed("stopped by SIGTERM", "1 SIGTERM")
+        for name in names:
+            (place / name).unlink()
+            (place / name).mkdir()
+            failed(f"{place / name} is not a regular file; nothing was replaced")
+            (place / name).rmdir()
+            (place / name).write_text(f"old {name}")
+        fault("")
+        locks.run("build", image, "--out", place)
+        check(sorted(path.name for path in place.iterdir()) == sorted(names)
+              and not any(path.read_bytes().startswith(b"old ") for path in place.iterdir()),
+              f"{image}: not exactly its files are new")
+        shutil.rmtree(place)
+
+
 def during_the_build(locks, checkout, tools, refused):
     """Files that change after they were compared with the lock: the image must have the bytes
     that were compared, and only the next build is refused. mkfs.fat makes the first partition of
@@ -363,7 +435,7 @@ def during_the_build(locks, checkout, tools, refused):
     original, program = lock.read_text(), (tools / "mkfs.fat").read_text()
 
     def build(*changes):
-        """The SHA-256 of the disk built while these files get another content."""
+        """The SHA-256 of the disk built while these files get another content, and its report."""
         commands = ""
         for number, (file, text) in enumerate(changes):
             changed = scratch / f"change-{number}"
@@ -374,7 +446,7 @@ def during_the_build(locks, checkout, tools, refused):
         (tools / "mkfs.fat").write_text(program)
         for file, text in changes:
             check(file.read_text() == text, f"{file} was not changed during the build")
-        return digest(image)
+        return digest(image), image.with_name(f"{image.name}.report").read_text()
 
     # mke2fs takes other features and another number of inodes from the second one.
     features.write_text("[defaults]\nbase_features = sparse_super,filetype\ninode_ratio = 16384\n"
@@ -429,13 +501,17 @@ def stand_ins():
     tools = scratch / "tools"
     tools.mkdir()
     for name in ("mkfs.fat", "mcopy", "xorriso"):
-        # The image of xorriso is empty. With HANG it says where it is and waits, and with EDIT,
-        # "LABEL FILE COPY", it puts FILE in the place of COPY when it makes the image LABEL.
+        # The image of xorriso and the catalog it extracts are empty. With HANG it says where it
+        # is and waits, and with EDIT, "LABEL FILE COPY", it puts FILE in the place of COPY when it
+        # makes the image LABEL.
         (tools / name).write_text(f"""#!/bin/sh
 echo '{name} 1.2.3 (test)'
 [ {name} != xorriso ] || [ -z "$HANG" ] || {{ : >"$HANG"; exec sleep 60; }}
 case " $* " in *" -V ${{EDIT%% *}} "*) cp ${{EDIT#* }} ;; esac
-while [ $# -gt 1 ]; do [ "$1" != -o ] || : >"$2"; shift; done
+while [ $# -gt 1 ]; do
+    case $1 in -o) : >"$2" ;; -extract) : >"$3" ;; esac
+    shift
+done
 """)
         (tools / name).chmod(0o755)
     os.environ["PATH"] = f"{tools}:{os.environ['PATH']}"
@@ -451,6 +527,7 @@ def host():
     original = lock.read_text()
     locks.build("stage6")
     check(digest(image) == normal, "the image built from the lock is not the normal one")
+    check_report(image.name, os.environ["IMAGE"])
     locks.write("stage6")
     check(lock.read_text() == original, "a lock of the same inputs is not the same file")
 
@@ -486,6 +563,7 @@ def host():
           f"the new lock differs in {lines}")
     locks.build("stage6")
     check(digest(image) != normal, "the newly locked package is not in the image")
+    check_report(image.name, os.environ["IMAGE"], stage6_tests="2.0.0")
     lock.write_text(original)
     locks.build("stage6")
     check(digest(image) == normal, "the old lock no longer gives the old image")
@@ -626,7 +704,9 @@ def host():
     for name, path, old, new in (
             ("stage6", "stage10.py", '"bin/passwd": 0o4755', '"bin/slopsh": 0o4755'),
             ("disk", "make-disk-image.sh", "#!/bin/sh\n", "#!/bin/sh\nIMAGE_SIZE=1M\n"),
-            ("live", "mkcpio.py", "import ", "# changed\nimport ")):
+            ("live", "mkcpio.py", "import ", "# changed\nimport "),
+            # Its results are in the report about the image.
+            ("installer", "elf-audit.py", "import ", "# changed\nimport ")):
         file = checkout / "scripts" / path
         content = file.read_text()
         check(old in content, f"{path} has no {old}")
@@ -634,6 +714,7 @@ def host():
         refused(name, f"file scripts/{path}: locked - ")
         file.write_text(content)
     during_the_build(locks, checkout, tools, refused)
+    one_image(locks)
     host_sets(locks, checkout)
 
     # The newest packages are valid, but another one than packages/base.toml says has passwd. That
@@ -744,7 +825,7 @@ def media():
     for command, kind, place in ((["locked-images"], "build", scratch / "old-images"),
                                  (locks, "write", scratch / "old-locks")):
         old_set(kind, place)
-        fault("3 error")
+        fault(f"{len(NAMES[kind])} error")
         name = "LOCKED_OUT" if kind == "build" else "LOCKS"
         unchanged(ROOT / "build", place,
                   lambda: run([*make, *command, f"{name}={place}"], scratch, fails=True),
@@ -753,7 +834,64 @@ def media():
     for file in ("slopinux.img", "slopinux.iso", "slopinux-live.iso"):
         check(digest(out / file) == digest(BUILD / file),
               f"{file} built from its lock is not the normal one")
+        check_report(file, BUILD / file)
+    check_rows("slopinux.iso.disk", BUILD / "slopinux.img")
+    for directory in (out, BUILD):  # with the same inputs both are one disk
+        rows, _ = image_contents.read(directory / "slopinux.iso.report")
+        check(rows["initrd/disk.img"]["CONTENT"] == digest(directory / "slopinux.img"),
+              f"the installer in {directory} has another disk")
+    wrong = image_contents.differences(BUILD / "slopinux.iso", BUILD / "slopinux.iso.report")
+    check(not wrong, "\n".join(["the report of the ordinary installer is wrong:", *wrong]))
     boot(out / "slopinux.img")
+    two_disks(repository, make)
+
+
+def two_disks(repository, make):
+    """The locks of the disk and the installer are both valid, but have two versions of one
+    package. The report of the disk that people install must be there, and be right."""
+    changed = scratch / "changed/slopfetch"
+    base_packages.write(changed, "slopfetch", BIN, "2.0.0")
+    shutil.copy(BIN / "slopnet", changed / "payload/bin/slopfetch")
+    repository.publish(changed)
+    old = (scratch / "disk.lock").read_text()
+    run([*make, "image-locks", "SPAM_REPO_NAME=test",
+         f"SPAM_ROOT_SHA256={repository.fingerprint}"], scratch)
+    check("\npackage slopfetch 1.0.0 " in old and "\npackage slopfetch 2.0.0 "
+          in (scratch / "installer.lock").read_text(), "the locks do not differ in slopfetch")
+    (scratch / "disk.lock").write_text(old)
+    run([*make, "locked-images"], scratch)
+
+    iso, report = out / "slopinux.iso", out / "slopinux.iso.disk.report"
+    check(digest(out / "slopinux.img") == digest(BUILD / "slopinux.img"), "another disk")
+    check(report.is_file(), f"no {report.name}: nothing describes the disk in the installer")
+    check_report("slopinux.img", BUILD / "slopinux.img")
+    wrong = image_contents.differences(iso, f"{iso}.report")
+    check(not wrong, "\n".join(["the reports of the installer are wrong:", *wrong]))
+    rows = {name: image_contents.read(out / f"{name}.report")[0]
+            for name in ("slopinux.img", "slopinux.iso.disk")}
+    path = "root/bin/slopfetch"
+    for name, version, program in (("slopinux.img", "1.0.0", "slopfetch"),
+                                   ("slopinux.iso.disk", "2.0.0", "slopnet")):
+        row = rows[name].pop(path)
+        check((row["PACKAGE"], row["VERSION"], row["CONTENT"])
+              == ("slopfetch", version, digest(BIN / program)), f"{path} in {name}: {row}")
+    check(rows["slopinux.img"] == rows["slopinux.iso.disk"],
+          "the two disks differ in more than slopfetch")
+
+    # The command of docs/DECENTRALIZATION.md, with the right files and with wrong ones.
+    command = [sys.executable, "-B", ROOT / "scripts/tests/image_contents.py", iso]
+    run(command, scratch)
+    good = report.read_text()
+    other = (out / "slopinux.img.report").read_text()
+    for text, message in ((None, f"{report.name} is missing"),
+                          (other, f"{report.name}: the image's SHA-256"),
+                          (good.replace(f"\n{path}\tfile\t0755", f"\n{path}\tfile\t0700"),
+                           f"{report.name}: {path}: report ('file', '0700'")):
+        check(text != good, "the report was not changed")
+        report.unlink() if text is None else report.write_text(text)
+        error = run(command, scratch, fails=True)
+        check(message in error, f"the error does not say {message!r}:\n{error}")
+        report.write_text(good)
 
 
 if scratch.exists():

@@ -370,7 +370,8 @@ images or base binaries and has a separate package audit
    repository and is reviewed as source, because a script can inject bytes with
    `BYTE`/`FILL`.
 2. **Program headers:** no `PT_INTERP`, no `PT_DYNAMIC`; `e_machine` is x86_64; `e_type`
-   is `ET_EXEC` (or `ET_DYN` only once static-PIE is an accepted decision).
+   is `ET_EXEC` (or `ET_DYN` only once static-PIE is an accepted decision). Every segment and
+   the section headers end within the file, so a program that was cut off is refused.
 3. **Dynamic and relocation sections:** none present — no `.interp`, `.dynamic`, `.dynsym`,
    `.dynstr`, `.gnu.hash`/`.hash`, and no relocation section (any `.rel.*`, `.rela.*`,
    `.relr.*`); therefore no `DT_NEEDED`, `DT_RPATH`, `DT_RUNPATH`. A relocation section in a
@@ -832,6 +833,7 @@ Targets, created as the stages need them:
 | `make stage6-packages-test` | Build that image from installed packages and require the same bytes (D-237) | 6 |
 | `make packages` | Write the packages of `packages/base.toml` to `build/packages/`, ready to be signed (D-245) | — |
 | `make locked-image-test` | Build that image from a lock file and require the same bytes; refuse every input that differs from the lock, for all images (D-250, run by `make check`) | — |
+| `make image-report-test` | Compare the report of the Stage 6 image with what the image holds, and with changed images (D-251, run by `make check`) | — |
 | `make base-commands-test` | Compare the packages and the list of base commands, which no other package may have in `bin/`, with the images (D-243, D-245, run by `make check`) | — |
 | `make sdk` / `make sdk-archive` | Write the SDK to `build/sdk/` / and pack it as `build/slopinux-sdk-N.tar.gz` (D-238, D-240) | — |
 | `make sdk-test` | Build components and their test programs from the unpacked archive and require the same bytes (run by `make check`) | — |
@@ -895,6 +897,12 @@ network drivers are requested (D-100).
   loader and tools that a lock file names, and stops at any difference (D-250).
   `scripts/locked_set.py` runs it for all media and replaces the old files as one set. All other
   targets build images for development, from the programs of this tree.
+- `scripts/image_report.py` writes `IMAGE.report` beside each of these images: every file,
+  link, directory, FIFO and device with its mode, SHA-256, package, version and source
+  (D-251). The installer also gets `slopinux.iso.disk.report`, about the disk in it, which
+  can be another one than `slopinux.img`. For a program it runs the four checks of the ELF
+  audit (§4.1) that need no linker map, because a package has none, and a finding stops the
+  build. That does not replace the full audit, which `make` runs before a program is used.
 - All outputs under `build/` (`build/obj`, `build/bin`, `build/rootfs`, `build/reports`,
   `build/logs`). Nothing is written elsewhere.
 - Every compile/link step goes through `scripts/build-step.sh`, which captures the step's

@@ -28,6 +28,7 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts"))
 import base_packages
+import image_report
 import release
 import stage10
 
@@ -59,7 +60,7 @@ def programs(top, known):
 def without_tools(*command):
     """In place of stage10.run: only makes the file that the command would write."""
     if command[0] in ("env", "xorriso"):
-        Path(command[-2]).touch()
+        Path(command[-1 if "-extract" in command else -2]).touch()
 
 
 def media(names):
@@ -75,11 +76,11 @@ def media(names):
             (build / "bin" / name).write_bytes(ELF + name.encode())
         for medium, make in (("the disk", stage10.disk), ("the installer", stage10.iso),
                              ("Live", stage10.live_iso)):
-            (build / "slopinux.img").write_bytes(b"")  # what the installer installs
             work = Path(directory, make.__name__)
             work.mkdir()
             try:
-                with patch.object(stage10, "run", without_tools):
+                with patch.object(stage10, "run", without_tools), \
+                        patch.object(image_report, "audit", lambda program: "-"):
                     make(work, build, build / "kernel", build / "loader")
             except FileNotFoundError as error:
                 fail(f"{medium} has a program that is in no package: {error.filename}")

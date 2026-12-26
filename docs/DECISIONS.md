@@ -269,8 +269,70 @@ one and mark the old one `Superseded by D-NNN`.
 | D-248 | The SDK also has what components' tests link and sloplibc's source | project (this file) |
 | D-249 | One way to write and test every component's repository (amends D-246) | project (this file) |
 | D-250 | A released image is built from the inputs its lock file names | project (this file) |
+| D-251 | Every image has a report of what is in it | project (this file) |
 
 ---
+
+## D-251 — Every image has a report of what is in it
+
+- **Date:** 2026-12-23 · **Status:** the owner approved the step
+  ([DECENTRALIZATION.md](DECENTRALIZATION.md), phase 2 item 4); the details are proposed for
+  review.
+- **Problem:** nobody could see from a finished image which package and version a file comes
+  from, or whether a file is in it that should not be.
+- **Choice:**
+  1. The build of each of the four images writes `IMAGE.report` beside it, for development
+     and for releases: a text table with one sorted line for each file, link, directory, FIFO
+     and device. It is not in the image, and the images keep their bytes.
+  2. A line has the path, type, mode, SHA-256, package, version, audit result and source. The
+     SHA-256 is that of the bytes in the image, for example with the text that Live adds to a
+     unit. A file from no package names its file in this repository or in `build/`, or the
+     script that made it. The package of a program is the one that SPAM says owns the file. If
+     `packages/base.toml` has the program in another package, no image is built. The files, their
+     packages and the versions are those of one generation of the profile. If SPAM changes the
+     profile during the build, there is no image, because the report could name another version
+     than the one in it.
+  3. The report covers the FAT partition, the ISO files and the root filesystem. The SHA-256
+     of the whole image is at the top, so a report of another image is noticed. The disk
+     inside the installer is one line with its SHA-256 and the name of its own report,
+     `slopinux.iso.disk.report`, which every build of the installer writes beside the ISO.
+     The report of `slopinux.img` is not enough: `disk.lock` and `installer.lock` can both be
+     valid and select different versions, and then it describes another disk than the one
+     that people install. An image, its reports and the
+     tree it is made from are in a private directory. The image and its reports, for Stage 6 also
+     the tree, which `base-commands-test` reads, replace the old ones as one set (D-250 item 7): if
+     one of them cannot be replaced, all stay. A link or directory in the place of a file is
+     refused, and so is a link or file in that of the tree, and a tree that overlaps the image or
+     the programs. Of two builds at the same time, one replaces its whole set after the other. The
+     installer reads `slopinux.img` once, together with its report, while no other
+     build can replace them, so both reports are about the disk that is in it.
+  4. A package has no linker map, and three of the seven checks of the ELF audit need it. The
+     report's `4/7` says that the other four passed on exactly the bytes in the image: static
+     x86-64 program, no dynamic sections, no undefined symbols, no host paths. If one fails,
+     no image is built. They run on every file that is placed as a program, whatever it
+     contains, and also for development images, so `4/7` always means the same.
+  5. The full audit is unchanged and still needs the map. `make` runs it on every program
+     before an image or a package is made from it.
+  6. Tests read the finished images with `debugfs`, `mcopy` and `xorriso`, without the code
+     that writes the report, and require the same entries. They show that a changed, an
+     additional and a missing entry are noticed. For the installer they also take the disk out
+     of the ISO and compare it with its report. If that report is missing, is about another
+     disk, has a wrong entry or is not named in the report of the ISO, the check fails.
+- **Alternatives:** refusing a set of images whose installer has another disk would need no
+  additional file, but the locks of the disk and the installer could then only change together, and an ISO alone
+  would still not come with the report of its disk. Running all seven checks when a map happens
+  to be in `build/bin` would make the report depend on more than the image. Putting maps into
+  packages would allow the full audit later, but a map names the paths of the build host and
+  would have to be trusted as well. JSON is harder to read and to compare.
+- **Limits:**
+  - `4/7` alone does not prove that a program contains no foreign code. For that, the program
+    has to be packed from an audited build, which only the publisher sees.
+  - Owners of files are not in the report.
+  - The boot sectors, partition tables and other data outside files are covered only by the
+    SHA-256 of the image.
+  - The report is not signed.
+  - The Stage 6 tree is a directory and cannot be replaced in one step. After `kill -9` or a crash
+    it can be missing, or newer than the image, until the image is built again.
 
 ## D-250 — A released image is built from the inputs its lock file names
 
@@ -283,18 +345,18 @@ one and mark the old one `Superseded by D-NNN`.
   1. The profile of an image is what D-247 made: `STAGE6`, `DISK` and `LIVE` in
      `scripts/stage10.py`. Its packages follow from its programs and `packages/base.toml`, so
      there is no second list. `scripts/locked_image.py` adds only the tools of each image.
-  2. A lock is a text file, `packages/IMAGE.lock`, with one sorted line for each input:
-     `KIND NAME VERSION SHA256`. It names the packages, the SPAM repository with the SHA-256
-     of its root metadata, the kernel, each kernel module and their load order, the loader,
-     each file of `config/slop` that is in the image, the scripts that write it, which decide
-     modes, links and accounts, and the versions of the tools that write
-     it: `mke2fs` and its configuration file, `mkfs.fat`, `mcopy`, `xorriso`, Python and zlib. A
-     loader, a module and a file have no version of their own; their SHA-256 is enough. The line
-     `places` has a digest of where `packages/base.toml` says each program of the image is in which
-     package: another place could be another file of the same archives. A program with two places is
-     refused, and so is a place that is not a plain path inside a package, such as an absolute one:
-     the file there could change without the lock. The rest of that file, such as the version for
-     the next release, changes no lock.
+  2. A lock is a text file, `packages/IMAGE.lock`, with one sorted line for each input: `KIND NAME
+     VERSION SHA256`. It names the packages, the SPAM repository with the SHA-256 of its root
+     metadata, the kernel, each kernel module and their load order, the loader, each file of
+     `config/slop` that is in the image, the scripts that write it, which decide modes, links and
+     accounts, the ELF audit, whose results are in the report about it, and the versions of the
+     tools that write it: `mke2fs` and its configuration file, `mkfs.fat`, `mcopy`, `xorriso`,
+     Python and zlib. A loader, a module and a file have no version of their own; their SHA-256 is
+     enough. The line `places` has a digest of where `packages/base.toml` says each program of the
+     image is in which package: another place could be another file of the same archives. A program
+     with two places is refused, and so is a place that is not a plain path inside a package, such
+     as an absolute one: the file there could change without the lock. The rest of that file, such
+     as the version for the next release, changes no lock.
   3. `locked_image.py build` copies the kernel, loader, modules, `mke2fs.conf`, the files of
      `config/slop` and the scripts, installs the locked versions into an empty SPAM state,
      compares everything with the lock and only then builds, with the same functions as every
@@ -315,7 +377,8 @@ one and mark the old one `Superseded by D-NNN`.
      that `packages/base.toml` names. `make image-locks` takes as long as `make locked-images`.
   7. For the owners there are `make image-locks` and `make locked-images`, for the disk, the
      installer and Live together. Each replaces all three files or none. The installer builds
-     its disk again from its own lock. Both run `scripts/locked_set.py`:
+     its disk again from its own lock. Both run `scripts/locked_set.py`, and every other build of
+     an image replaces its files with the same functions, those in `scripts/file_set.py`:
      - It checks the place before it makes or removes anything. Images go below `build/`, locks
        into this repository. Only a regular file is replaced, not a directory or a link.
      - It works in a new directory below `build/` and removes only that one. All files that

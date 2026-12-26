@@ -21,11 +21,15 @@ STATUS.md for a result from before 2026-12-22 mean [STATUS-ARCHIVE.md](../STATUS
 - `make run-test-locked-media` publishes the base packages with keys made for the run and
   uses the owners' targets `make image-locks` and `make locked-images` (D-250). The disk, the
   installer and Live must be byte for byte those of `make iso live-iso`, which the other two
-  suites boot. When one of the three is refused, or the last of the three replacements fails,
-  the images and locks of before must all stay, and a place outside the allowed ones must be refused
-  before anything there is changed. It boots the disk built from its lock to the first question of the setup. What
+  suites boot, and the reports must be what these images hold (D-251). When one of the three is
+  refused, or the last replacement fails, the images and locks of before must all stay, and a
+  place outside the allowed ones must be refused before anything there is changed. A second pair of
+  valid locks gives the installer another version of `slopfetch` than the disk beside it:
+  `slopinux.iso.disk.report` must describe the disk in the installer, and `image_contents.py` must
+  refuse the installer without that report, with that of `slopinux.img` in its place and with a
+  changed one. It boots the disk built from its lock to the first question of the setup. What
   must stop such a build is tested by `make locked-image-test` in `check`. `TIMEOUT` is 180 s
-  as in `run-test-stage10`; the boot takes 3 s with KVM and the whole suite 40 s. The console
+  as in `run-test-stage10`; the boot takes 3 s with KVM and the whole suite about a minute. The console
   is in `build/logs/locked-disk.log`.
 - The first two suites first check that the files in their ISO belong to user and group 0, so that
   the ISO does not depend on who builds it (#491).

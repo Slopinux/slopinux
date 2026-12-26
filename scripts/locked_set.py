@@ -15,16 +15,13 @@ ARGUMENTS are those of locked_image.py from REPOSITORY on, without --out. It run
 image and writes to a new directory below build/. Every file it leaves there belongs to the set.
 """
 import argparse
-import contextlib
-import fcntl
-import os
 from pathlib import Path
 import shutil
-import signal
 import subprocess
 import sys
 import tempfile
 
+import file_set
 import locked_image
 
 ROOT = locked_image.ROOT
@@ -34,87 +31,10 @@ def refuse(message):
     sys.exit(f"locked_set: {message}")
 
 
-@contextlib.contextmanager
-def alone():
-    """Only one run in this checkout at a time replaces files or reads locks. Files are replaced
-    only in the checkout, so its directory is what is locked: it is always there, whatever `make
-    clean` or another run removes, and it needs no file. The lock ends with the process at the
-    latest."""
-    directory = os.open(ROOT, os.O_RDONLY | os.O_DIRECTORY)
-    try:
-        try:
-            fcntl.flock(directory, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
-            print("locked_set: waiting for another run that replaces or reads files",
-                  file=sys.stderr, flush=True)
-            fcntl.flock(directory, fcntl.LOCK_EX)
-        yield
-    finally:
-        os.close(directory)
-
-
-def check(out, names):
-    """Only regular files may be replaced, and only in a directory."""
-    if out.exists() and not out.is_dir():
-        refuse(f"{out} is not a directory; nothing was replaced")
-    for path in (out / name for name in names):
-        if path.is_symlink() or path.exists() and not path.is_file():
-            refuse(f"{path} is not a regular file; nothing was replaced")
-
-
-def restore(new, old, out, names, made):
-    """Undo what publish() did so far; returns the errors."""
-    errors = []
-    for name in names:
-        try:
-            if (old / name).exists():
-                os.replace(old / name, out / name)
-            elif not (new / name).exists():  # it was moved, and there was none before
-                (out / name).unlink()
-        except OSError as error:
-            errors.append(f"  {out / name}: {error.strerror}")
-    for path in made:
-        with contextlib.suppress(OSError):  # it was not made, or somebody else uses it
-            path.rmdir()
-    return errors
-
-
-def publish(stage, out, signals):
-    """Move all files of stage/new to `out`, or leave `out` as it was; call it alone(). The old
-    files get a second link in stage/old first, so each name always has its old or its new file.
-    A signal waits until a file is moved and then counts as a failure."""
-    new, old = stage / "new", stage / "old"
-    names = sorted(path.name for path in new.iterdir())
-    check(out, names)
-    old.mkdir()
-    made = [path for path in (out, *out.parents) if not path.exists()]
-    mask = signal.pthread_sigmask(signal.SIG_BLOCK, signals)
-    try:
-        out.mkdir(parents=True, exist_ok=True)
-        for name in names:
-            if (out / name).exists():
-                os.link(out / name, old / name)
-        for name in names:
-            os.replace(new / name, out / name)
-            if signal.sigpending() & signals:
-                raise InterruptedError("stopped by a signal")
-    except Exception as error:
-        errors = restore(new, old, out, names, made)
-        if errors:
-            # Nobody else has the old files now.
-            print("\n".join([f"locked_set: {error}", "locked_set: these could not be restored; "
-                             f"the old files are in {old}:", *errors]), file=sys.stderr)
-            os._exit(1)
-        print(f"locked_set: {error}; {out} is as it was", file=sys.stderr)
-        sys.exit(1)  # after a signal, its own message follows
-    finally:
-        signal.pthread_sigmask(signal.SIG_SETMASK, mask)
-
-
 def copy_locks(locks, images, copies):
     """All locks as they are at one moment, so that the images are of one set too."""
     copies.mkdir()
-    with alone():
+    with file_set.alone():
         for name in (f"{image}.lock" for image in images):
             try:
                 shutil.copyfile(locks / name, copies / name)
@@ -167,10 +87,10 @@ def main():
     allowed = ROOT / "build" if build else ROOT
     if allowed not in out.parents:
         refuse(f"the files must go below {allowed}, not to {out}")
-    check(out, [locked_image.IMAGES[image].file if build else f"{image}.lock"
+    file_set.check(out, [locked_image.IMAGES[image].file if build else f"{image}.lock"
                 for image in options.images])
 
-    signals = locked_image.end_on_signals()
+    file_set.end_on_signals()
     (ROOT / "build").mkdir(exist_ok=True)
     stage = Path(tempfile.mkdtemp(dir=ROOT / "build", prefix="locked-set-"))
     try:
@@ -185,10 +105,10 @@ def main():
                      f"; its lock is a copy of {locks / image}.lock")
             else:
                 make("write", image, new / f"{image}.lock", arguments)
-        with alone():
+        with file_set.alone():
             if not build:
                 check_locks(new, options.images)
-            publish(stage, out, signals)
+            file_set.publish(sorted(new.iterdir()), out, stage / "old")
     finally:
         shutil.rmtree(stage, ignore_errors=True)
 
