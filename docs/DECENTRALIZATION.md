@@ -1,9 +1,9 @@
 # Building from packages and splitting repositories
 
-What agents may work on to build Slopinux images from SPAM packages and, where it pays
-off, to move projects into their own repositories. It is a short version of a longer plan
-by the owners. Merging this file records the owner's approval of phases 0 to 4 as written
-here. Anything later needs a separate decision.
+What agents may work on to build Slopinux images from SPAM packages and to move every
+program, library and package into its own Git repository. It is a short version of a longer
+plan by the owners. Merging this file records the owner's approval of phases 0 to 4 as
+written here. Anything later needs a separate decision.
 
 "Phase" means a step of this plan. "Stage" keeps its meaning from [ROADMAP.md](ROADMAP.md).
 
@@ -32,8 +32,109 @@ measure once more when the components have moved.
 Counted on 2026-12-23, commits since 2026-12-08 that change a component's code or tests, and
 how many of them also change another component: slopcc 525 and 2, spam 286 and 10, slopgfx
 77 and 5, sloplibc 50 and 16, slopsh 23 and 4, slopbox 17 and 4, sloptls 6 and 1, slopnet 4
-and 3, slopcrypto 1 and 1. In separate repositories each shared change needs a release of
-one component before the other can use it.
+and 3, slopcrypto 1 and 1. These counts help to plan the order and the tests. They do not
+decide whether a component moves (D-258).
+
+## The target
+
+Decided by the owners (D-258, [#522](https://github.com/Slopinux/slopinux/issues/522)): **one
+program per repository, one package per repository, libraries included, `sloplibc` too.** No
+component stays here for good.
+
+**What this repository keeps:** building the images, the choice of packages and their locks,
+tests of several components together, the SDK with the shared build rules, the ELF audit, the
+release generator and the shared CI, and the documents about the whole system.
+
+**What a component's repository has:** its source with the history, tests, documents, package
+metadata and recipe, and references to the shared parts, pinned by version and SHA-256.
+
+**Changes across repositories:** an agent makes linked pull requests and tests the candidate
+files together, named by their SHA-256, before anything is released. Then the pins advance in the
+order of the dependencies. Not every commit of a joint change needs a release.
+
+**Publishing is separate.** A component's repository prepares unsigned release files and has no
+script, credential or CI job for the official SPAM repository. An owner checks, signs and
+publishes with the shared tools in [spam-tools](https://github.com/Slopinux/spam-tools)
+([LIVE-REPO.md](spam/LIVE-REPO.md#publishing)). A release on GitHub does not put a package into a
+channel. All base packages of an image come from one signed channel (D-256).
+
+### The repository of each program
+
+The name is that of the repository and of its package, if it has one. "Together with" names the
+code that several programs compile in today. There must never be two copies of it that people
+edit, so before the move it becomes a library or a public header of one of them. "Edit it in" is
+the one place where the source is changed, also if there is already a copy elsewhere; "here" is
+`Slopinux/slopinux`. Step 4 of [the move](#moving-a-component) changes it.
+
+| Repository | Holds | Today in | Edit it in | Together with | Used by | State |
+|---|---|---|---|---|---|---|
+| `slophello` | program | `slophello/` | its own repository | nothing | Stage 1 image, the Rust package's test image, SDK, compiler and SPAM tests | has its repository; switches to the SDK (3A) |
+| `slopfetch` | program | `slopfetch/` | here | nothing | images | prepared (3B) |
+| `slopbox` | program; its commands are links to it | `slopbox/` | here | nothing | images, SDK | prepared |
+| `slopsh` | program | `slopsh/` | here | nothing | images, SDK | prepared |
+| `slopgfx` | program; `slopui` is a link to it | `slopgfx/` | here | nothing; starts `login-verify` | images | prepared |
+| `spam` | program | `spam/` | here | nothing; links `sloptls` | images, SDK | prepared |
+| `sloptls` | library (Rust) | `sloptls/` | here | nothing | `spam` | prepared as source; no package yet |
+| `slopcc` | the compiler | `slopcc/` | here | `slopas`, `slopld`, `sloparc`, `cc`: `arena.c`, and some of them `tool.c` and the ELF and archive code | recipes, users | prepared with all five programs and `sloplibc`'s files in one package; that is transitional |
+| `slopas`, `slopld`, `sloparc`, `cc` | one program each | `slopcc/` | here | see `slopcc` | recipes, users | not prepared |
+| `slopcc-bootstrap` | package that builds the first `slopcc`; no source of its own, only which release it is made from | `slopcc`'s release | here | `slopcc` | `slopcc`'s recipe | not prepared |
+| `sloplibc` | library, `start.o`, headers, Rust interface | `sloplibc/` | here | `slopcrypto`, whose functions its Rust crate declares | every program, SDK, `slopcc`'s package | next ([#523](https://github.com/Slopinux/slopinux/issues/523)) |
+| `slopcrypto` | library | `slopcrypto/` | here | `sloplibc`: its Rust interface | `sloptls`, `spam`, the account programs, SDK | not prepared |
+| `slopnet` | program | `slopnet/` | here | nothing | images, SDK | not prepared |
+| `slopinit` | program | `slopinit/` | here | `slopctl`: `util.c`, `control.h`; `sloplogd`: `protocol.h` | images, SDK | not prepared |
+| `slopctl` | program | `slopinit/` | here | see `slopinit` | images, SDK | not prepared |
+| `sloplogd` | program | `sloplog/` | here | `slopinit`, `sloplog`: `protocol.h` | images, SDK | not prepared |
+| `sloplog` | program | `sloplog/` | here | `sloplogd`: `protocol.h`; `slopinit`: `util.c` | images | not prepared |
+| `getty`, `login`, `login-verify`, `passwd`, `slopuser` | one program each | `slopuser/` | here | each other: `auth.c`, `db.c`, `attempts.c`, `login-policy.c` | images; `slopgfx` starts `login-verify` | not prepared |
+| `stage10-firstboot`, `stage10-install` | one program each | `stage10/` | here | nothing | disk, installer | not prepared |
+| `stage6-journal-record`, `stage6-crash-writer` | one test program each, today both in the package `stage6-tests`; never published in an official channel | `tests/stage6/` | here | nothing | Stage 6 image, its tests | not prepared |
+| `kernel` | configuration and build scripts; no SPAM package | own repository | its own repository | nothing | images | exists (D-257), no release yet |
+| `slopboot` | the boot loader; no SPAM package | own repository | its own repository | nothing | images | exists |
+
+`stage6-tests` is a package too, so its two test programs get a repository each. `test-only` stays
+in their metadata: an owner never publishes them officially, and the tests here install the pinned
+packages from a temporary channel. The suites that boot the Stage 6 image stay here. The optional
+Rust package (`rust-port/`, D-167) gets its repository when it becomes a package.
+
+### The order
+
+1. **The SDK, then the seven prepared components**, `slopfetch` first as the pilot. Their two
+   releases and the images follow [the steps below](#moving-a-component).
+2. **`sloplibc`, then `slopcrypto`.** After that the SDK is made from their pinned releases, not
+   from files here. The work can be prepared side by side with item 1. Proposed: the Rust
+   declarations of `slopcrypto` move from `sloplibc` to `slopcrypto` before that gets its
+   repository. Otherwise a changed function needs a release of both, `slopcrypto` first.
+3. **`slopnet`**, which shares no code.
+4. **`sloplogd`, `sloplog`, `slopinit`, `slopctl`**, after their shared code and headers have one
+   owner.
+5. **The account programs**, after their shared code is a library. They check passwords, so each
+   step needs a review of its own.
+6. **`stage10-firstboot` and `stage10-install`, then `stage6-journal-record` and
+   `stage6-crash-writer`.** None of the four shares code.
+7. **`slopas`, `slopld`, `sloparc`, `cc` and `slopcc-bootstrap`** out of `slopcc`'s package. The
+   compiler looks for its tools, headers and libraries beside itself, and recipes name
+   `/deps/slopcc/`, so lookup, recipes and packages change together. Their shared code has to
+   have one owner first.
+
+The libraries for the shared code of items 4, 5 and 7 have no name and no row in the table yet.
+That is open.
+
+An agent may change this order if a dependency asks for it, and says so in the pull request.
+
+### Copies that exist only for the move
+
+A file under `copies` in a `split.toml` is in two repositories. `LICENSE` stays so. Every other
+copy goes when its condition is met:
+
+| Copy | In | Goes when |
+|---|---|---|
+| `scripts/tests/hostcaps.py` and its test | `slopbox`; here for `slopnet` | `slopnet` moves: then it is in the SDK for both |
+| `tests/slopsh/posix.sl`, `config/slop/slopsh-root.conf` | `slopsh`; here for `slopinit`'s self-test, and as the example of a root configuration | the images take `slopsh` from its package, and both files come from the same release. It does not have them yet; how they get here is open |
+| `slophello/` here, which only follows its own repository | `slophello` | the Stage 1 image, the Rust package's test image and the tests here take it from a pinned release |
+| `slophello/slophello.c`, `spam/recipes/slophello` | `spam`, `slopcc` | `slophello` has a release made with the SDK: then they pin that |
+| `tests/sloplibc/dnsserver.py` | `spam` | `sloplibc` moves: then it is in the SDK |
+| `scripts/make-initramfs.sh` | `spam` | the script is in the SDK, as `mkcpio.py` is already |
+| the files of `sloplibc` in `slopcc`'s package | `slopcc` | `slopcc` depends on the package `sloplibc` ([#523](https://github.com/Slopinux/slopinux/issues/523)) |
 
 ## Phase 0 — shared files and measurements
 
@@ -272,8 +373,15 @@ build on its own.
    ```
 
    If it fails, commit the changes there by hand instead.
-4. **Owner:** merge that pull request when its CI passes. From then on the component changes
-   only in its own repository, and the copy here stays as it is.
+   Before the next step, compare the moved files with those of `COMMIT`, and require a new CI run
+   with exactly the published SDK. `slophello`'s pull request still names `sdk-1`.
+4. **Owner:** merge that pull request when its CI passes. From then on the component changes only
+   in its own repository, and the copy here stays as it is. Only the copy of a library follows
+   its releases: until step 9 the SDK and the packages made here contain the copy, so each
+   release is copied here and never edited here: from its tag, all files that `moves` in
+   `NAME/repository/split.toml` lists, because the build here names the tests too.
+   `NAME/repository/` itself stays as it is. **Agent:** a pull request here that changes "Edit it
+   in" and "State" in [the table](#the-repository-of-each-program).
 5. **Agent:** if the first version in the table is not the one in the files, a pull request
    there that raises it. If a package with that version was already published from here, take the
    next one. **Owner:** merge it.
@@ -293,9 +401,12 @@ build on its own.
    (D-256).
 9. **Agent**, after phase 2: a pull request here that takes the pinned package into the images
    and removes the files under `moves` in `split.toml`, except `docs/NAME/DECISIONS.md` if the
-   index in [DECISIONS.md](DECISIONS.md) has entries of it. Files under `copies` stay. It also
-   changes what else names the component: `COMPONENTS` in the `Makefile`, its entry in
-   `packages/base.toml`, links to its documents, and what the table says.
+   index in [DECISIONS.md](DECISIONS.md) has entries of it. Files under `copies` stay until
+   [their condition](#copies-that-exist-only-for-the-move) is met. It also changes what else names
+   the component: `COMPONENTS` in the `Makefile`, its entry in `packages/base.toml`, links to its
+   documents, and what the tables say. Before the first of these pull requests `locked_image.py`
+   and `stage10.py` need another list of the images' packages and programs: today they read it from
+   `packages/base.toml`.
 
 | | `slopfetch` | `slopbox` | `sloptls` | `slopgfx` | `slopsh` | `spam` | `slopcc` |
 |---|---|---|---|---|---|---|---|
@@ -308,12 +419,15 @@ build on its own.
 | ... for tests | `sdk-test.py`, `sdk-boot-test.py`, `split-test.py` (`FULL`) and `repro-test.sh`, which need another example | `sdk-test.py`, `repro-test.sh`, `SDK_TEST_PROGRAMS` in the `Makefile`, `scripts/analyze.sh` | `sdk-test.py`, `repro-test.sh`, `BUILD_FILES` and `SDK_TEST_PROGRAMS` in the `Makefile` | `sdk-test.py`, `SDK_TEST_PROGRAMS` and `SDK_TEST_COMPONENTS` in the `Makefile`, `scripts/analyze.sh` | `sdk-test.py`, `split-test.py` (it runs recipes with `build/bin/slopsh`), `component-limits-test.py`, `repro-test.sh`, `SDK_TEST_PROGRAMS`, `CHECK_LAST` and `SPLIT_TESTS_LAST` in the `Makefile` | `sdk-test.py`, `release-test.py`, `repro-test.sh`, `run-test-images-test.py`, `BUILD_FILES`, `CHECK_LAST` and `SDK_TEST_PROGRAMS` in the `Makefile`, `ubsan-trap-run` in `sloplibc/rules.mk`, `slopsh/rules.mk` | what [phase 3C](#phase-3--tools-for-separate-projects-and-pilots) lists |
 | ... for `slopcc` (3C) | `slopcc-build/vars.mk`, `slopcc-build/rules.mk`, `scripts/slopcc-libc.mk`, `tests/slopcc-build/libc_compare.py` | the same files and `tests/slopcc/diff_gcc.py` | nothing | as for `slopfetch` | the same files as for `slopbox`, `slopcc`'s slopsh suites and the two tests of them, `slopsh-left-out-test` and `slopsh-spam-path-test` | `slopcc-build/rules.mk`: `run-test-slopcc-package` boots a test program that links `spam`'s library (see below) | the same list |
 
-`sloptls` is a library, so it has no package (D-254). In step 6 an owner checks the archive in
-CI's artifact and adds it to the tag's release page on GitHub instead of signing it. Steps 7
-and 8 do not apply: `make release` builds the library from the archive, and `spam` pins it.
+`sloptls` is a library. Programs are built with its source archive, which they pin (D-254). In
+step 6 an owner checks the archive in CI's artifact and adds it to the tag's release page on
+GitHub. `make release` builds the library from the archive. A SPAM package of a library is
+decided (D-258) but not prepared yet, so steps 7 and 8 wait for it. Before `sloptls.lock` in
+`spam` advances, `spam`'s own suites have to pass with exactly that archive: they need the files
+in `sloptls/testing/`, which the build of the library does not.
 
-`spam` moves directly after `sloptls`, because until step 9 a change of the library would have
-to be made in two places. What differs:
+`spam` moves directly after `sloptls`, because until step 9 each release of the library has to
+be copied here for it. What differs:
 
 - Step 3 also needs the release of `sloptls`, `X.Y.Z` with the SHA-256 `LIBRARY_SUM`:
   `--library https://github.com/Slopinux/sloptls/releases/download/vX.Y.Z/sloptls-X.Y.Z.tar.gz
@@ -335,29 +449,29 @@ of `main` here must be in `slopinux.commit` too; the script puts `COMMIT` there.
 
 ## Phase 4 — the other components
 
-Approved by the owner on 2026-12-23: `sloptls`, `spam`, `slopbox`, `slopsh` and `slopgfx`
-each get their own repository, and this one uses their signed packages at pinned versions,
-not git submodules. It starts after phases 2 and 3. Move one component at a time:
+Every component gets its own repository (D-258), and this one uses their signed packages at
+pinned versions, not git submodules. It starts after phases 2 and 3. [The order](#the-order) has
+all of them; `sloptls`, `spam`, `slopbox`, `slopsh` and `slopgfx` are prepared:
 
 1. `spam`, which changes most often, with `sloptls` before it because `spam` links it.
    Building an image needs a `spam` to install packages with, so a pinned one has to come
    from outside the build.
-2. `slopbox` and `slopsh`. Both are prepared (D-249).
-3. `slopgfx`. It starts `slopuser`'s `/bin/login-verify`, which stays here (D-239), so the
-   two packages must agree on [that interface](slopuser/README.md#login-verify). `slopgfx` is
-   prepared (slopgfx-001).
+2. `slopbox` and `slopsh` (D-249).
+3. `slopgfx` (slopgfx-001). It starts `/bin/login-verify` (D-239), so the two packages must agree
+   on [that interface](slopuser/README.md#login-verify), wherever each of them is.
 
-They link `sloplibc`, and `sloptls` and `spam` also `slopcrypto`. Both stay here,
-so 3A's SDK has to provide `slopcrypto`'s headers and library too. A fix in either reaches a
-static program only when that program is released again:
+They link `sloplibc`, and `sloptls` and `spam` also `slopcrypto`. Until these two have their
+own repositories, the SDK is made from the files here; after that from their pinned releases. A
+fix in either reaches a static program only when that program is released again:
 [After a fix in a shared library](#after-a-fix-in-a-shared-library).
 
 For each: move its history, tests and docs as [above](#moving-a-component), make two
 releases, and use the package in the images before removing the source here. Suites that need
 several components stay here and run against the pinned packages.
 
-Done when: every component named here is built and released from its own repository, and
-all four images pass their QEMU suites from pinned packages.
+Done when: every program, library and package in [the table](#the-repository-of-each-program) is
+built and released from its own repository, the SDK is made from pinned releases, no copy with a
+condition is left, and all four images pass their QEMU suites from pinned packages.
 
 ### After a fix in a shared library
 
@@ -380,9 +494,13 @@ that of `slopcc` in `scripts/make-slopcc-packages.py`, and that of `slopcc-boots
 If it is not certain which programs use the faulty function, release all of them. In this order,
 where again only an owner merges, tags, signs and publishes:
 
-1. **Agent:** the fix here with a regression test, a higher number in `scripts/sdk-version`, and
-   higher versions of the affected packages of this repository, in one pull request. A fix
-   in `sloptls` starts in its own repository with a release, once it has one.
+1. **Agent:** the fix with a regression test in the library's own repository and a release of it,
+   once that is where it is edited ([the table](#the-repository-of-each-program)); until then the
+   fix is made here. Then here one pull request: the copy of that release ([step
+   4](#moving-a-component)), without which the SDK and the packages made here keep the faulty
+   code (after step 9 of its move the new pin instead); for `sloplibc` and `slopcrypto` a higher
+   number in `scripts/sdk-version`; and higher versions of the affected packages of this
+   repository.
 2. **Owner:** merge it, publish the SDK (the tag `sdk-N`) if its number is new, then, of the
    packages that `make packages` and `make slopcc-packages` write on this commit, sign and publish
    those with a new version.
@@ -390,7 +508,11 @@ where again only an owner merges, tags, signs and publishes:
    new pin of what was fixed: `sdk.lock`, or for `sloptls` the `sloptls.lock` of `spam`. `slopcc`
    comes first, because the recipes of the others build with it; `slopcc-bootstrap` gets a higher
    version too. **Owner:** merge, tag, sign and publish each.
-4. **Agent:** look for a component that was forgotten. Each line must name the new release:
+4. **Agent:** look for a component that was forgotten. The loop shows only what would be built
+   today: a released package can be older than the locks on `main`. So also compare, for every
+   package in the image locks, the SDK and the library pins of the commit that it was released
+   from. A shared check for that is planned
+   ([#522](https://github.com/Slopinux/slopinux/issues/522)) and not written yet.
 
    ```sh
    for name in slophello slopfetch slopcc spam slopbox slopsh slopgfx; do
@@ -458,8 +580,10 @@ All of them:
 
 ## Rules
 
-- `slopinit`, `sloplog`, `slopuser`, `sloplibc`, `slopcrypto` and `slopnet` stay in this
-  repository.
+- No component stays in this repository for good (D-258). A copy in two repositories is
+  temporary and has [a condition for its removal](#copies-that-exist-only-for-the-move).
+- A component's repository has no script, credential or CI job that publishes to the official
+  SPAM repository.
 - Dependency, audit and safety rules in [AGENTS.md](../AGENTS.md) apply in every
   repository. Never weaken the ELF audit to make a split work.
 - Keep every existing test. A moved test keeps its cases and pass criteria.
@@ -475,5 +599,5 @@ All of them:
 ## Order
 
 Phase 0 items 1 and 2 come first because they touch files everyone edits. Phase 1 and 3A
-can then run side by side. Phase 2 needs phase 1. Phase 4 comes last. Claim an item as
-AGENTS.md §1 describes before starting it.
+can then run side by side. Phase 2 needs phase 1. Phase 4 comes last;
+[its own order](#the-order) is above. Claim an item as AGENTS.md §1 describes before starting it.

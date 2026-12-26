@@ -38,5 +38,6 @@ was edited.
    [LIVE-REPO.md](https://github.com/Slopinux/slopinux/blob/main/docs/spam/LIVE-REPO.md#publishing)
    describes. To build from the recipe, clients need the `slopcc` package on the same channel.
 
-A library is not a package. Its release is one source archive, which programs pin by its
-SHA-256. An owner checks it and adds it to the tag's release page on GitHub.
+The release of a library is one source archive, which programs pin by its SHA-256. An owner
+checks it and adds it to the tag's release page on GitHub. A SPAM package of each library is
+planned (D-258 in Slopinux/slopinux), but the release tools cannot write one yet.
