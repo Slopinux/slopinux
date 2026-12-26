@@ -29,7 +29,8 @@ import base_packages
 
 PACKAGES = {name: package["programs"] for name, package in base_packages.PACKAGES.items()}
 IN_IMAGE = (  # the packages with programs of the Stage 6 image
-    "slopinit", "sloplog", "slopbox", "slopsh", "slopuser", "stage6-tests")
+    "slopinit", "sloplog", "slopbox", "slopsh", "slopuser", "stage6-journal-record",
+    "stage6-crash-writer")
 BUILD = Path(os.environ.get("BUILD", ROOT / "build")).resolve()
 IMAGE = Path(os.environ.get("IMAGE", BUILD / "stage6-root.img")).resolve()
 BIN = BUILD / "bin"
@@ -133,11 +134,11 @@ def test():
     restore()
 
     # Another program in a valid package reaches the image.
-    base_packages.write(scratch / "changed", "stage6-tests", BIN, "2.0.0")
+    base_packages.write(scratch / "changed", "stage6-crash-writer", BIN, "2.0.0")
     shutil.copy(BIN / "slophello", scratch / "changed/payload/bin/stage6-crash-writer")
     repository.publish(scratch / "changed")
     spam("repo", "update", "--root", state)
-    spam("install", "stage6-tests@2.0.0", "--root", state)
+    spam("install", "stage6-crash-writer@2.0.0", "--root", state)
     changed = scratch / "changed.img"
     build(state, changed)
     check(digest(changed) != normal, "the image ignores the installed programs")

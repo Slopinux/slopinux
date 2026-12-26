@@ -47,6 +47,9 @@ Afterwards delete `sloplibc.lock`, `sloplibc/` and `build/`.
    [LIVE-REPO.md](https://github.com/Slopinux/slopinux/blob/main/docs/spam/LIVE-REPO.md#publishing)
    describes. To build from the recipe, clients need the `slopcc` package on the same channel.
 
+If the release has a file `TEST-ONLY`, its program is only for tests: nobody signs or publishes it
+for an official channel.
+
 The release of a library has a source archive, which programs pin by its SHA-256. An owner
 checks it and adds it to the tag's release page on GitHub. If `settings.mk` sets
 `RELEASE_PACKAGE`, the release also has a SPAM package, which an owner signs and publishes like

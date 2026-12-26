@@ -58,7 +58,7 @@ sha256 = "@SHA256@"
 script = "./build.sh"
 """
 LIBRARY_SCRIPT = "#!/bin/slopsh\n# slopsh-version: 1\nset -eu\ncd /build/src/sloplib\n" \
-    "cp tool \"$DESTDIR/bin/tool\"\n"
+    "cp tool \"$DESTDIR/bin/tool\"\ncp tool \"$DESTDIR/libexec/helper\"\n"
 # spam package refuses root (D-112), and CI also runs this suite as root: release.py then
 # runs as this user. Group 0 lets it pass a /root that others may not enter.
 USER = {"user": 65534, "group": 0, "extra_groups": []} if os.geteuid() == 0 else {}
@@ -124,8 +124,8 @@ def release(top, *args, umask=0o022):
 
 
 def prepare(top, version, out=OUT, sources=("LICENSE", "slophello/slophello.c"),
-            programs=("bin/slophello=build/bin/slophello",), files=(), **options):
-    return release(top, "prepare", "recipe", version, out,
+            programs=("bin/slophello=build/bin/slophello",), files=(), more=(), **options):
+    return release(top, "prepare", "recipe", version, out, *more,
                    *(("--sources", *sources) if sources else ()),
                    *(("--programs", *programs) if programs else ()),
                    *(("--files", *files) if files else ()), **options)
@@ -196,6 +196,30 @@ def test_prepare():
     check(status == 0, output)
     check((first / "build/data/tree/payload/share/slophello/LICENSE").stat().st_mode
           == stat.S_IFREG | 0o644, "a data file is not 0644")
+
+    # A package that is only for tests says so in one more file, and in nothing else (D-265).
+    # Its manifest has the same mark, and neither may be there alone.
+    manifest = first / "recipe/package.toml.in"
+    text = manifest.read_text()
+    line = "# Only for tests: no official channel may have this package (D-265).\n"
+    status, output = prepare(first, "1.0.1", "build/test-only", more=("--test-only",))
+    check(status == 1 and "does not have the line" in output
+          and not (first / "build/test-only").exists(), output)
+    manifest.write_text(line + text)
+    status, output = prepare(first, "1.0.1", "build/test-only")
+    check(status == 1 and "is not given" in output
+          and not (first / "build/test-only").exists(), output)
+    status, output = prepare(first, "1.0.1", "build/test-only", more=("--test-only",))
+    manifest.write_text(text)
+    check(status == 0 and output.endswith("never publish it officially\n"), output)
+    marked, sums = tree(first / "build/test-only"), "SHA256SUMS"
+    mode, text = marked.pop("TEST-ONLY")
+    check(mode == stat.S_IFREG | 0o644 and text.startswith(b"slophello is only for tests")
+          and f"{hashlib.sha256(text).hexdigest()}  TEST-ONLY\n".encode() in marked.pop(sums)[1]
+          and {path: (mode, content and content.replace(line.encode(), b""))
+               for path, (mode, content) in marked.items()}
+          == {path: entry for path, entry in written.items() if path != sums},
+          f"--test-only writes {text} and {sorted(marked)}")
 
 
 def test_prepare_refusals():
@@ -500,7 +524,8 @@ def test_library_refusals():
     for place in ("../a.h", "/include/a.h", "include/../../a.h"):
         refused("not a plain relative path", more=[f"{place}=LICENSE"])
     refused("sloplib/include/b.h: No such file", more=["include/b.h=sloplib/include/b.h"])
-    refused("bin/tool: would not be executable", more=["bin/tool=build/lib/tool"])
+    for place in ("bin/tool", "libexec/helper"):
+        refused(f"{place}: would not be executable", more=[f"{place}=build/lib/tool"])
     refused("not in sloplib/ or the top directory", more=["--sources", "other/x.h"])
     refused("the package is sloplib, not other", name="other", more=["--sources", "LICENSE"])
     refused("'a/b' is not a name", name="a/b")
@@ -508,17 +533,18 @@ def test_library_refusals():
                              "--files", *library_files(headers))
     check(status == 1 and "no sources of the library sloplib" in output, output)
 
-    # A program is executable, and the trial notices one that is not any more.
-    status, output = prepare_library(top, "0.1.0", headers, "build/tool",
-                                     more=["--programs", "bin/tool=build/lib/tool"])
+    # A program is executable, and the trial notices one that is not any more, in either place.
+    status, output = prepare_library(top, "0.1.0", headers, "build/tool", more=[
+        "--programs", "bin/tool=build/lib/tool", "libexec/helper=build/lib/tool"])
     check(status == 0, output)
-    program = top / "build/tool/tree/payload/bin/tool"
-    check(stat.S_IMODE(program.stat().st_mode) == 0o755, "a program is not 0755")
-    program.chmod(0o644)
     spy()
-    status, output = release(top, "try", "build/tool", SPY)
-    check(status == 1 and "payload/bin/tool: not executable" in output, output)
-    program.chmod(0o755)
+    for place in ("bin/tool", "libexec/helper"):
+        program = top / "build/tool/tree/payload" / place
+        check(stat.S_IMODE(program.stat().st_mode) == 0o755, f"{place} is not 0755")
+        program.chmod(0o644)
+        status, output = release(top, "try", "build/tool", SPY)
+        check(status == 1 and f"payload/{place}: not executable" in output, output)
+        program.chmod(0o755)
     payload = top / "build/tool/tree/payload"  # as after unpacking with another umask
     for path, mode in ((payload / "include/a.h", 0o600), (payload / "lib/start.o", 0o664),
                        (payload / "include/sys", 0o700), (payload, 0o775)):
@@ -585,6 +611,9 @@ def test_program_release():
             status, output, files = make(more, environment=environment)
             check(status == 0 and "rolled back" in output
                   and f"tree/payload/{place}/slophello" in files, f"{place}, {environment}: {output}")
+        (top / OUT / "tree/payload" / place / "slophello").chmod(0o644)  # a transport lost it
+        status, output = release(top, "try", OUT, "sdk/bin/spam")
+        check(status == 1 and f"payload/{place}/slophello: not executable" in output, output)
         for arguments in (("RELEASE_DIRECTORY=libexec",), ("RELEASE_DIRECTORY=bin",), ("-e",)):
             status, output, files = make(more, *arguments,
                                          environment={"RELEASE_DIRECTORY": place})
@@ -596,6 +625,31 @@ def test_program_release():
         status, output, files = make(f"RELEASE_DIRECTORY := {word}\n")
         check(status != 0 and "must be bin or libexec" in output and not files,
               f"RELEASE_DIRECTORY {word!r}: {output}")
+
+    # RELEASE_TEST_ONLY (D-265): empty or yes, only from settings.mk, and with the manifest's line.
+    script.write_text(in_bin)
+    manifest = top / "recipe/package.toml.in"
+    unmarked = manifest.read_text()
+    marked = "# Only for tests: no official channel may have this package (D-265).\n" + unmarked
+    yes = "RELEASE_TEST_ONLY := yes\n"
+    for more, text in (("", unmarked), ("RELEASE_TEST_ONLY :=\n", unmarked), (yes, marked)):
+        manifest.write_text(text)
+        status, output, files = make(more, environment={"RELEASE_TEST_ONLY": "" if more else "yes"})
+        check(status == 0 and ("TEST-ONLY" in files) == (more == yes), f"{more}: {output}")
+        for arguments in (("RELEASE_TEST_ONLY=yes",), ("RELEASE_TEST_ONLY=",), ("-e",)):
+            status, output, files = make(more, *arguments, environment={"RELEASE_TEST_ONLY": "yes"})
+            check(status != 0 and "set in settings.mk only" in output and not files,
+                  f"{more}{arguments}: {output}")
+    for more, text in (("RELEASE_TESTONLY := yes\n", marked), ("", marked), (yes, unmarked)):
+        manifest.write_text(text)
+        status, output, files = make(more)
+        check(status != 0 and "the line '# Only for tests" in output and not files,
+              f"{more}: {output}")
+    manifest.write_text(marked)
+    for word in ("no", "Yes", "yes yes", "1"):
+        status, output, files = make(f"RELEASE_TEST_ONLY := {word}\n")
+        check(status != 0 and "must be yes or empty" in output and not files,
+              f"RELEASE_TEST_ONLY {word}: {output}")
 
 
 def test_component_release():
@@ -699,7 +753,8 @@ def test_try():
     spy()
     status, output = attempt(OUT, SPY, *previous)
     check(status == 0 and "slophello 1.0.2" in output
-          and "updated from 1.0.1 and rolled back" in output, output)
+          and "updated from 1.0.1 and rolled back" in output
+          and "only for tests" not in output, output)
     calls = [json.loads(line) for line in LOG.read_text().splitlines()]
     done = [" ".join(args[:2] if args[0] in ("repo", "key") else args[:1])
             for args, _, _ in calls]

@@ -27,6 +27,8 @@ Edit a row only when a component's state changes.
 | Stage 10 media | SYSTEM-TESTED | [stage10](stage10/STATUS.md) |
 | stage10-firstboot | SYSTEM-TESTED | [stage10-firstboot](stage10-firstboot/STATUS.md) |
 | stage10-install | SYSTEM-TESTED | [stage10-install](stage10-install/STATUS.md) |
+| stage6-journal-record | SYSTEM-TESTED | [stage6-journal-record](stage6-journal-record/STATUS.md) |
+| stage6-crash-writer | SYSTEM-TESTED | [stage6-crash-writer](stage6-crash-writer/STATUS.md) |
 | build system | UNIT-TESTED | below |
 | Stage 6 root image | SYSTEM-TESTED | below |
 | ELF audit | UNIT-TESTED | below |
@@ -68,7 +70,7 @@ Edit a row only when a component's state changes.
 ### Stage 6 root image
 
 - **State:** SYSTEM-TESTED
-- **Implemented:** `scripts/stage10.py stage6` (D-247), `scripts/make-disk-image.sh --tree`, `config/slop/services-stage6`, `config/slop/stage6-overlay`, `tests/stage6/journal-record.c`, `tests/stage6/crash-writer.c`; 256 MiB ext4 with the ext4 journal and `errors=remount-ro` (D-080) on virtio with slopinit, slopuser, getty/login, sloplogd, slopbox/slopsh, alice/root fixtures and a per-user service; `--installed` builds the same image from an installed SPAM profile, with `passwd` from `libexec/` (D-237, D-243, `stage6-packages-test`)
+- **Implemented:** `scripts/stage10.py stage6` (D-247), `scripts/make-disk-image.sh --tree`, `config/slop/services-stage6`, `config/slop/stage6-overlay`, the test programs [stage6-journal-record](stage6-journal-record/STATUS.md) and [stage6-crash-writer](stage6-crash-writer/STATUS.md); 256 MiB ext4 with the ext4 journal and `errors=remount-ro` (D-080) on virtio with slopinit, slopuser, getty/login, sloplogd, slopbox/slopsh, alice/root fixtures and a per-user service; `--installed` builds the same image from an installed SPAM profile, with `passwd` from `libexec/` (D-237, D-243, `stage6-packages-test`)
 - **Missing:** larger root, independent review, a Slopinux `fsck` (none: the kernel's journal replay is the only repair, D-080)
 - **Builds:** ok 2026-12-05 (ELF audits; fixed UUID/hash seed and `SOURCE_DATE_EPOCH=0`; reproducible); journaled image and `stage6-crash-writer` ok 2026-12-06 in the dev container (ELF audit 7/7, two image builds identical)
 - **Tests:** `run-test-stage6-system` 33 checks PASS 2026-12-05 across two boots, and the same suite PASS with the UBSan image; `repro-check` compares the normal image byte for byte; `run-test-stage6-crash` (D-080) 93 checks PASS 2026-12-06 in the dev container under TCG: three SIGKILLs mid-write, every next boot replayed the journal and kept every acknowledged record (96, 1,792 and 5,680); on x86_64 with KVM (CI runs 47644461746 and 47646208347, 2026-12-06) the crash suite (93), the 36-check two-boot suite and its UBSan build PASS; `run-test-stage6-packages` (D-243) 10 checks PASS 2026-12-23 with KVM and with TCG

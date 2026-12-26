@@ -10,6 +10,9 @@
 #                     command line can change it, because the recipe has the place too
 #   RELEASE_SOURCES   the files that the recipe builds them from; none for a program that
 #                     cannot be built on Slopinux: the package then has no recipe
+#   RELEASE_TEST_ONLY yes for a package that no official channel may have, because its program is
+#                     only for tests (D-265). Nothing else but empty is accepted, and only settings.mk
+#                     counts. recipe/package.toml.in must have the line that release.py wants
 #   UBSAN_PROGRAMS    the UBSan builds in build/bin, if any: at least all that are named *-ubsan
 #
 # or, for a library, instead of RELEASE_PROGRAMS (D-254):
@@ -76,11 +79,18 @@ include $(LIBRARIES:%=%/library.mk)
 BUILD_FILES := Makefile settings.mk $(SDK)/SHA256SUMS $(COMPONENT)/vars.mk $(COMPONENT)/rules.mk \
                $(LIBRARIES:%=%/vars.mk) $(LIBRARIES:%=%/library.mk)
 RELEASE_DIRECTORY := bin
+RELEASE_TEST_ONLY :=
 include settings.mk
 ifneq ($(origin RELEASE_DIRECTORY) $(RELEASE_DIRECTORY),file bin)
 ifneq ($(origin RELEASE_DIRECTORY) $(RELEASE_DIRECTORY),file libexec)
 $(error RELEASE_DIRECTORY must be bin or libexec and set in settings.mk only, not \
     "$(RELEASE_DIRECTORY)" from $(origin RELEASE_DIRECTORY))
+endif
+endif
+ifneq ($(origin RELEASE_TEST_ONLY):$(RELEASE_TEST_ONLY),file:)
+ifneq ($(origin RELEASE_TEST_ONLY):$(RELEASE_TEST_ONLY),file:yes)
+$(error RELEASE_TEST_ONLY must be yes or empty and set in settings.mk only, not \
+    "$(RELEASE_TEST_ONLY)" from $(origin RELEASE_TEST_ONLY))
 endif
 endif
 include $(COMPONENT)/rules.mk
@@ -178,7 +188,8 @@ RELEASE_KIND   := source $(COMPONENT)
 endif
 else
 ifdef RELEASE_PROGRAMS
-RELEASE_FILES = $(if $(RELEASE_SOURCES),--sources $(sort $(RELEASE_SOURCES))) \
+RELEASE_FILES = $(if $(RELEASE_TEST_ONLY),--test-only) \
+                $(if $(RELEASE_SOURCES),--sources $(sort $(RELEASE_SOURCES))) \
                 --programs $(foreach program,$(RELEASE_PROGRAMS),\
                     $(RELEASE_DIRECTORY)/$(program)=build/bin/$(program))
 release: $(RELEASE_PROGRAMS:%=$(BUILD)/.audit-%) sdk-parts-check

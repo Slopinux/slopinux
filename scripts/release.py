@@ -2,7 +2,7 @@
 """Prepare a component's release and try it (D-241). Run it in the component's directory.
 
 release.py prepare RECIPE VERSION OUT [--sources FILE...] [--programs PLACE=FILE...]
-                   [--files PLACE=FILE...] [--library NAME]
+                   [--files PLACE=FILE...] [--library NAME] [--test-only]
   RECIPE holds package.toml.in and build.sh.in. @VERSION@ in both and @SHA256@, of the
   source archive, in the first are filled in. Below the directory's build/ it writes
     OUT/tree/     package.toml and payload/, for `spam package`: the programs with mode
@@ -16,6 +16,8 @@ release.py prepare RECIPE VERSION OUT [--sources FILE...] [--programs PLACE=FILE
   With --library it is the package of a library (D-261), and OUT also has the archive
   NAME-VERSION.tar.gz that `source` writes. The recipe builds from the same archive, in
   /build/src/NAME. Without a build.sh.in the package has no recipe.
+  With --test-only there is also OUT/TEST-ONLY, which says that no official channel may have
+  this package: its program is only for tests (D-265).
   The output depends only on the version and the contents of the files.
 
 release.py source NAME VERSION OUT --sources FILE...
@@ -54,6 +56,9 @@ import tomllib
 
 VERSION = re.compile(r"(0|[1-9][0-9]{0,8})(\.(0|[1-9][0-9]{0,8})){2}")
 PLACEHOLDER = re.compile(r"@(\w+)@")
+TEST_ONLY = "TEST-ONLY"
+# The line of package.toml.in that goes with --test-only, so that neither is lost alone (D-265).
+TEST_ONLY_LINE = "# Only for tests: no official channel may have this package (D-265)."
 ROLES = ("root", "targets", "snapshot", "timestamp")
 # The commands in /bin of the Slopinux images and the package each belongs to (D-243). The
 # login PATH has installed programs before /bin, so in bin/ of another package they would
@@ -306,8 +311,13 @@ def prepare(args):
     if library not in (None, package):
         refuse(f"{templates}: the package is {package}, not {library}")
     check_commands(package, places)
+    marked = TEST_ONLY_LINE in contents(templates / "package.toml.in").decode().splitlines()
+    if marked != args.test_only:
+        refuse(f"{templates / 'package.toml.in'}: it {'has' if marked else 'does not have'} the line "
+               f"'{TEST_ONLY_LINE}', but --test-only (RELEASE_TEST_ONLY := yes in settings.mk) is "
+               f"{'not ' if marked else ''}given")
     for place in files:
-        if place.startswith("bin/"):
+        if place.startswith("bin/") or os.path.dirname(place) == "libexec":
             refuse(f"{place}: would not be executable; name it with --programs")
     if recipe:  # The package and the recipe must have the programs at the same places.
         script = contents(templates / "build.sh.in").decode(errors="replace")
@@ -325,10 +335,14 @@ def prepare(args):
     if library is not None:
         write(out / f"{library}-{args.version}.tar.gz", archive(library, sources))
     write_tree(out / "tree", manifest, programs, files)
+    if args.test_only:
+        write(out / TEST_ONLY, f"{package} is only for tests (D-265). Never publish it in an "
+                               "official channel.\n".encode())
     write(out / "SHA256SUMS", sums(out).encode())
     print(f"release.py: prepared in {out}: the package {'and the recipe ' if recipe else ''}"
           f"of version {args.version}{'' if recipe else ', which has no recipe'}"
-          + (f", and the source of {library}" if library else ""))
+          + (f", and the source of {library}" if library else "")
+          + ("; only for tests, never publish it officially" if args.test_only else ""))
 
 
 # ---------------------------------------------------------------------------
@@ -349,9 +363,9 @@ def prepared(out):
     payload = out / "tree/payload"
     for path in (payload, *sorted(payload.rglob("*"))):  # SHA256SUMS has no modes
         mode = stat.S_IMODE(path.stat().st_mode)
-        if path.parent == payload / "bin" and mode != 0o755:
+        if path.parent in (payload / "bin", payload / "libexec") and mode != 0o755:
             refuse(f"{path}: not executable; copy prepared inputs with their modes")
-        # A file elsewhere may be a program too, such as libexec/passwd.
+        # A file elsewhere may be a program too, such as libexec/NAME/PROGRAM.
         if mode != 0o755 and (path.is_dir() or mode != 0o644):
             refuse(f"{path}: its mode is {mode:04o}, not {'0755' if path.is_dir() else '0644'}; "
                    "copy prepared inputs with their modes")
@@ -373,7 +387,9 @@ def attempt(args):
     fetched = "recipe fetched" if (release[0] / "recipe").exists() else "without a recipe"
     print(f"release.py: {release[1]} {release[2]}: signed twice with the same result, "
           f"published, {fetched}, package installed and verified"
-          + (f", updated from {releases[0][2]} and rolled back" if args.previous else ""))
+          + (f", updated from {releases[0][2]} and rolled back" if args.previous else "")
+          + ("; only for tests, never publish it officially"
+             if (args.out / TEST_ONLY).exists() else ""))
 
 
 def trial(scratch, program, releases):
@@ -458,6 +474,8 @@ def main():
     action.add_argument("--programs", nargs="+", default=[], metavar="PLACE=FILE")
     action.add_argument("--files", nargs="+", default=[], metavar="PLACE=FILE")
     action.add_argument("--library", metavar="NAME", help="of the library and its directory")
+    action.add_argument("--test-only", action="store_true",
+                        help="say in OUT that no official channel may have the package")
     action = actions.add_parser("source", allow_abbrev=False)
     action.set_defaults(run=source)
     action.add_argument("name", help="of the library and its directory")

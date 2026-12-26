@@ -63,8 +63,14 @@ version = "0.1.0"
 description = "Installer that writes Slopinux to a blank disk"
 programs = ["libexec/stage10-install"]
 
-[stage6-tests]
+[stage6-journal-record]
 version = "0.1.0"
-description = "Test programs of the Stage 6 image"
-programs = ["bin/stage6-journal-record", "bin/stage6-crash-writer"]
+description = "Test program that writes one record to the journal"
+programs = ["bin/stage6-journal-record"]
+test-only = true
+
+[stage6-crash-writer]
+version = "0.1.0"
+description = "Test program that writes records which must survive a power cut"
+programs = ["bin/stage6-crash-writer"]
 test-only = true

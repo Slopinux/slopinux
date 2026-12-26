@@ -26,8 +26,8 @@ ROOTFS  := $(BUILD)/rootfs
 .DEFAULT_GOAL := all
 
 COMPONENTS := sloplibc slopcrypto slopuser slophello slopfetch slopinit sloplog slopbox \
-              slopgfx slopnet slopsh sloptls spam slopcc slopcc-build stage10-firstboot \
-              stage10-install stage10 rust-port
+              slopgfx slopnet slopsh sloptls spam slopcc slopcc-build stage6-crash-writer \
+              stage6-journal-record stage10-firstboot stage10-install stage10 rust-port
 # Every file the build rules are read from; the slopcc builds depend on it.
 BUILD_FILES := Makefile scripts/toolchain.mk $(COMPONENTS:%=%/vars.mk) $(COMPONENTS:%=%/rules.mk) \
                sloplibc/objects.mk sloplibc/library.mk slopcrypto/library.mk \
@@ -61,12 +61,6 @@ STAGE6_ROOT_SOURCES := scripts/stage10.py scripts/mkcpio.py scripts/make-disk-im
     scripts/release.py packages/base.toml \
     config/slop/sloplog.conf $(wildcard $(STAGE6_CONFIG)/*/*.conf) \
     $(shell find $(STAGE6_OVERLAY) -type f 2>/dev/null | LC_ALL=C sort)
-STAGE6_JOURNAL_RECORD := $(BIN)/stage6-journal-record
-STAGE6_JOURNAL_RECORD_OBJ := $(OBJ)/tests/stage6/journal-record.o
-STAGE6_JOURNAL_RECORD_AUDIT := $(BUILD)/.audit-stage6-journal-record
-STAGE6_CRASH_WRITER := $(BIN)/stage6-crash-writer
-STAGE6_CRASH_WRITER_OBJ := $(OBJ)/tests/stage6/crash-writer.o
-STAGE6_CRASH_WRITER_AUDIT := $(BUILD)/.audit-stage6-crash-writer
 STAGE6_ROOT_IMAGE := $(BUILD)/stage6-root.img
 STAGE6_ROOT_TREE := $(BUILD)/rootfs-stage6
 STAGE6_ROOT_IMAGE_UBSAN := $(BUILD)/stage6-root-ubsan.img
@@ -120,7 +114,7 @@ SDK_TEST_PROGRAMS  := slopbox-ubsan slopbox-guard-test slopbox-ps-race-test \
     sloparc-ubsan cc-ubsan slopcc-pp-fuzz slopcc-parse-fuzz slopcc-sema-fuzz slopas-fuzz \
     slopld-fuzz slopcrypto-test slopcrypto-test-ubsan slopcrypto-rust-test sloptls-test-ubsan \
     sloptls-trace-ubsan sloptls-trace spam-https-test-ubsan \
-    sandbox-probe stage10-firstboot-steps stage10-install-steps
+    sandbox-probe stage6-journal-record-at-path stage10-firstboot-steps stage10-install-steps
 # The spam in it, which tries the components' releases. When spam has moved to its own
 # repository, this is the program of its pinned package (D-254).
 SDK_SPAM           := $(BIN)/spam
@@ -154,7 +148,7 @@ UBSAN_COMPONENT_AUDITS := $(SLOPINIT_UBSAN_AUDIT) $(SLOPCTL_UBSAN_AUDIT) \
     decisions-check-test ubsan-components initramfs-test repro-check run run-slopsh \
     slopsh-initramfs run-test-slopsh \
     console-image-test run-tests run-test-stage6-system-ubsan run-qemu-test stage6-disk-test \
-    stage6-disk-image run-test-stage6-disk stage6-journal-record stage6-crash-writer \
+    stage6-disk-image run-test-stage6-disk \
     run-test-stage6-crash stage6-root-image stage6-root-image-ubsan run-test-stage6-system \
     run-test-userdb-recovery clean elf-audit-test clippy-toolchain-probe-rust clippy \
     kernel-module-test rust-version-test run-network-test attribution-test stage6-journal-test \
@@ -268,37 +262,6 @@ stage6-disk-image: $(STAGE6_DISK_TEST_AUDIT) scripts/make-disk-image.sh
 	    $(STAGE6_DISK_ROOTFS)
 
 # Stage 6 #9: real ext4 root image and two-boot system integration
-
-$(STAGE6_JOURNAL_RECORD): $(STAGE6_JOURNAL_RECORD_OBJ) $(SLOPLIBC_START) $(SLOPLIBC_LIB)
-	@mkdir -p $(dir $@)
-	@$(BUILD_STEP) $(LOGS)/link-stage6-journal-record.log \
-	    $(CC) $(LDFLAGS) -Wl,-Map=$@.map -o $@ \
-	    $(STAGE6_JOURNAL_RECORD_OBJ) $(SLOPLIBC_START) $(SLOPLIBC_LIB)
-
-$(STAGE6_JOURNAL_RECORD_AUDIT): $(STAGE6_JOURNAL_RECORD)
-	@$(BUILD_STEP) $(LOGS)/audit-stage6-journal-record.log \
-	    $(PYTHON) scripts/elf-audit.py --map $(STAGE6_JOURNAL_RECORD).map \
-	    $(STAGE6_JOURNAL_RECORD)
-	@touch $@
-	@echo "stage6-journal-record: audited"
-
-stage6-journal-record: $(STAGE6_JOURNAL_RECORD_AUDIT)
-
-# Test-only writer for the unclean power-off suite (D-080).
-$(STAGE6_CRASH_WRITER): $(STAGE6_CRASH_WRITER_OBJ) $(SLOPLIBC_START) $(SLOPLIBC_LIB)
-	@mkdir -p $(dir $@)
-	@$(BUILD_STEP) $(LOGS)/link-stage6-crash-writer.log \
-	    $(CC) $(LDFLAGS) -Wl,-Map=$@.map -o $@ \
-	    $(STAGE6_CRASH_WRITER_OBJ) $(SLOPLIBC_START) $(SLOPLIBC_LIB)
-
-$(STAGE6_CRASH_WRITER_AUDIT): $(STAGE6_CRASH_WRITER)
-	@$(BUILD_STEP) $(LOGS)/audit-stage6-crash-writer.log \
-	    $(PYTHON) scripts/elf-audit.py --map $(STAGE6_CRASH_WRITER).map \
-	    $(STAGE6_CRASH_WRITER)
-	@touch $@
-	@echo "stage6-crash-writer: audited"
-
-stage6-crash-writer: $(STAGE6_CRASH_WRITER_AUDIT)
 
 stage6-root-image: $(SLOPINIT_AUDIT) $(SLOPCTL_AUDIT) $(SLOPLOGD_AUDIT) \
                    $(SLOPLOG_AUDIT) $(SLOPBOX_AUDIT) $(SLOPSH_AUDIT) \
@@ -490,6 +453,7 @@ SDK_TEST_COMPONENTS := $(LIBDIR)/start.o $(SLOPLIBC_LIB) $(SLOPLIBC_UBSAN_LIB) $
     $(BUILD)/.audit-slopld \
     $(BUILD)/.audit-sloparc $(BUILD)/.audit-cc $(SLOPCRYPTO_LIB) $(SLOPCRYPTO_UBSAN_LIB) \
     $(SLOPCRYPTO_RLIB) $(SLOPTLS_RLIB) $(BUILD)/.audit-spam \
+    $(STAGE6_JOURNAL_RECORD_AUDIT) $(STAGE6_CRASH_WRITER_AUDIT) \
     $(STAGE10_FIRSTBOOT_AUDIT) $(STAGE10_INSTALL_AUDIT)
 
 # One component at a time built from its own directory and the SDK: the same bytes.
@@ -840,5 +804,4 @@ clean:
 
 # Header dependencies generated by -MMD. make object-deps-test fails for a C or assembly
 # object whose .d file is not read here or in a rules.mk.
--include $(PROBE_OBJS:.o=.d) $(STAGE6_DISK_TEST_OBJ:.o=.d) $(STAGE6_JOURNAL_RECORD_OBJ:.o=.d) \
-    $(STAGE6_CRASH_WRITER_OBJ:.o=.d)
+-include $(PROBE_OBJS:.o=.d) $(STAGE6_DISK_TEST_OBJ:.o=.d)

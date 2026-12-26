@@ -46,7 +46,7 @@ never end up in a runtime image, and the ELF audit enforces that.
 
 ## Running tests
 
-Tests of one component are described in its own file (D-234): [sloplibc](sloplibc/TESTING.md), [slopinit](slopinit/TESTING.md), [sloplog](sloplog/TESTING.md), [slopbox](slopbox/TESTING.md), [slopsh](slopsh/TESTING.md), [slopuser](slopuser/TESTING.md), [slopcrypto](slopcrypto/TESTING.md), [sloptls](sloptls/TESTING.md), [slopnet](slopnet/TESTING.md), [spam](spam/TESTING.md), [slopfetch](slopfetch/TESTING.md), [slopgfx](slopgfx/TESTING.md), [slopcc](slopcc/TESTING.md), [rust-port](rust-port/TESTING.md), [stage10](stage10/TESTING.md), [stage10-firstboot](stage10-firstboot/TESTING.md), [stage10-install](stage10-install/TESTING.md).
+Tests of one component are described in its own file (D-234): [sloplibc](sloplibc/TESTING.md), [slopinit](slopinit/TESTING.md), [sloplog](sloplog/TESTING.md), [slopbox](slopbox/TESTING.md), [slopsh](slopsh/TESTING.md), [slopuser](slopuser/TESTING.md), [slopcrypto](slopcrypto/TESTING.md), [sloptls](sloptls/TESTING.md), [slopnet](slopnet/TESTING.md), [spam](spam/TESTING.md), [slopfetch](slopfetch/TESTING.md), [slopgfx](slopgfx/TESTING.md), [slopcc](slopcc/TESTING.md), [rust-port](rust-port/TESTING.md), [stage10](stage10/TESTING.md), [stage10-firstboot](stage10-firstboot/TESTING.md), [stage10-install](stage10-install/TESTING.md), [stage6-journal-record](stage6-journal-record/TESTING.md), [stage6-crash-writer](stage6-crash-writer/TESTING.md).
 This section keeps the tests of shared tools and of whole images. Describe a new test in
 the file of the component it tests.
 
@@ -371,14 +371,14 @@ the file of the component it tests.
   `bin/passwd`, or with a command of another package, must be refused before anything is
   written. Every program of the Stage 6 image, the disk, the installer and Live must be in
   exactly one package of `packages/base.toml`, every packaged program in an image, and the
-  `test-only` package in Stage 6 alone (D-245). `stage10.py` builds the last three for this from
+  `test-only` packages in Stage 6 alone (D-245). `stage10.py` builds the last three for this from
   files that contain only their own name, without the tools that make filesystems. What `make
   packages` wrote must be the programs of `build/bin` byte for byte, with the right modes and
   `SHA256SUMS`, and pass the ELF audit.
 - `make sdk-test` (part of `check`) — builds `sloplibc`, `slopcrypto`, `slophello`, `slopfetch`, `slopbox`,
   `slopsh`, `slopgfx`, `slopcc` (with `slopas`, `slopld`, `sloparc` and `cc`), `sloptls`, `spam`,
-  `stage10-firstboot` and `stage10-install` one at a time in `build/test/sdk/`, from a copy of the
-  component's directory and the unpacked archive of
+  `stage10-firstboot`, `stage10-install`, `stage6-journal-record` and `stage6-crash-writer` one at a
+  time in `build/test/sdk/`, from a copy of the component's directory and the unpacked archive of
   `make sdk-archive` (D-238, D-240).
   Every program must pass the audit there and equal the ordinary build's byte for byte;
   for `sloptls`, `slopcrypto` and `sloplibc` that is the library, which holds nothing to audit until a program
@@ -408,8 +408,9 @@ the file of the component it tests.
   The recipe's commands, run on this host with `slopsh` and `slopcc`, must install the files of
   the package with their modes and no others, so that a recipe cannot hide a command of the
   system either (D-243), and its programs must pass the suite `recipe-suite` there, also with a
-  source file more. The two programs of Stage 10 may not run on the host and have no such suite
-  (D-264): there the recipe's program is only built.
+  source file more. The two programs of Stage 10 may not run on the host, and `stage6-journal-record`
+  needs `sloplogd`, so they have no such suite (D-264, D-265): there the recipe's program is only
+  built. A release must have the file `TEST-ONLY` exactly if `packages/base.toml` says `test-only`.
   A library has no recipe; its `make release` builds it from the released archive (D-254).
   `spam` has none either, and gets the source of `sloptls` as such an archive, made here. That
   archive must be refused when it is changed, and the unpacked source when its lock is newer or
