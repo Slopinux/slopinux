@@ -16,6 +16,9 @@
 COMPONENT := @COMPONENT@
 # Copies that settings.mk makes beside build/ and sdk/. Git ignores them.
 GENERATED :=@GENERATED@
+# What @COMPONENT@ needs from other repositories. A missing pin is refused, even if what it names
+# is still here: a new clone could not build.
+PINS :=@PINS@
 
 .PHONY: all clean
 all:
@@ -43,7 +46,7 @@ endef
 
 # NAME.header is such a line for one file: the header that the program NAME has for others, at the
 # tag of a release of it (D-272). make fetches it to NAME/include/NAME.h before it builds anything.
-PROTOCOLS := $(basename $(wildcard *.header))
+PROTOCOLS := $(basename $(filter %.header,$(PINS)))
 HEADERS   := $(foreach name,$(PROTOCOLS),$(name)/include/$(name).h)
 $(HEADERS):
 	@set -eu; $(call ONE_LINE,$(basename $(@F)).header); \
@@ -64,6 +67,9 @@ CONTENTS = { cat $(1).lock; \
 UNPACKED = $(patsubst %/,%,$(wildcard $(patsubst %.lock,%/,$(filter-out sdk.lock,$(wildcard *.lock)))))
 
 ifneq ($(MAKECMDGOALS),clean)
+$(foreach pin,$(PINS),$(if $(wildcard $(pin)),,$(error $(pin) is missing)))
+$(foreach pin,$(filter-out $(PINS),$(wildcard *.header)),\
+    $(error $(pin) is not in PINS in the Makefile))
 $(foreach name,$(UNPACKED),$(if \
     $(shell $(call CONTENTS,$(name)) | cmp -s - $(name)/.unpacked && echo same),,\
     $(error $(name)/ is not what $(name).lock pins: delete it and run make again)))
@@ -75,6 +81,17 @@ $(foreach name,$(PROTOCOLS),$(if $(wildcard $(name)/.),$(if \
 $(if $(wildcard sdk/.),$(if $(shell cmp -s sdk.lock sdk/.unpacked && echo same),,\
     $(error sdk/ is not what sdk.lock pins: run make clean)))
 include sdk/component.mk
+# make compares only times, and a header that somebody put here may be older than the objects. So
+# if the pins are not those of the last build in $(BUILD), the headers get a new time. A header that
+# is not here yet is fetched after this, or not if that fails: then the next make has to do it again.
+ifneq ($(and $(OBJ),$(PROTOCOLS)),)
+$(if $(shell pins="$$(cat $(PROTOCOLS:%=%.header))"; \
+    if [ "$$pins" != "$$(cat $(BUILD)/headers 2>&1)" ]; then \
+        for header in $(HEADERS); do [ -e $$header ] || pins=unknown; done; \
+        { [ ! -e $(OBJ) ] || touch -c $(HEADERS); } && mkdir -p $(BUILD) && \
+        echo "$$pins" >$(BUILD)/headers; \
+    fi && echo done),,$(error cannot write $(BUILD)/headers or give $(HEADERS) a new time))
+endif
 endif
 
 # Some tests leave directories that rm may not empty. The - is for those of another user, into

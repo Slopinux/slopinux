@@ -328,7 +328,9 @@ def own_files(source, commit, component, out, locks, generated, workflow):
             refuse(f"{path} would replace a file of the component")
         new.parent.mkdir(parents=True, exist_ok=True)
         text = git(source, "show", f"{commit}:{path}").replace("@COMPONENT@", component)
-        new.write_text(text.replace("@GENERATED@", "".join(f" {name}" for name in generated)))
+        for mark, names in (("@GENERATED@", generated), ("@PINS@", sorted(locks))):
+            text = text.replace(mark, "".join(f" {name}" for name in names))
+        new.write_text(text)
     for name, lock in locks.items():
         (out / name).write_text(lock)
     # The Makefile puts a library or a header beside the component, as it does the SDK.
