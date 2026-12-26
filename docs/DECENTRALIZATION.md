@@ -283,8 +283,8 @@ not git submodules. It starts after phases 2 and 3. Move one component at a time
 
 They link `sloplibc`, and `sloptls` and `spam` also `slopcrypto`. Both stay here,
 so 3A's SDK has to provide `slopcrypto`'s headers and library too. A fix in either reaches a
-static program only when that program is released again, so the first move also defines how
-all users of a library are rebuilt after a security fix.
+static program only when that program is released again:
+[After a fix in a shared library](#after-a-fix-in-a-shared-library).
 
 For each: move its history, tests and docs as [above](#moving-a-component), make two
 releases, and use the package in the images before removing the source here. Suites that need
@@ -292,6 +292,73 @@ several components stay here and run against the pinned packages.
 
 Done when: every component named here is built and released from its own repository, and
 all four images pass their QEMU suites from pinned packages.
+
+### After a fix in a shared library
+
+Every program contains its own copy of `sloplibc`, and some of `slopcrypto` and `sloptls`. It
+keeps the old code until it is released again with the new library (D-252). What has to be
+released again:
+
+| Fix in | Packages of this repository | Packages with a repository of their own |
+|---|---|---|
+| `sloplibc` | all in `packages/base.toml` that have not moved, and `slopcc` and `slopcc-bootstrap` as long as they are here | all, `slopcc-bootstrap` too; `slopcc` also carries the library for the programs it builds |
+| `slopcrypto` | `slopuser`, and `spam` as long as it is here | `spam` |
+| `sloptls` | `spam` as long as it is here | `spam` |
+
+A component that has moved is released from its own repository only, although `packages/base.toml`
+has it until the last step of its move. The versions of the others are in `packages/base.toml`,
+that of `slopcc` in `scripts/make-slopcc-packages.py`, and that of `slopcc-bootstrap` in
+`spam/recipes/slopcc-bootstrap/package.toml`. The optional Rust package (`rust-port/`) contains
+`sloplibc` too, but is not published.
+
+If it is not certain which programs use the faulty function, release all of them. In this order,
+where again only an owner merges, tags, signs and publishes:
+
+1. **Agent:** the fix here with a regression test, a higher number in `scripts/sdk-version`, and
+   higher versions of the affected packages of this repository, in one pull request. A fix
+   in `sloptls` starts in its own repository with a release, once it has one.
+2. **Owner:** merge it, publish the SDK (the tag `sdk-N`) if its number is new, then, of the
+   packages that `make packages` and `make slopcc-packages` write on this commit, sign and publish
+   those with a new version.
+3. **Agent:** in each affected component repository a pull request with a higher version and a
+   new pin of what was fixed: `sdk.lock`, or for `sloptls` the `sloptls.lock` of `spam`. `slopcc`
+   comes first, because the recipes of the others build with it; `slopcc-bootstrap` gets a higher
+   version too. **Owner:** merge, tag, sign and publish each.
+4. **Agent:** look for a component that was forgotten. Each line must name the new release:
+
+   ```sh
+   for name in slophello slopfetch slopcc spam slopbox slopsh slopgfx; do
+       echo "$name $(curl -fsSL https://raw.githubusercontent.com/Slopinux/$name/main/sdk.lock)"
+   done
+   echo "spam $(curl -fsSL https://raw.githubusercontent.com/Slopinux/spam/main/sloptls.lock)"
+   ```
+
+5. **Owner or agent:** new locks and images ([above](#the-first-released-images), steps 3 to
+   7). The fixed images have to be out before the next two steps, which tell users to take them.
+6. **Owner:** withdraw the faulty versions in every channel that has them, so that `spam check`
+   warns whoever installed one ([README](spam/README.md)). `admin.py` and `publisher.py` are
+   those of [spam-tools](https://github.com/Slopinux/spam-tools), `PIN` is the fingerprint of the
+   channel and `KEY` your `targets` key for it. Each request withdraws one version and needs a new
+   copy:
+
+   ```sh
+   python3 -IB publisher.py get dev COPY
+   python3 -IB admin.py unpublish dev COPY PIN REQUEST.json KEY NAME@VERSION "REASON"
+   python3 -IB publisher.py send REQUEST.json
+   ```
+
+   A version of `slopcc` is refused as long as a package in the channel names it as a build
+   dependency, even if the fixed one is there. `spam repo unpublish` has `--ignore-dependents` for
+   this, but `admin.py` cannot pass it on yet, so `spam-tools` needs a change first. Use the option
+   only when the fixed version is published; then clients can still build the recipes, although
+   the message says that they cannot.
+7. **Owner:** say in the announcement who has to do what:
+   - The programs of an installed image are fixed by a new image. They are not installed packages,
+     so `spam upgrade` does not change them and `spam check` does not warn about them. For
+     logins, `spam install NAME` puts the fixed program before the one in `/bin`, with `--system`
+     for all users; `/init`, the services, the login and `passwd` stay those of the image (D-243).
+   - `spam update` and `spam upgrade` fix the packages that somebody installed.
+   - Programs that users compiled themselves must be compiled again with the new `slopcc`.
 
 ## What still ties the components to this repository
 

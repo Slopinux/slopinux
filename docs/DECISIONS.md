@@ -270,8 +270,36 @@ one and mark the old one `Superseded by D-NNN`.
 | D-249 | One way to write and test every component's repository (amends D-246) | project (this file) |
 | D-250 | A released image is built from the inputs its lock file names | project (this file) |
 | D-251 | Every image has a report of what is in it | project (this file) |
+| D-252 | A fix in a shared library means a new release of every program that contains it | project (this file) |
 
 ---
+
+## D-252 — A fix in a shared library means a new release of every program that contains it
+
+- **Date:** 2026-12-23 · **Status:** proposed for the owners' review. The plan asks for it
+  before the first component moves ([DECENTRALIZATION.md](DECENTRALIZATION.md), phase 4).
+- **Problem:** all programs are static. While everything is built from one tree, a fix in
+  `sloplibc`, `slopcrypto` or `sloptls` reaches all of them with the next build. With separate
+  repositories a component keeps the SDK it pinned, and nobody would notice that one still
+  ships the faulty code.
+- **Choice:** every package that contains the library is released again with a higher version, in
+  a fixed order: the fix and the SDK, the packages of this repository, `slopcc`, the other
+  components, then the locks and images. Then the faulty versions are withdrawn. "After a fix in a
+  shared library" in DECENTRALIZATION.md has the steps and the table of who uses which library.
+  One loop over the lock files shows a component that was forgotten.
+- **Alternatives:** shared libraries would need one fix only, but the audit allows no
+  interpreter and no `DT_NEEDED`, and that rule is not up for discussion here. Releasing only
+  the programs that call the faulty function saves work, but needs a call graph of each release,
+  and a mistake in it stays hidden.
+- **Limits:**
+  - The steps are written down, not automated, and were not tried: no SDK and no base package is
+    published yet.
+  - The programs of an installed image are not installed packages. `spam upgrade` does not change
+    them and `spam check` does not warn about them. They change with a new image, or for logins
+    with `spam install NAME` (D-243).
+  - A faulty `slopcc` cannot be withdrawn yet, because `admin.py` in `spam-tools` has no
+    `--ignore-dependents` and recipes need `slopcc`.
+  - Programs that users compiled themselves are not found by any of this.
 
 ## D-251 — Every image has a report of what is in it
 
