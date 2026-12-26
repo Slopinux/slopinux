@@ -352,6 +352,10 @@ def test_use(work, component, lists):
     for name in results:
         check((out / "build" / name).read_bytes() == (BUILD / name).read_bytes(),
               f"{name} differs from the ordinary build's")
+    status, output = make(out, "--eval=listed: ; @echo $(UBSAN_PROGRAMS)", "listed")
+    missing = {name for name in sdk_test.TESTS.get(component, ((), ()))[1]
+               if name.endswith("-ubsan")} - set(output.split())
+    check(status == 0 and not missing, f"UBSAN_PROGRAMS lacks {missing}: {output}")
 
     status, output = make(out, "release")
     check(status == 0, output)

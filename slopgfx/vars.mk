@@ -42,16 +42,3 @@ SLOPGFX_TEST_UBSAN_AUDIT := $(BUILD)/.audit-slopgfx-test-ubsan
 SLOPGFX_UBSAN_OBJS := $(patsubst $(OBJ)/%,$(OBJ)/ubsan/%,$(SLOPGFX_OBJS))
 SLOPGFX_UBSAN := $(BIN)/slopgfx-ubsan
 SLOPGFX_UBSAN_AUDIT := $(BUILD)/.audit-slopgfx-ubsan
-VGA_INITRAMFS        := $(BUILD)/vga-initramfs.cpio
-ROOTFS_VGA           := $(BUILD)/rootfs-vga
-VGA_CONFIG           := config/slop/services-vga
-VGA_LOGIN_INITRAMFS  := $(BUILD)/vga-login-initramfs.cpio
-ROOTFS_VGA_LOGIN     := $(BUILD)/rootfs-vga-login
-VGA_LOGIN_CONFIG     := config/slop/services-vga-login
-# Display workstream: QEMU's bochs-drm framebuffer driver from the booting kernel.
-GPU_KMODS            := $(BUILD)/kmods-gpu
-GPU_MODULES          := bochs i8042 atkbd evdev psmouse
-GFX_INITRAMFS        := $(BUILD)/gfx-initramfs.cpio
-ROOTFS_GFX           := $(BUILD)/rootfs-gfx
-GFX_CONFIG           := config/slop/services-gfx
-GFX_OVERLAY          := config/slop/gfx

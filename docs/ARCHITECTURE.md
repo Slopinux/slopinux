@@ -758,7 +758,7 @@ release` there (D-242). These targets are the same for all components, in the SD
 
 `scripts/split-component.py` writes such a repository from this one, with the history of the
 component's files (D-246). `<component>/repository/` has what only that repository needs, and
-`split.toml` in it lists the component's files. `slopfetch`, `slopbox` and `sloptls` have one. Files that
+`split.toml` in it lists the component's files. Files that
 every component's repository gets are in `scripts/component-repository/`. A rule that works in
 both places names a shared script as `$(SCRIPTS)/NAME`: `scripts` here, `sdk` there.
 
@@ -812,7 +812,7 @@ Targets, created as the stages need them:
 | `make run-test-vga` | Drive the dual-console image headlessly: serial and VGA login, `/dev/vcs1`, QMP keys and screenshot, poweroff | display (D-123, D-124) |
 | `make run-test-vga-shell` | Drive the `run-vga` image headlessly: commands on `tty1`, its terminal, a restart on `tty1` after a VT switch, poweroff | display (D-124) |
 | `make gfx-initramfs` / `make run-gfx` | Assemble/boot the framebuffer image: the booting kernel's `bochs` module, a serial shell and `slopgfx` | display (D-125, D-126) |
-| `make slopgfx` / `slopgfx-ubsan` / `slopgfx-test-run` | Build/audit the framebuffer tool and its UBSan build; run the host colour/fill/clip/font/text tests | display |
+| `make slopgfx` / `slopgfx-ubsan` / `slopgfx-test-run` / `slopgfx-program-test` | Build/audit the framebuffer tool and its UBSan build; run the host colour/fill/clip/font/text tests; run the program itself without a display | display |
 | `make run-test-gfx` | Boot the framebuffer image headlessly: `/dev/fb0` + `/dev/dri/card0`, `slopgfx info`, red screenshot, the centered PPM fixture's pixels, a centered text screenshot and clean poweroff | display (D-126–D-128) |
 | `make run-login` / `run-test-login` | Boot the login image interactively / drive the serial login, logout, failure, lock, journal and `passwd` checks | 6 |
 | `make slopnet` / `slopnet-test` / `slopnet-parser-test` / `slopnet-unit` / `slopnet-fuzz` | Build/audit slopnet; run its host suite; build the UBSan trap netlink/DHCP parser test and run its hand-made cases or 12,000 generated inputs per parser (all run by `make check`) | 9 |

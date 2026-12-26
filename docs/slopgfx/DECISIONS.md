@@ -621,3 +621,30 @@ can keep running as uid 65534 with the serial console open. Avoid background job
   composition in RAM. Copy dirty spans to the XRGB8888 framebuffer, restore
   the old software cursor from RAM, then paint the new cursor. Bound output to
   640x480 through 4096x2160; no vsync or frame-rate claim. No new protocol ABI.
+
+## slopgfx-001 — The program itself has a host test, and the boot test draws nothing
+
+- **Date:** 2026-12-23 · **Status:** the owner approved the step
+  ([DECENTRALIZATION.md](../DECENTRALIZATION.md), phase 4); the details are proposed for review.
+- **Problem:** in its own repository slopgfx has no screen. The suites that show it on one boot
+  images of other components and stay in `Slopinux/slopinux`, and the SDK's test image has no
+  graphics driver. The host suites link slopgfx's functions into test programs, so nothing there
+  would run the program that is released, or the one that `slopcc` builds from the recipe.
+- **Choice:**
+  1. `tests/slopgfx/program.py` runs the program on the host. Its windows are clients with two
+     inherited descriptors, so the test can be their desktop without a display. The pixels must
+     be those of the UBSan build: another build, so a fault of one compiler or flag shows.
+  2. A limit of three open files makes every device fail to open. So the test can run the
+     drawing commands and cannot draw on the screen of the machine it runs on. Only the cases
+     with an unreadable picture may open one file more, and they end before the display.
+  3. `tests/slopgfx/boot.sl` checks only the refusals. It fails if the image has `/dev/fb0`, so
+     that nobody forgets to test more once it has one.
+- **Alternatives:** a graphics driver in the SDK's test image: modules belong to one kernel, and
+  the SDK does not contain one (D-240). Stored pictures to compare with: every change of the
+  design would need new ones. Copying `gfx-test.py` and its image: they need five other
+  components.
+- **Limits:** the pixels are compared with another build of the same source, not with a
+  picture, so a wrong drawing that both make is not noticed; `gfx-test.c` and `run-test-gfx`
+  check positions and colours. SlopFiles shows the host's `/` and the terminal needs
+  `/bin/slopsh`, so neither is in this test. Errors with real devices are found only by
+  `run-test-gfx`, after a release or with a package made for the test.

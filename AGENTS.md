@@ -224,6 +224,7 @@ its top-level source directory.
 | `docs/DEPENDENCIES.md` | Every build/test/runtime dependency and whether it is permitted |
 | `docs/slopsh/README.md` | slopsh language reference and per-phase implementation reports |
 | `docs/slopnet/README.md` | slopnet commands, output formats, configuration files and limits |
+| `docs/slopuser/README.md` | what other packages rely on in slopuser: the `login-verify` interface and who may change it |
 | `docs/slopfetch/README.md` | slopfetch user reference: flags, fields, sources, limits and the published package |
 | `docs/slopcc/README.md` | slopcc C compiler: owner decisions, plan and sub-items, design, supported language, tests, handoff |
 | `docs/spam/README.md` | SPAM package manager: the owners' specification and the implementation notes |
