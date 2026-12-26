@@ -277,14 +277,14 @@ def host_sets(locks, checkout):
     # A program from outside the packages, although it is there: no old file may be replaced.
     packages, config = checkout / "packages/base.toml", checkout / CONFIG
     right = packages.read_text()
-    elsewhere = scratch / "elsewhere/slopfetch"
+    elsewhere = scratch / "elsewhere/slopnet"
     elsewhere.parent.mkdir()
-    shutil.copy(BIN / "slopfetch", elsewhere)
+    shutil.copy(BIN / "slopnet", elsewhere)
     for command, place in (("write", scratch / "checkout/packages/old"),
                            ("build", build / "old")):
         old_set(command, place)
         for wrong in OUTSIDE:
-            packages.write_text(right.replace('"bin/slopfetch"', f'"{wrong}{elsewhere}"'))
+            packages.write_text(right.replace('"bin/slopnet"', f'"{wrong}{elsewhere}"'))
             failed(command, place, f"{wrong}{elsewhere}' is not a plain relative path")
         packages.write_text(right)
         shutil.rmtree(place)
@@ -690,11 +690,11 @@ def host():
         file.write_text(content.replace(one, both))
         refused("stage6", "packages/base.toml has more than one place for stage6-crash-writer")
     # A place outside the package: the file there can change without any change in the lock.
-    elsewhere = scratch / "elsewhere/slopfetch"
+    elsewhere = scratch / "elsewhere/slopnet"
     elsewhere.parent.mkdir()
-    shutil.copy(BIN / "slopfetch", elsewhere)
+    shutil.copy(BIN / "slopnet", elsewhere)
     for wrong in OUTSIDE:
-        file.write_text(content.replace('"bin/slopfetch"', f'"{wrong}{elsewhere}"'))
+        file.write_text(content.replace('"bin/slopnet"', f'"{wrong}{elsewhere}"'))
         message = f"{wrong}{elsewhere}' is not a plain relative path"
         error = locks.write("disk", fails=True)
         check(message in error, error)
