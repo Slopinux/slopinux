@@ -195,18 +195,20 @@ Stage 6 image, of the disk, which the installer carries, and of Live (D-247). Th
 item 3 exists and is tested with keys made by the test (D-250). Item 4 is done: every build
 writes `IMAGE.report` beside the image, and that of the installer also a report of the disk in
 it, `slopinux.iso.disk.report` (D-251). Still open for phase 2: the first real locks,
-which need published packages. The next section has the steps.
+which need the first release of our kernel. The next section has the steps.
 
 Done when: every program in a released image comes from a verified package, all four images
 pass their QEMU suites, and a missing package stops the build.
 
 ### The first released images
 
-No base package is published yet, so there is no lock in this repository. Until then every
-image is a development image, built from this tree. Only an owner signs, publishes and merges:
+The twelve base packages 0.1.0 are in `core` since 2026-12-26, signed by ZBager (D-275), and
+`sdk-2` is released, so step 2 is done for them. Images built from them passed the suites of step 6
+as a trial with Arch's kernel. There is no lock in this repository yet, because the kernel of step
+1 is missing. Until then every image is a development image, built from this tree. Only an owner
+signs, publishes and merges:
 
-1. **Owner:** decide who signs for `core`. All base packages must be in the one repository that
-   the images use (D-256). `core` is the one meant for that. Publish the first release of
+1. **Owner:** publish the first release of
    [Slopinux/kernel](https://github.com/Slopinux/kernel), Linux 7.4 (D-257).
    **Agent:** then a pull request here that makes this kernel the default in place of Arch's,
    pinned by its SHA-256. It is not written yet, and without it the locks would name Arch's
@@ -215,7 +217,8 @@ image is a development image, built from this tree. Only an owner signs, publish
    2](#moving-a-component)), because the checks here and in step 4 compare with its libraries. Then
    [tag each package](#the-tag-of-a-package-made-here) on the same commit and check the tags. Only
    then sign the packages that `make packages` writes on it, and publish them in `core`
-   ([LIVE-REPO.md](spam/LIVE-REPO.md#publishing)). Leave out a component that has moved: its
+   ([LIVE-REPO.md](spam/LIVE-REPO.md#publishing)). All base packages must be in the one repository
+   that the images use (D-256). Leave out a component that has moved: its
    package comes from its own release ([step 8](#moving-a-component)). A version never has two
    archives.
 3. **Owner or agent:** on the system that will build the images, best the container and
@@ -306,9 +309,9 @@ which a component's repository pins by its SHA-256 (D-240). `make sdk-test` buil
 components from it (D-238), and `make run-test-sdk` boots `slopfetch` and `slophello` with
 it. `scripts/release.py` is the release generator, and `make release-test` tries it on
 `slophello` (D-241). Both are in the archive. `.github/workflows/component.yml` is the
-shared CI, and the tag `sdk-N` publishes an archive that CI on `main` tested (D-242). Still
-open: publish the first SDK, then change `slophello`'s own repository to the SDK, the generator and
-the shared CI.
+shared CI, and the tag `sdk-N` publishes an archive that CI on `main` tested (D-242). The first
+one is [`sdk-2`](https://github.com/Slopinux/slopinux/releases/tag/sdk-2), of 2026-12-26. Still
+open: change `slophello`'s own repository to the SDK, the generator and the shared CI.
 
 **3B, `slopfetch`.** Move it to its own repository with its history. It needs 3A's
 generator and the phase 0 measurement, not phase 2. Its recipe builds with `slopcc`, so
@@ -359,8 +362,8 @@ repository, and its second release edits nothing here except the pinned version.
 ### Moving a component
 
 The steps are the same for every component; `NAME` is its name, and the table below has what
-differs. Everything that can be prepared here is done for the components in that table. Nothing is
-published yet.
+differs. Everything that can be prepared here is done for the components in that table. `sdk-2` is
+published, and the base packages 0.1.0 were made here (D-275). No component has moved yet.
 
 `NAME/repository/` holds what only the new repository needs and only this component has: the
 recipe, the README, `settings.mk` and the list of its files, `split.toml`. The Makefile, CI, agent
@@ -465,10 +468,10 @@ build on its own.
    `packages/base.toml`. `slopfetch` is in no image, so its files go directly after step 7, without
    waiting for phase 2 or for the second release (D-268).
 
-| | `sloplibc` | `slopfetch` | `slopbox` | `sloptls` | `slopgfx` | `slopsh` | `spam` | `slopcc` | `slopnet` | `stage10-firstboot`, `stage10-install` | `stage6-journal-record`, `stage6-crash-writer` | `sloplogd`, `sloplog` | `slopinit`, `slopctl` |
+|  | `sloplibc` | `slopfetch` | `slopbox` | `sloptls` | `slopgfx` | `slopsh` | `spam` | `slopcc` | `slopnet` | `stage10-firstboot`, `stage10-install` | `stage6-journal-record`, `stage6-crash-writer` | `sloplogd`, `sloplog` | `slopinit`, `slopctl` |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 | Version | `RELEASE_VERSION` in `settings.mk` | `VERSION` in `slopfetch/main.c` | `RELEASE_VERSION` in `settings.mk` | `RELEASE_VERSION` in `settings.mk` | `RELEASE_VERSION` in `settings.mk` | `RELEASE_VERSION` in `settings.mk` | `RELEASE_VERSION` in `settings.mk` | `VERSIONS` in `scripts/make-slopcc-packages.py` | `RELEASE_VERSION` in `settings.mk` | `RELEASE_VERSION` in `settings.mk` | `RELEASE_VERSION` in `settings.mk` | `RELEASE_VERSION` in `settings.mk` | `RELEASE_VERSION` in `settings.mk` |
-| First version | 0.1.0 | 0.1.3; 0.1.2 was published in the retired `main` channel | 0.1.0 | 0.1.0 | 0.1.0 | 0.1.0 | 0.1.0 | 0.1.2; 0.1.1 is in the channel `dev` | 0.1.0 | 0.1.0 | 0.1.0 | 0.1.1; 0.1.0 is the package made here | 0.1.1; 0.1.0 is the package made here |
+| First version | 0.1.0 | 0.1.3; 0.1.2 was published in the retired `main` channel | 0.1.1; 0.1.0 is in `core` | 0.1.0 | 0.1.1; 0.1.0 is in `core` | 0.1.1; 0.1.0 is in `core` | 0.1.1; 0.1.0 is in `core`, and `spam/src/cli.rs` has the version too | 0.1.2; 0.1.1 is in the channel `dev` | 0.1.1; 0.1.0 is in `core` | 0.1.1; 0.1.0 is in `core` | 0.1.0 | 0.1.1; 0.1.0 is the package made here | 0.1.1; 0.1.0 is the package made here |
 | Copied, also stays here | `LICENSE` | `LICENSE` | `LICENSE` | `LICENSE` | `LICENSE` | `LICENSE`, `config/slop/slopsh-root.conf`, `tests/slopsh/posix.sl` (`slopinit`'s self-test runs it) | `LICENSE`, `slophello/slophello.c` | `LICENSE`, `slophello/slophello.c`, `spam/recipes/slophello` | `LICENSE` | `LICENSE` | `LICENSE` | `LICENSE` | `LICENSE` |
 | Boot tests there | `run-test-libc`, `run-test-libc-ubsan`, `run-test-rust` | `boot.sl` | `boot.sl`, the find race | `boot.sl` | `boot.sl`, which can only show that `slopgfx` refuses cleanly: the SDK's test image has no graphics driver | `boot.sl` | `boot.sl` and the eight `run-test-spam-*` | `boot.sl` | `boot.sl`, `run-test-slopnet`, `run-test-slopnet-dhcp` | the program alone as `/init`, which gives up, and `boot.sl` | `boot.sl` | `boot.sl` | `boot.sl`; `slopinit` also `run-test-reboot` |
 | Suites that stay here | none of its own; `slopcc-build/` runs its suites on the build by `slopcc` | `slopfetch-test-slopcc` (3C) | those listed in [its TESTING.md](slopbox/TESTING.md#suites-that-stay-in-slopinuxslopinux) | none | those listed in [its TESTING.md](slopgfx/TESTING.md#suites-that-stay-in-slopinuxslopinux), `run-test-gfx` above all. Step 9 moves their descriptions from that file to [TESTING.md](TESTING.md) | those listed in [its TESTING.md](slopsh/TESTING.md#suites-that-stay-in-slopinuxslopinux) | those listed in [its TESTING.md](spam/TESTING.md#suites-that-stay-in-slopinuxslopinux) | group C in [its TESTING.md](slopcc/TESTING.md#where-each-suite-runs-after-the-move) | those listed in [its TESTING.md](slopnet/TESTING.md#suites-that-stay-in-slopinuxslopinux) | those listed in their TESTING.md ([first boot](stage10-firstboot/TESTING.md#suites-that-stay-in-slopinuxslopinux), [installer](stage10-install/TESTING.md#suites-that-stay-in-slopinuxslopinux)), `run-test-stage10` above all | those listed in their TESTING.md ([journal](stage6-journal-record/TESTING.md#suites-that-stay-in-slopinuxslopinux), [crash](stage6-crash-writer/TESTING.md#suites-that-stay-in-slopinuxslopinux)): the suites of the Stage 6 image | those listed in their TESTING.md ([daemon](sloplogd/TESTING.md#suites-that-stay-in-slopinuxslopinux), [client](sloplog/TESTING.md#suites-that-stay-in-slopinuxslopinux)), `journal-chain-test` above all | those listed in their TESTING.md ([PID 1](slopinit/TESTING.md#suites-that-stay-in-slopinuxslopinux), [client](slopctl/TESTING.md#suites-that-stay-in-slopinuxslopinux)), `run-test-slopinit` above all. Step 9 moves the descriptions of those boots from `slopinit`'s file to [TESTING.md](TESTING.md) |
@@ -740,8 +743,7 @@ change before they are removed (step 9):
 - Dependency, audit and safety rules in [AGENTS.md](../AGENTS.md) apply in every
   repository. Never weaken the ELF audit to make a split work.
 - Keep every existing test. A moved test keeps its cases and pass criteria.
-- Agents hold no signing keys and publish nothing. The owners decide who signs for `core`
-  before its first package.
+- Agents hold no signing keys and publish nothing. ZBager signs for `core` (D-275).
 - Nobody has installed Slopinux yet, so these phases need no migration of installed
   systems.
 - Remove old sources only after every user of them has switched and a full build passes

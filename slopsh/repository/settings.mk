@@ -1,7 +1,7 @@
 # What sdk/component.mk has to know about slopsh.
 
 # The version of the next release, only here: `slopsh --version` prints the language's version.
-RELEASE_VERSION  := 0.1.0
+RELEASE_VERSION  := 0.1.1
 RELEASE_PROGRAMS := slopsh
 RELEASE_SOURCES  := LICENSE $(wildcard slopsh/*.[ch])
 UBSAN_PROGRAMS   := slopsh-ubsan slopsh-fault-test-ubsan
