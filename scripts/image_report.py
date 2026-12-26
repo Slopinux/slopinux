@@ -41,17 +41,27 @@ _spec.loader.exec_module(elf_audit)
 
 
 class Profile:
-    """The default profile of a SPAM state directory."""
+    """The default profile of a SPAM state directory as it is now. Its files, their packages and
+    the versions are those of one generation. A generation never changes, and every change of the
+    profile makes a new one, also a rollback; SPAM answers about the current one."""
 
     def __init__(self, spam, state):
         self.spam, self.state = spam, state
-        self.tree = Path(state, "profiles/default/current/tree")
+        self.current = Path(state, "profiles/default/current")
+        self.generation = self.current.resolve()
+        self.tree = self.generation / "tree"
         self.versions = {package["name"]: package["version"]
                          for package in self.ask("list") if package["default"]}
+
+    def same(self):
+        if self.current.resolve() != self.generation:
+            sys.exit(f"image_report: the packages in {self.state} changed during the build; "
+                     "no image was built")
 
     def ask(self, *command):
         result = subprocess.run([self.spam, *command, "--json", "--root", self.state],
                                 stdout=subprocess.PIPE)
+        self.same()  # so the answer is about this generation
         if result.returncode:
             sys.exit(f"image_report: spam {' '.join(command)} failed")
         return json.loads(result.stdout)
@@ -80,11 +90,11 @@ def audit(program):
     return f"{checks}/{len(elf_audit.CHECKS)}"
 
 
-def renamed(report, image, name):
-    """The text of a report under another name. It must be about exactly the file `image`."""
+def renamed(report, sha256, name):
+    """The text of a report under another name. It must be about the image with this SHA-256."""
     first, rest = Path(report).read_text().split("\n", 1)
-    if not rest.startswith(f"# image SHA-256: {digest(image)}\n"):
-        sys.exit(f"image_report: {report} is not about {image}")
+    if not rest.startswith(f"# image SHA-256: {sha256}\n"):
+        sys.exit(f"image_report: {report} is not about the image with the SHA-256 {sha256}")
     return f"{HEADER.splitlines()[0].format(name=name)}\n{rest}"
 
 
@@ -98,23 +108,23 @@ class Report:
         self.rows[path] = (kind, "-" if mode is None else f"{mode:04o}", content, package,
                            version, result, source)
 
-    def tree(self, prefix, top, sources, *, programs=(), modes=True):
+    def tree(self, prefix, top, sources, *, programs=(), texts=(), modes=True):
         """Every entry of the directory `top`. sources: {path: its source}, a file or, for
         what is no file of the repository or build, a text. programs: the paths that have to
-        be programs, whatever is there."""
+        be programs, whatever is there. texts: the paths where text follows after the source."""
         for path in [top, *top.rglob("*")]:
             name = path.relative_to(top).as_posix()
             status = path.lstat()
             kind = next(kind for test, kind in TYPES if test(status.st_mode))
             row = {}
             if kind == "file":
-                row = self.origin(path, sources.get(name), name in programs)
+                row = self.origin(path, sources.get(name), name in programs, name in texts)
             elif kind == "link":
                 row = {"content": str(path.readlink())}
             self.add(prefix if name == "." else f"{prefix}/{name}", kind,
                      stat.S_IMODE(status.st_mode) if modes else None, **row)
 
-    def origin(self, path, source, program):
+    def origin(self, path, source, program, text):
         row = {"content": digest(path)}
         with open(path, "rb") as file:
             if program or file.read(4) == b"\x7fELF" and path.suffix != ".ko":
@@ -127,14 +137,15 @@ class Report:
             else:
                 top = self.build if source.is_relative_to(self.build) else ROOT
                 row["source"] = source.relative_to(top).as_posix()
-            if digest(source) != row["content"]:
+            if text:
                 row["source"] += f" with text of {STAGE10}"
         elif source:
             row["source"] = source
         return row
 
     def write(self, image, name):
-        """Write NAME.report beside `image`, the finished image, which will be called NAME."""
+        """Write NAME.report beside `image`, the finished image, which will be called NAME. Both
+        are in a private directory: this would write through a link."""
         text = HEADER.format(name=name, digest=digest(image)) + "".join(
             "\t".join((path, *row)) + "\n" for path, row in sorted(self.rows.items()))
         image.with_name(f"{name}.report").write_text(text)

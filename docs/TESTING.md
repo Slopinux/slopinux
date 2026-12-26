@@ -73,7 +73,8 @@ the file of the component it tests.
   `/dev/console`), `mkcpio-test` (the newc writer) and `initramfs-deps-test` (a `make -n`
   against an empty build directory proves every `$(BIN)` initramfs rule builds each
   binary `make-slopinit-initramfs.sh` packs; `gfx-initramfs` once missed `getty`,
-  `login` and `passwd`), and `object-deps-test` (make's database and a dry run prove the
+  `login` and `passwd`. The rule for the package of `sloplibc` must name every file in it, D-261),
+  and `object-deps-test` (make's database and a dry run prove the
   Makefile reads the `.d` file of every C and assembly object, so a header change
   rebuilds it; 11 objects were once missing). Stage 6 #5b extends
   `sloplog-test` with a second ingest writer that must not displace PID 1's connection. Stage 4 adds `slopbox-test`
@@ -301,9 +302,10 @@ the file of the component it tests.
   package of the image, a changed byte in each of its installed programs and in a stored archive, and an archive
   changed in the repository must stop the build with a message that names the file and
   leave the previous image untouched. So must two valid packages of which another one than
-  `packages/base.toml` names has `passwd` (D-251); `locked-image-test` tries that for all images. A
-  valid package with another program must reach the image, so the test fails if the build reads
-  `build/bin`.
+  `packages/base.toml` names has `passwd` (D-251); `locked-image-test` tries that for all images. So
+  must another version that is installed during the build, before or after SPAM is asked for the
+  versions, also if it is taken back at once. A valid package with another program must reach the
+  image, so the test fails if the build reads `build/bin`.
   As root it packs as user 65534, because `spam package` refuses root.
 - `make released-inputs-test` (part of `check`) — `scripts/released_inputs.py` (D-259) with small
   repositories made by the test, about 10 s. After a fix in a library it must name each package
@@ -313,8 +315,9 @@ the file of the component it tests.
   pass with it, also if only `slopcrypto` changed and the package does not link it. The command
   without arguments must accept a first release that is made here. It must also refuse a missing
   or wrong record, repository, tag, commit, version or library, a `slopcc-bootstrap` recorded with
-  any commit but that of the lowest `slopcc` release with its version, and an SDK that is not
-  published, and say so if Git fails for another reason.
+  any commit but that of the lowest `slopcc` release with its version, an SDK that is not
+  published, and a release named with `--library` that has no tag, and say so if Git fails for
+  another reason.
 - `make released-records-check` (part of `check`) — every package in a `packages/*.lock` has a
   line in `packages/released.txt` (D-259). It needs no network and passes without a lock. What
   the packages contain is not checked there: somebody has to run `scripts/released_inputs.py`.
@@ -324,24 +327,41 @@ the file of the component it tests.
   and then exactly one line of it. A missing package, another version or SHA-256, an
   additional package or module, a changed or missing archive, another repository, kernel,
   loader, module, tool version or `mke2fs.conf`, a list of modules that names itself, a module twice
-  or no module, another place of a program in `packages/base.toml` with the same packages, a changed
-  file of `config/slop` or script that writes the image (in a copy of the checkout, before and during
-  the build), a package that brings an additional one, and a lock changed by hand must each stop the build, with a message that names this input and
-  no other, and leave the previous image alone. The kernel, loader, modules and media tools
-  are stand-ins here; `run-test-locked-media` builds the real media
-  ([stage10](stage10/TESTING.md)). With the stand-ins `scripts/locked_set.py` writes the three
-  locks into `packages/` and builds three images with their reports, in a copy of the checkout. A
-  place outside must be refused with nothing changed there or beside it. A replacement that fails or
-  gets a signal at the first, a middle or the last file, a directory or link in the place of a file,
-  and a signal during the work must leave every old file, and no file that was not there before. If
-  the old files cannot be put back, they must be kept. About 80 s.
+  or no module, another place of a program in `packages/base.toml` with the same packages, a place
+  outside its package, a program from another package than that file names, a changed file of
+  `config/slop` or script that writes the image (in a copy of the checkout), another tool version
+  during the build, a package that brings an additional one, and a lock changed by hand must each
+  stop the build, with a message that names this input and no other, and leave the previous image
+  alone. If `config/slop`, `make-disk-image.sh` or `mke2fs.conf` changes during the build, the image
+  must have the bytes from before. The kernel, loader, modules and media tools are stand-ins here;
+  `run-test-locked-media` builds the real media ([stage10](stage10/TESTING.md)). With the stand-ins
+  `scripts/locked_set.py` writes the three locks into `packages/` and builds three images with their
+  reports, in a copy of the checkout. A place outside must be refused with nothing changed there or
+  beside it. A replacement that fails or gets a signal at the first, a middle or the last file, a
+  directory or link in the place of a file, and a signal during the work must leave every old file,
+  and no file that was not there before. If the old files cannot be put back, they must be kept. A
+  run that writes or reads the locks while another one has replaced only the first of them must
+  wait, and all three must then be of one run, also if the first run is stopped. No lock may be
+  written if a package does not have a program where `packages/base.toml` says, or if a file changes
+  while the three are written, so that they do not agree
+  with each other or with the checkout. `locked_image.py` alone must also replace an image and all
+  its reports or none. About 220 s.
 - `make image-report-test` (part of `check`) — reads every entry of the Stage 6 image with
   `debugfs` and requires exactly the entries of `stage6-root.img.report` (D-251). In a copy of
   the image a changed file, mode and link, an additional file and directory, and a missing
   file and FIFO must each be found. The same programs must give the same report, and a
   program of the host in place of `slopsh`, or a file that is no ELF file or is cut off in the
-  place of any program, must stop the build and leave the previous image and report alone.
-  With the Stage 6 image in the place of the disk in an installer, a report of that disk that is
+  place of any program, must stop the build and leave the previous image and report alone. With a
+  link or a directory in the place of the report, or a link in that of the image or its tree, no
+  other file may be written, and either both are replaced or none. An error or SIGTERM at each
+  move of the image, the report and the tree, with previous ones and without, a file in the place
+  of the tree and a tree that overlaps the image or the programs must leave all three as they were,
+  and nothing else. An old tree that cannot be put back must be kept. While one build stops before
+  it makes the filesystem, after each of the three moves, or after it let others replace them again,
+  another one with another program runs: the image, the report and the tree must all be from the
+  build that replaced them last. The test works in a new directory in `build/`; what a link at
+  `build/test` leads to must stay as it is. With the Stage 6
+  image in the place of the disk in an installer, a report of that disk that is
   missing, is about another disk, lacks a file or is not named by the installer's must be refused.
   `locked-image-test` and `run-test-locked-media` compare the reports of the other images and
   check the package and version of each program.

@@ -57,8 +57,8 @@ STAGE6_CONFIG := config/slop/services-stage6
 STAGE6_OVERLAY := config/slop/stage6-overlay
 # What every rule that builds this image reads beside the programs.
 STAGE6_ROOT_SOURCES := scripts/stage10.py scripts/mkcpio.py scripts/make-disk-image.sh \
-    scripts/image_report.py scripts/elf-audit.py scripts/base_packages.py scripts/release.py \
-    packages/base.toml \
+    scripts/image_report.py scripts/file_set.py scripts/elf-audit.py scripts/base_packages.py \
+    scripts/release.py packages/base.toml \
     config/slop/sloplog.conf $(wildcard $(STAGE6_CONFIG)/*/*.conf) \
     $(shell find $(STAGE6_OVERLAY) -type f 2>/dev/null | LC_ALL=C sort)
 STAGE6_ROOT_IMAGE := $(BUILD)/stage6-root.img
@@ -296,7 +296,7 @@ locked-image-test: stage6-root-image $(BASE_PACKAGES_AUDITS) $(SLOPHELLO_AUDIT)
 	    $(PYTHON) scripts/tests/locked-image-test.py
 
 # The report of the Stage 6 image is what the image holds, and notices changes (D-251).
-image-report-test: stage6-root-image
+image-report-test: stage6-root-image $(SLOPHELLO_AUDIT)
 	@BUILD="$(BUILD)" IMAGE="$(STAGE6_ROOT_IMAGE)" \
 	    $(PYTHON) scripts/tests/image-report-test.py
 
