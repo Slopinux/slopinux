@@ -459,14 +459,24 @@ one and mark the old one `Superseded by D-NNN`.
      SHA-256 is that of the bytes in the image, for example with the text that Live adds to a
      unit. A file from no package names its file in this repository or in `build/`, or the
      script that made it. The package of a program is the one that SPAM says owns the file. If
-     `packages/base.toml` has the program in another package, no image is built.
+     `packages/base.toml` has the program in another package, no image is built. The files, their
+     packages and the versions are those of one generation of the profile. If SPAM changes the
+     profile during the build, there is no image, because the report could name another version
+     than the one in it.
   3. The report covers the FAT partition, the ISO files and the root filesystem. The SHA-256
      of the whole image is at the top, so a report of another image is noticed. The disk
      inside the installer is one line with its SHA-256 and the name of its own report,
      `slopinux.iso.disk.report`, which every build of the installer writes beside the ISO.
      The report of `slopinux.img` is not enough: `disk.lock` and `installer.lock` can both be
      valid and select different versions, and then it describes another disk than the one
-     that people install.
+     that people install. An image, its reports and the
+     tree it is made from are in a private directory. The image and its reports, for Stage 6 also
+     the tree, which `base-commands-test` reads, replace the old ones as one set (D-250 item 7): if
+     one of them cannot be replaced, all stay. A link or directory in the place of a file is
+     refused, and so is a link or file in that of the tree, and a tree that overlaps the image or
+     the programs. Of two builds at the same time, one replaces its whole set after the other. The
+     installer reads `slopinux.img` once, together with its report, while no other
+     build can replace them, so both reports are about the disk that is in it.
   4. A package has no linker map, and three of the seven checks of the ELF audit need it. The
      report's `4/7` says that the other four passed on exactly the bytes in the image: static
      x86-64 program, no dynamic sections, no undefined symbols, no host paths. If one fails,
@@ -492,6 +502,8 @@ one and mark the old one `Superseded by D-NNN`.
   - The boot sectors, partition tables and other data outside files are covered only by the
     SHA-256 of the image.
   - The report is not signed.
+  - The Stage 6 tree is a directory and cannot be replaced in one step. After `kill -9` or a crash
+    it can be missing, or newer than the image, until the image is built again.
 
 ## D-250 — A released image is built from the inputs its lock file names
 
@@ -513,23 +525,31 @@ one and mark the old one `Superseded by D-NNN`.
      Python and zlib. A loader, a module and a file have no version of their own; their SHA-256 is
      enough. The line `places` has a digest of where `packages/base.toml` says each program of the
      image is in which package: another place could be another file of the same archives. A program
-     with two places is refused. The rest of that file, such as the version for the next release,
-     changes no lock.
-  3. `locked_image.py build` copies the kernel, loader and modules, installs the locked
-     versions into an empty SPAM state, compares everything with the lock and only then
-     builds, with the same functions as every other image. Whatever is missing, different or
-     additional is listed and stops the build. The previous image stays. The files of
-     `config/slop` and the scripts are not copied, so they are compared again after the build.
+     with two places is refused, and so is a place that is not a plain path inside a package, such
+     as an absolute one: the file there could change without the lock. The rest of that file, such
+     as the version for the next release, changes no lock.
+  3. `locked_image.py build` copies the kernel, loader, modules, `mke2fs.conf`, the files of
+     `config/slop` and the scripts, installs the locked versions into an empty SPAM state,
+     compares everything with the lock and only then builds, with the same functions as every
+     other image. Whatever is missing, different or additional is listed and stops the build. The
+     previous image stays. The copies are compared and used, so a file that changes during the
+     build cannot get into the image. Each program must be from the package that
+     `packages/base.toml` names. The tools cannot be copied, so their versions are compared again
+     after the build.
   4. It works in a directory of its own that has no `bin`, so it cannot fall back to
      `build/bin`.
   5. A newer version in the repository does not stop the build and changes nothing: the
      locked version is still taken. Otherwise every release of a package would make the
      existing locks useless.
   6. Only `locked_image.py write` writes a lock, and only it looks for the newest versions. A
-     lock that is not exactly as this command writes it is refused.
+     lock that is not exactly as this command writes it is refused. Before it writes one, it
+     builds the image from these inputs once and throws it away. So there is no lock for an image
+     that cannot be built, for example because a package does not have a program at the place
+     that `packages/base.toml` names. `make image-locks` takes as long as `make locked-images`.
   7. For the owners there are `make image-locks` and `make locked-images`, for the disk, the
      installer and Live together. Each replaces all three files or none. The installer builds
-     its disk again from its own lock. Both run `scripts/locked_set.py`:
+     its disk again from its own lock. Both run `scripts/locked_set.py`, and every other build of
+     an image replaces its files with the same functions, those in `scripts/file_set.py`:
      - It checks the place before it makes or removes anything. Images go below `build/`, locks
        into this repository. Only a regular file is replaced, not a directory or a link.
      - It works in a new directory below `build/` and removes only that one. All files that
@@ -538,6 +558,12 @@ one and mark the old one `Superseded by D-NNN`.
        replacement fails, or Ctrl-C, SIGTERM or SIGHUP comes in between, all old files are put
        back and files that were not there before are removed. If that fails too, the directory
        with the old files stays and the message names it.
+     - Runs in the same checkout replace their sets one after the other. A build copies all
+       locks before it uses the first, and not while another run replaces them. For both, a run
+       locks the directory of the checkout with `flock`. That lock ends with the program.
+     - The locks are written one after the other. Before they replace the old ones, what several
+       of them name must be the same in all, and the tools and the files of this repository must
+       still be as the locks say. Otherwise the old locks stay and the command has to run again.
      - It writes no byte of an image, so it is not in the locks.
   8. Images for development and CI are built from this tree as before. Every program is
      static, so a change in sloplibc changes all packages, and no lock could follow that.
@@ -557,13 +583,16 @@ one and mark the old one `Superseded by D-NNN`.
     in one of them the images need new locks, even if no byte of an image changes. So locks are
     written and used on the same commit, or on one that changed none of these files.
   - The `spam` that installs the packages is the one built from this tree.
+  - Python loads the scripts when the program starts, a moment before they are copied and
+    compared. A script that changes in that moment is not noticed.
   - The kernel is the one of Arch Linux. A kernel of our own is a decision for the owner.
   - A base package that needs another package outside the image is refused.
   - A set can be mixed after `kill -9`, a crash or a power failure between two replacements,
     which are three renames in a row. The old files are then in `build/locked-set-*/old`; after
     a power failure nothing is certain, because nothing is synced to the disk. Running the
-    command again gives a whole set. Two runs into the same directory at the same time are not
-    kept apart.
+    command again gives a whole set.
+  - Only these two commands wait for each other. Whoever copies the locks or images with another
+    program has to do it when neither runs.
   - The files are renamed, so `build/` and the place of the locks must be on one filesystem.
     Otherwise the command fails and changes nothing.
 
@@ -3369,6 +3398,7 @@ one and mark the old one `Superseded by D-NNN`.
   - Any change in the library directories here counts, also one of a comment. One in `sloptls/`
     asks for a new `spam` made here.
   - A newer release of a library asks for new packages, unless `--library` names the older one.
+    The release that it names must have its tag, like every other one here.
   - The packages that do not link `slopcrypto` are a list in the program. A name that is missing
     there is compared. When `slopcrypto` gets a repository, its copy here has to be compared with
     its releases too.
