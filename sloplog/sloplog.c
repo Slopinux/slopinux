@@ -14,7 +14,7 @@
 #include <time.h>
 #include <unistd.h>
 
-#include "protocol.h"
+#include "sloplogd.h"
 
 struct options {
     const char *service;
@@ -42,7 +42,7 @@ static int query_path(char *path, size_t cap)
 
     if (dir == NULL)
         dir = SLOPLOG_SOCKET_DIR;
-    return snprintf(path, cap, "%s/logq.sock", dir) < (int)cap ? 0 : -1;
+    return snprintf(path, cap, "%s/" SLOPLOG_QUERY_NAME, dir) < (int)cap ? 0 : -1;
 }
 
 static int connect_query(void)

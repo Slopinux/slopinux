@@ -56,8 +56,13 @@ STATUS.md for a result from before 2026-12-22 mean [STATUS-ARCHIVE.md](../STATUS
   `sloplogd` mid-run and start the `outage` oneshot while PID 1 waits to restart it
   (`restart_delay = 2` in the test logger unit); after the restarted daemon answers,
   the queued record and the overflow drop note must be in the journal (#163).
+- Every boot with a journal also sends the requests of `tests/slopinit/control-messages.h` to PID 1
+  without `slopctl` and checks the answer and the effect on a unit. Then the control socket gets
+  another name for a moment, and a socket of the test gives the real `slopctl` the kept answers.
+  `POWEROFF` and `REBOOT` end the `-nolog` and the `-reboot` boot. The file is only ever added to:
+  every later version must understand these messages (D-266).
 - `make run-test-slopinit-reboot` / `-sigterm` / `-sigint` — the same boot with a
-  `slopctl reboot`, SIGTERM poweroff or SIGINT reboot ending. In the SIGTERM boot the
+  `REBOOT` request, SIGTERM poweroff or SIGINT reboot ending. In the SIGTERM boot the
   selftest first leaves PID 1 waiting for `notify-hang` (`ready_timeout = 3600`), so the
   poweroff must interrupt a start wait (D-061); `scripts/run-qemu.sh`
   accepts `EXPECT=poweroff|reboot` and records it in the report. Every slopinit
@@ -67,5 +72,5 @@ STATUS.md for a result from before 2026-12-22 mean [STATUS-ARCHIVE.md](../STATUS
   (see above).
 - `make run-test-slopinit-ubsan` (part of `run-tests`) — the slopinit self-test image
   rebuilt with `slopinit-ubsan`, `slopctl-ubsan`, `sloplogd-ubsan`, `slopbox-ubsan` and
-  `slopsh-ubsan`; it must print the normal 144-check `slopinit-selftest: PASS` banner,
+  `slopsh-ubsan`; it must print the normal `slopinit-selftest: PASS` banner,
   power off and show no kernel panic or UBSan trap (D-056).

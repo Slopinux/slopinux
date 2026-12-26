@@ -15,6 +15,14 @@
  * records/s per uid), burst (1..1000000).
  */
 
+/* Where sloplogd keeps its files, and what overrides these paths and the one of
+ * /dev/log. Only sloplogd uses them; the protocol is in include/sloplogd.h. */
+#define SLOPLOG_JOURNAL_DIR "/var/log/slop"
+#define SLOPLOG_JOURNAL_DIR_ENV "SLOPLOG_JOURNAL_DIR"
+#define SLOPLOG_DEV_LOG_ENV "SLOPLOG_DEV_LOG"
+#define SLOPLOG_CONFIG "/etc/slop/sloplog.conf"
+#define SLOPLOG_CONFIG_ENV "SLOPLOG_CONFIG"
+
 #define SLOPLOG_DEFAULT_MAX_FILE_SIZE 1048576ULL
 #define SLOPLOG_DEFAULT_KEEP_FILES 4
 #define SLOPLOG_DEFAULT_RATE 100

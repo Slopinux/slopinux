@@ -20,7 +20,7 @@ $(ACCOUNT_TOOL_AUDITS): scripts/check-no-test-hooks.sh
 $(OBJ)/slopuser/%.o: slopuser/%.c
 	@mkdir -p $(dir $@)
 	@$(BUILD_STEP) $(LOGS)/compile-slopuser-$(notdir $@).log \
-	    $(CC) $(CFLAGS) -Islopuser -Islopcrypto/include -c -o $@ $<
+	    $(CC) $(CFLAGS) -Islopuser -Islopcrypto/include -Isloplog/include -c -o $@ $<
 
 $(SLOPUSER): $(SLOPUSER_OBJS) $(SLOPCRYPTO_LIB) $(SLOPLIBC_START) $(SLOPLIBC_LIB)
 	@mkdir -p $(dir $@)
@@ -38,7 +38,7 @@ $(SLOPUSER_AUDIT): $(SLOPUSER)
 $(OBJ)/slopuser-test/%.o: slopuser/%.c
 	@mkdir -p $(dir $@)
 	@$(BUILD_STEP) $(LOGS)/compile-slopuser-test-$(notdir $@).log \
-	    $(CC) $(CFLAGS) -DSLOPUSER_TEST=1 -Islopuser -Islopcrypto/include \
+	    $(CC) $(CFLAGS) -DSLOPUSER_TEST=1 -Islopuser -Islopcrypto/include -Isloplog/include \
 	    -c -o $@ $<
 
 $(SLOPUSER_TEST): $(SLOPUSER_TEST_OBJS) $(SLOPCRYPTO_LIB) $(SLOPLIBC_START) $(SLOPLIBC_LIB)
@@ -88,7 +88,7 @@ $(PASSWD): $(PASSWD_OBJS) $(SLOPCRYPTO_LIB) $(SLOPLIBC_START) $(SLOPLIBC_LIB)
 $(OBJ)/passwd-test/%.o: slopuser/%.c
 	@mkdir -p $(dir $@)
 	@$(BUILD_STEP) $(LOGS)/compile-passwd-test-$(notdir $@).log \
-	    $(CC) $(CFLAGS) -DSLOPPASSWD_TEST=1 -Islopuser -Islopcrypto/include \
+	    $(CC) $(CFLAGS) -DSLOPPASSWD_TEST=1 -Islopuser -Islopcrypto/include -Isloplog/include \
 	    -Isloplibc/src -c -o $@ $<
 
 $(PASSWD_TEST): $(PASSWD_TEST_OBJS) $(SLOPCRYPTO_LIB) $(SLOPLIBC_START) $(SLOPLIBC_LIB)
@@ -162,19 +162,19 @@ passwd-test-run: $(PASSWD_TEST_AUDIT) $(PASSWD_AUDIT) $(SLOPUSER_AUTH_TEST_AUDIT
 $(OBJ)/ubsan/slopuser/%.o: slopuser/%.c
 	@mkdir -p $(dir $@)
 	@$(BUILD_STEP) $(LOGS)/compile-ubsan-slopuser-$(notdir $@).log \
-	    $(CC) $(CFLAGS) $(UBSAN_FLAGS) -Islopuser -Islopcrypto/include -c -o $@ $<
+	    $(CC) $(CFLAGS) $(UBSAN_FLAGS) -Islopuser -Islopcrypto/include -Isloplog/include -c -o $@ $<
 
 $(OBJ)/ubsan/slopuser-test/%.o: slopuser/%.c
 	@mkdir -p $(dir $@)
 	@$(BUILD_STEP) $(LOGS)/compile-ubsan-slopuser-test-$(notdir $@).log \
 	    $(CC) $(CFLAGS) $(UBSAN_FLAGS) -DSLOPUSER_TEST=1 -Islopuser \
-	    -Islopcrypto/include -c -o $@ $<
+	    -Islopcrypto/include -Isloplog/include -c -o $@ $<
 
 $(OBJ)/ubsan/passwd-test/%.o: slopuser/%.c
 	@mkdir -p $(dir $@)
 	@$(BUILD_STEP) $(LOGS)/compile-ubsan-passwd-test-$(notdir $@).log \
 	    $(CC) $(CFLAGS) $(UBSAN_FLAGS) -DSLOPPASSWD_TEST=1 -Islopuser \
-	    -Islopcrypto/include -Isloplibc/src -c -o $@ $<
+	    -Islopcrypto/include -Isloplog/include -Isloplibc/src -c -o $@ $<
 
 $(SLOPUSER_UBSAN): $(SLOPUSER_UBSAN_OBJS) $(SLOPCRYPTO_UBSAN_LIB) \
                    $(SLOPLIBC_UBSAN_START) $(SLOPLIBC_UBSAN_LIB)

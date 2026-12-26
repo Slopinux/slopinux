@@ -87,15 +87,15 @@ the one place where the source is changed, also if there is already a copy elsew
 | `sloplibc` | library, `start.o`, headers, Rust interface | `sloplibc/` | here | nothing | every program, SDK, `slopcc`'s package | prepared (D-260); [D-261](DECISIONS.md) has the order in which `slopcc` starts to use its package ([#523](https://github.com/Slopinux/slopinux/issues/523)) |
 | `slopcrypto` | library, header, Rust interface | `slopcrypto/` | here | nothing | `sloptls`, `spam`, the account programs, SDK | prepared (D-263) |
 | `slopnet` | program | `slopnet/` | here | nothing | images, SDK | prepared |
-| `slopinit` | program | `slopinit/` | here | `slopctl`: `control.h`; `sloplogd`: `protocol.h` | images, SDK | not prepared |
-| `slopctl` | program | `slopinit/` | here | see `slopinit` | images, SDK | not prepared |
-| `sloplogd` | program | `sloplog/` | here | `slopinit`, `sloplog`: `protocol.h` | images, SDK | not prepared |
-| `sloplog` | program | `sloplog/` | here | `sloplogd`: `protocol.h` | images | not prepared |
-| `slopauth` | library: checking passwords and changing accounts (D-266) | `slopuser/`: `auth.c`, `db.c`, `attempts.c`, `login-policy.c` | here | nothing | the five account programs | not written |
-| `getty`, `login`, `login-verify`, `passwd`, `slopuser` | one program each | `slopuser/` | here | each other: the files that become `slopauth` | images; `slopgfx` starts `login-verify` | not prepared |
+| `slopinit` | program | `slopinit/` | here | nothing but two headers: its own `slopinit/include/slopinit.h`, which `slopctl` uses, and `sloplogd.h` | images, SDK | not prepared |
+| `slopctl` | program | `slopinit/` | here | `slopinit`: `slopinit.h` | images, SDK | not prepared |
+| `sloplogd` | program | `sloplog/` | here | nothing but its own header `sloplog/include/sloplogd.h`, which `slopinit`, `sloplog`, the account programs and `stage6-journal-record` use | images, SDK | not prepared |
+| `sloplog` | program | `sloplog/` | here | `sloplogd`: `sloplogd.h` | images | not prepared |
+| `slopauth` | library: checking passwords and changing accounts (D-266) | `slopuser/`: `auth.c`, `db.c`, `attempts.c`, `login-policy.c` | here | `sloplogd`: `sloplogd.h` | the five account programs | not written |
+| `getty`, `login`, `login-verify`, `passwd`, `slopuser` | one program each | `slopuser/` | here | each other: the files that become `slopauth`, of which `auth.c` uses `sloplogd.h` | images; `slopgfx` starts `login-verify` | not prepared |
 | `stage10-firstboot` | program, `/init` of a fresh disk | `stage10-firstboot/` | here | nothing; starts `slopuser` and `passwd` | disk | prepared (D-264) |
 | `stage10-install` | program, `/init` of the installer | `stage10-install/` | here | nothing | installer | prepared (D-264) |
-| `stage6-journal-record` | test program; never published in an official channel | `stage6-journal-record/` | here | `sloplogd`: it has the journal protocol written out a second time. That goes when `sloplogd` publishes the header (D-266) | Stage 6 image, its tests | prepared (D-265) |
+| `stage6-journal-record` | test program; never published in an official channel | `stage6-journal-record/` | here | `sloplogd`: `sloplogd.h`, of which its repository has a copy until it can be pinned (D-269) | Stage 6 image, its tests | prepared (D-265) |
 | `stage6-crash-writer` | test program; never published in an official channel | `stage6-crash-writer/` | here | nothing | Stage 6 image, its tests | prepared (D-265) |
 | `kernel` | configuration and build scripts; no SPAM package | own repository | its own repository | nothing | images | exists (D-257), no release yet |
 | `slopboot` | the boot loader; no SPAM package | own repository | its own repository | nothing | images | exists |
@@ -114,13 +114,17 @@ gets its repository when it becomes a package.
    from files here. The work can be prepared side by side with item 1. Both are prepared, and
    neither needs a release of the other for a changed function of `slopcrypto` (D-263).
 3. **`slopnet`**, which shares no code. It is prepared.
-4. **`sloplogd`, `sloplog`, `slopinit`, `slopctl`**, after `sloplogd` and `slopinit` have a header
-   each for their protocol (D-266). `slop_write_all`, which they all use, is in `sloplibc`.
+4. **`sloplogd`, `sloplog`, `slopinit`, `slopctl`**, in this order: the program that listens before
+   those that use its header. `sloplogd` and `slopinit` have a header each for their protocol
+   (D-266, D-269), and `slop_write_all`, which they all use, is in `sloplibc`. Before the move the
+   two directories have to be split, one for each program. How another repository pins a header is
+   not written yet.
 5. **`slopauth`, then the account programs**, after their shared code is that library. They check
    passwords, so each step needs a review of its own.
 6. **`stage10-firstboot` and `stage10-install`, then `stage6-journal-record` and
-   `stage6-crash-writer`.** None of the four compiles code of another program, so none has to wait
-   for items 4 and 5. All four are prepared.
+   `stage6-crash-writer`.** None of the four has to wait for items 4 and 5: the only file of another
+   program that they need is `sloplogd.h`, and `stage6-journal-record` takes a copy along. All four
+   are prepared.
 7. **`slopcc-bootstrap`** is dropped when SPAM lets a recipe build with the published binary of its
    own package (D-266, proposed). The five programs of the compiler are not split.
 
@@ -136,7 +140,7 @@ copy goes when its condition is met:
 | `tests/slopsh/posix.sl`, `config/slop/slopsh-root.conf` | `slopsh`; here for `slopinit`'s self-test, and as the example of a root configuration | the images take `slopsh` from its package, and both files come from the same release. It does not have them yet; how they get here is open |
 | `slophello/` here, which only follows its own repository | `slophello` | the Stage 1 image, the Rust package's test image and the tests here take it from a pinned release |
 | `slophello/slophello.c`, `spam/recipes/slophello` | `spam`, `slopcc` | `slophello` has a release made with the SDK: then they pin that |
-| the journal protocol, written out in `journal-record.c` | `stage6-journal-record` | `sloplogd` publishes the header of the protocol, from which it can be pinned (D-266) |
+| `sloplog/include/sloplogd.h`, the journal protocol; changed only here | `stage6-journal-record` | `sloplogd` has a release from its own repository: then `stage6-journal-record` pins that (D-269) |
 | the files of `sloplibc` in `slopcc`'s package | `slopcc` | `slopcc` depends on the package `sloplibc`: step 4 of D-261 ([#523](https://github.com/Slopinux/slopinux/issues/523)) |
 
 ## Phase 0 — shared files and measurements
@@ -461,7 +465,7 @@ build on its own.
 |---|---|---|---|---|---|---|---|---|---|---|---|
 | Version | `RELEASE_VERSION` in `settings.mk` | `VERSION` in `slopfetch/main.c` | `RELEASE_VERSION` in `settings.mk` | `RELEASE_VERSION` in `settings.mk` | `RELEASE_VERSION` in `settings.mk` | `RELEASE_VERSION` in `settings.mk` | `RELEASE_VERSION` in `settings.mk` | `VERSIONS` in `scripts/make-slopcc-packages.py` | `RELEASE_VERSION` in `settings.mk` | `RELEASE_VERSION` in `settings.mk` | `RELEASE_VERSION` in `settings.mk` |
 | First version | 0.1.0 | 0.1.3; 0.1.2 was published in the retired `main` channel | 0.1.0 | 0.1.0 | 0.1.0 | 0.1.0 | 0.1.0 | 0.1.2; 0.1.1 is in the channel `dev` | 0.1.0 | 0.1.0 | 0.1.0 |
-| Copied, also stays here | `LICENSE` | `LICENSE` | `LICENSE` | `LICENSE` | `LICENSE` | `LICENSE`, `config/slop/slopsh-root.conf`, `tests/slopsh/posix.sl` (`slopinit`'s self-test runs it) | `LICENSE`, `slophello/slophello.c` | `LICENSE`, `slophello/slophello.c`, `spam/recipes/slophello` | `LICENSE` | `LICENSE` | `LICENSE` |
+| Copied, also stays here | `LICENSE` | `LICENSE` | `LICENSE` | `LICENSE` | `LICENSE` | `LICENSE`, `config/slop/slopsh-root.conf`, `tests/slopsh/posix.sl` (`slopinit`'s self-test runs it) | `LICENSE`, `slophello/slophello.c` | `LICENSE`, `slophello/slophello.c`, `spam/recipes/slophello` | `LICENSE` | `LICENSE` | `LICENSE`; `stage6-journal-record` also `sloplog/include/sloplogd.h` |
 | Boot tests there | `run-test-libc`, `run-test-libc-ubsan`, `run-test-rust` | `boot.sl` | `boot.sl`, the find race | `boot.sl` | `boot.sl`, which can only show that `slopgfx` refuses cleanly: the SDK's test image has no graphics driver | `boot.sl` | `boot.sl` and the eight `run-test-spam-*` | `boot.sl` | `boot.sl`, `run-test-slopnet`, `run-test-slopnet-dhcp` | the program alone as `/init`, which gives up, and `boot.sl` | `boot.sl` |
 | Suites that stay here | none of its own; `slopcc-build/` runs its suites on the build by `slopcc` | `slopfetch-test-slopcc` (3C) | those listed in [its TESTING.md](slopbox/TESTING.md#suites-that-stay-in-slopinuxslopinux) | none | those listed in [its TESTING.md](slopgfx/TESTING.md#suites-that-stay-in-slopinuxslopinux), `run-test-gfx` above all. Step 9 moves their descriptions from that file to [TESTING.md](TESTING.md) | those listed in [its TESTING.md](slopsh/TESTING.md#suites-that-stay-in-slopinuxslopinux) | those listed in [its TESTING.md](spam/TESTING.md#suites-that-stay-in-slopinuxslopinux) | group C in [its TESTING.md](slopcc/TESTING.md#where-each-suite-runs-after-the-move) | those listed in [its TESTING.md](slopnet/TESTING.md#suites-that-stay-in-slopinuxslopinux) | those listed in their TESTING.md ([first boot](stage10-firstboot/TESTING.md#suites-that-stay-in-slopinuxslopinux), [installer](stage10-install/TESTING.md#suites-that-stay-in-slopinuxslopinux)), `run-test-stage10` above all | those listed in their TESTING.md ([journal](stage6-journal-record/TESTING.md#suites-that-stay-in-slopinuxslopinux), [crash](stage6-crash-writer/TESTING.md#suites-that-stay-in-slopinuxslopinux)): the suites of the Stage 6 image |
 | Step 9 also changes, for the images | [what is listed below](#what-still-ties-sloplibc) | nothing, it is in none (D-268) | every image and initramfs, which take `build/bin/slopbox`: the scripts `make-*initramfs*` and `stage10.py` and the rules that call them, `SDK_IMAGE_PROGRAMS` and the `UBSAN` and `BASE_PACKAGES` lists in the `Makefile` | nothing; its files are removed together with `spam`'s | `$(GFX_INITRAMFS)` and the `UBSAN` and `BASE_PACKAGES` lists in the `Makefile`, `scripts/make-slopinit-initramfs.sh` (the link `slopui`), `scripts/stage10.py`, `stage10/rules.mk`; `config/slop/gfx/` stays | every image and initramfs, which take `build/bin/slopsh`: the scripts `make-*initramfs*` and `stage10.py` and the rules that call them, `SDK_IMAGE_PROGRAMS` and the `UBSAN` and `BASE_PACKAGES` lists in the `Makefile` | every image that takes `build/bin/spam` (`UBSAN` and `BASE_PACKAGES` lists in the `Makefile`, `stage10/`, `rust-port/rules.mk`), and `SDK_SPAM` | nothing; no image has it | `make run`'s image, `SDK_IMAGE_PROGRAMS` and `BASE_PACKAGES_AUDITS` in the `Makefile`, which also gets the rules and variables of `NET_KMODS`; `stage10/vars.mk`, `scripts/stage10.py`; `spam/rules.mk` as long as it is here. `config/slop/run/` stays | `stage10/rules.mk`, `scripts/stage10.py`, `BASE_PACKAGES_AUDITS` in the `Makefile` | `stage6-root-image` and the `UBSAN` list in the `Makefile`, `scripts/stage10.py` |
@@ -634,7 +638,8 @@ where again only an owner merges, tags, signs and publishes:
 `make sdk-test` builds `sloplibc`, `slopcrypto`, `slophello`, `slopfetch`, `slopbox`, `slopsh`, `slopnet`,
 `slopgfx`, `slopcc`, `sloptls`, `spam`, `stage10-firstboot`, `stage10-install`,
 `stage6-journal-record` and `stage6-crash-writer` from their own directory and the SDK, `spam` with
-`sloptls` beside it, and gets the bytes of the ordinary build. It also builds test programs that way.
+`sloptls` and `stage6-journal-record` with `sloplog/include/` beside it, and gets the bytes of the
+ordinary build. It also builds test programs that way.
 In brackets: what removes the tie.
 
 All of them:
@@ -663,7 +668,7 @@ All of them:
 | `slopnet` | none | none; the rule for the network modules (`NET_KMODS`) is also used by `make run`'s image, `spam` and `slopcc-build/` here (step 9 moves it) | the network images are the SDK's test image with slopnet's units, here and there (slopnet-001) |
 | `stage10-firstboot` | starts `/bin/slopuser add NAME` and `/bin/passwd NAME` and moves `/bin/slopinit` to `/init` (stays so) | none | the whole setup needs a disk with the other programs (`run-test-stage10` stays here) |
 | `stage10-install` | the disk image is `/disk.img` and has exactly 321 MiB, as `scripts/stage10.py` makes it (stays so; a new size is a change in both) | none | the installation needs the medium and a virtual disk (`run-test-stage10` stays here) |
-| `stage6-journal-record` | has the path of `sloplogd`'s socket and the form of a record written out (until the header has an owner) | none | the suites of the Stage 6 image stay here; two of them wait for `sloplogd` by the exact text of the program's errors (`scripts/tests/stage6_journal.py`) |
+| `stage6-journal-record` | takes the protocol from `sloplogd`'s header `sloplog/include/sloplogd.h` (a copy goes along until it can be pinned, D-269) | none | the suites of the Stage 6 image stay here; two of them wait for `sloplogd` by the exact text of the program's errors (`scripts/tests/stage6_journal.py`) |
 | `stage6-crash-writer` | none | none | the power cuts need the Stage 6 image (`run-test-stage6-crash` stays here) and read the lines that the program prints |
 | `slopgfx` | starts `slopuser`'s `/bin/login-verify` (stays so, D-239; [the interface](slopuser/README.md#login-verify) and who may change it are written down) | none | none; the QEMU suites that show it on a screen boot images of other components and stay here |
 

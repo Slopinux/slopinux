@@ -10,7 +10,7 @@ CHECK_TARGETS += sloplog-test sloplog-test-ubsan journal-fuzz-run
 $(OBJ)/sloplog/%.o: sloplog/%.c
 	@mkdir -p $(dir $@)
 	@$(BUILD_STEP) $(LOGS)/compile-sloplog-$(notdir $@).log \
-	    $(CC) $(CFLAGS) -Isloplog -c -o $@ $<
+	    $(CC) $(CFLAGS) -Isloplog -Isloplog/include -c -o $@ $<
 
 $(SLOPLOGD): $(SLOPLOGD_OBJ) $(SLOPLIBC_START) $(SLOPLIBC_LIB)
 	@mkdir -p $(dir $@)
@@ -150,7 +150,7 @@ journal-fuzz-run: journal-fuzz
 $(OBJ)/ubsan/sloplog/%.o: sloplog/%.c
 	@mkdir -p $(dir $@)
 	@$(BUILD_STEP) $(LOGS)/compile-ubsan-sloplog-$(notdir $@).log \
-	    $(CC) $(CFLAGS) $(UBSAN_FLAGS) -Isloplog -c -o $@ $<
+	    $(CC) $(CFLAGS) $(UBSAN_FLAGS) -Isloplog -Isloplog/include -c -o $@ $<
 
 $(SLOPLOGD_UBSAN): $(SLOPLOGD_UBSAN_OBJS) $(SLOPLIBC_UBSAN_START) $(SLOPLIBC_UBSAN_LIB)
 	@mkdir -p $(dir $@)

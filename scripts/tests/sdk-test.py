@@ -60,7 +60,8 @@ COMPONENTS = {
                                     "lib/libslopcrypto.rlib"]),
     "sloptls": (["sloptls"], ["lib/libsloptls.rlib"]),
     "spam": (["sloptls", "spam"], ["bin/spam"]),
-    "stage6-journal-record": (["stage6-journal-record"], ["bin/stage6-journal-record"]),
+    "stage6-journal-record": (["stage6-journal-record", "sloplog/include"],
+                              ["bin/stage6-journal-record"]),
     "stage6-crash-writer": (["stage6-crash-writer"], ["bin/stage6-crash-writer"]),
     "stage10-firstboot": (["stage10-firstboot"], ["bin/stage10-firstboot"]),
     "stage10-install": (["stage10-install"], ["bin/stage10-install"]),
@@ -118,7 +119,8 @@ def outside(directory, text):
 
 def repository(directory, sources, rules=""):
     """Make directory what the repository of a component will be: the sources, the unpacked
-    archive as sdk/ and a Makefile, to which rules is added."""
+    archive as sdk/ and a Makefile, to which rules is added. A source without rules of its own is a
+    header of another component."""
     shutil.rmtree(directory, ignore_errors=True)
     directory.mkdir(parents=True)
     for source in sources:
@@ -126,7 +128,8 @@ def repository(directory, sources, rules=""):
     with tarfile.open(ARCHIVE) as archive:
         archive.extractall(directory, filter="data")
     (directory / "Makefile").write_text("include sdk/sdk.mk\n" + "".join(
-        f"include {source}/{part}.mk\n" for part in ("vars", "rules") for source in sources)
+        f"include {source}/{part}.mk\n" for part in ("vars", "rules") for source in sources
+        if (ROOT / source / f"{part}.mk").is_file())
         + rules)
 
 

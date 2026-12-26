@@ -3,7 +3,7 @@
 
 The program always uses /run/slop/log.sock. PROGRAM is its source with another socket (at-path.c),
 on which this test listens. The expected bytes are those of a managed record in
-sloplog/protocol.h of Slopinux/slopinux.
+sloplog/include/sloplogd.h.
 
 usage: test_record.py PROGRAM BUILD; all files are in a new directory in BUILD
 """

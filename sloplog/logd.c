@@ -26,8 +26,8 @@
 
 #include "config.h"
 #include "journal.h"
-#include "protocol.h"
 #include "ratelimit.h"
+#include "sloplogd.h"
 
 #define KNOWN_SERVICES 64
 
@@ -640,7 +640,7 @@ static int emit_visit(const struct journal_record *record, void *context)
 
 static void handle_query(int fd)
 {
-    char line[256];
+    char line[SLOPLOG_QUERY_MAX];
     char *save = NULL;
     char *tag;
     char *service = NULL;
@@ -788,8 +788,10 @@ int main(void)
                       errno);
         return 1;
     }
-    if (make_path(ingest_path, sizeof ingest_path, socket_dir, "log.sock") != 0 ||
-        make_path(query_path, sizeof query_path, socket_dir, "logq.sock") != 0) {
+    if (make_path(ingest_path, sizeof ingest_path, socket_dir,
+                  SLOPLOG_INGEST_NAME) != 0 ||
+        make_path(query_path, sizeof query_path, socket_dir,
+                  SLOPLOG_QUERY_NAME) != 0) {
         (void)fprintf(stderr, "sloplogd: socket path too long\n");
         return 1;
     }

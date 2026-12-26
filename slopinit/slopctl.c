@@ -11,7 +11,7 @@
 #include <sys/un.h>
 #include <unistd.h>
 
-#include "control.h"
+#include "slopinit.h"
 
 static void usage(void)
 {
@@ -46,14 +46,14 @@ static int connect_control(void)
         return -1;
     memset(&addr, 0, sizeof addr);
     addr.sun_family = AF_UNIX;
-    if (strlen(CONTROL_SOCKET) >= sizeof addr.sun_path) {
+    if (strlen(SLOPINIT_CONTROL_SOCKET) >= sizeof addr.sun_path) {
         (void)close(fd);
         errno = ENAMETOOLONG;
         return -1;
     }
-    (void)strcpy(addr.sun_path, CONTROL_SOCKET);
+    (void)strcpy(addr.sun_path, SLOPINIT_CONTROL_SOCKET);
     len = (socklen_t)(offsetof(struct sockaddr_un, sun_path) +
-                      strlen(CONTROL_SOCKET) + 1);
+                      strlen(SLOPINIT_CONTROL_SOCKET) + 1);
     if (connect(fd, (struct sockaddr *)&addr, len) != 0) {
         (void)close(fd);
         return -1;
@@ -64,7 +64,7 @@ static int connect_control(void)
 int main(int argc, char **argv)
 {
     char command[32];
-    char request[CONTROL_LINE_MAX];
+    char request[SLOPINIT_CONTROL_LINE_MAX];
     char response[65536];
     const char *name = NULL;
     int now = 0;
@@ -136,7 +136,7 @@ int main(int argc, char **argv)
     fd = connect_control();
     if (fd < 0) {
         (void)fprintf(stderr, "slopctl: cannot connect to %s: errno %d\n",
-                      CONTROL_SOCKET, errno);
+                      SLOPINIT_CONTROL_SOCKET, errno);
         return 1;
     }
     if (slop_write_all(fd, request, (size_t)n) != 0) {

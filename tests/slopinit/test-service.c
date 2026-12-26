@@ -186,6 +186,8 @@ static int send_ready(const char *path, int spoof, unsigned int delay)
         }
         sleep_milliseconds(delay);
     }
+    /* The readiness message as it was when this was written, on purpose not from slopinit.h:
+     * never change it, every later slopinit must accept it (D-266). */
     if (send(fd, delay ? "DY=1\n" : "READY=1\n", delay ? 5 : 8, MSG_NOSIGNAL)
         != (delay ? 5 : 8)) {
         int rejected = spoof && (errno == EPIPE || errno == ECONNRESET);

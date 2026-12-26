@@ -1,6 +1,6 @@
 /*
  * Disk-backed journal storage for sloplogd (Stage 6 #7, D-048). The format is
- * documented in journal.h; the wire protocol stays in protocol.h. There is no
+ * documented in journal.h; the wire protocol stays in include/sloplogd.h. There is no
  * third-party code and no memory-mapped state: every record is encoded into a
  * fixed bound, written once and fsynced.
  */

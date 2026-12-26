@@ -3,9 +3,7 @@
 
 #include "service.h"
 
-#define CONTROL_SOCKET "/run/slop/control.sock"
-#define CONTROL_LINE_MAX 512
-
+/* The control socket inside slopinit. The protocol is in include/slopinit.h. */
 struct control_context {
     struct service_table *table;
     int *order;
