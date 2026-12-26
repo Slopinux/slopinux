@@ -15,8 +15,8 @@ spam install slophello
 
 ## Contents of `dev`
 
-Checked with a `spam` client on 2026-12-22 (targets version 6). `core`, `extra` and
-`community` are empty.
+Checked with a `spam` client on 2026-12-22 (targets version 6). `extra` and `community` are
+empty.
 
 | Package | Archive SHA-256 | Publisher key |
 |---|---|---|
@@ -33,6 +33,36 @@ spam install slopcc
 cc hello.c -o hello
 ```
 
+## Contents of `core`
+
+The twelve packages of the base system, published on 2026-12-26 (targets version 2). All are
+version 0.1.0 and are signed with the publisher key `3a9dc2f8…`. Each was made from the tag
+`NAME-v0.1.0`, commit `9ef32c85`, and only as a binary: the recipes follow (D-275).
+
+| Package | Archive SHA-256 |
+|---|---|
+| `slopbox` | `c926d4d6e139143c05901181b5eb143910b46bd208d547591865cd86e2909d52` |
+| `slopctl` | `a72979ab3907b79d126ba2d97b7c2f67ef7e8b4def6e76474ebc035f158cf97c` |
+| `slopgfx` | `565a93bd8b695b9065ad4818ed35c7b55f05071450b11776436cbfa6f0a8d5b7` |
+| `slopinit` | `b0d2671e2330029290f43c0300fce9c0a4a229d49aecb76985fa524bae7e04cc` |
+| `sloplog` | `7c863e27d536084b06d8ffa8e59a66c3905c8f256bf893b6df33887962bbc4f1` |
+| `sloplogd` | `c3de55d607290503369168a5a56707fba511c119f173f59f34c6043987a3f3a3` |
+| `slopnet` | `8aa65b2da728f94fbeb963faff0569b76fd8581604948242bf356d5df22a32a1` |
+| `slopsh` | `4c9f3291350f1b0205ed009d449f69ecfa55601e1c8b674c28a7722df6a58942` |
+| `slopuser` | `9dfbfdf90ebf5a779ff28fcb8667cb308034e40d2040a6a3d10bc49cc4b232e8` |
+| `spam` | `b89f2b06b35a85c79ef2ca7002b9998d82cb9692bfd2feb88863c5382bc30339` |
+| `stage10-firstboot` | `3f611444c556593a0657e9ad854d1a57a781a1a97ea121160287716625448ac5` |
+| `stage10-install` | `62010afe199bc43c3a09ce5b76c4c5b35075c9e3b8e9460e2d219a685bc6dd53` |
+
+All twelve were installed and verified from there with a `spam` client on the same day. As a
+trial, the disk, the installer and the Live image were built from them with Arch's kernel, and they
+passed their boot tests.
+
+```sh
+spam repo add core https://spam.piwo.ovh/core --root-sha256 648d15558cb0952f1e836af87016b7a8ec06dd34172dea227b67190c5866804f --ca ~/gts-root-r4.pem
+spam update
+```
+
 ## Keys and signatures
 
 All four channels work the same way:
@@ -41,8 +71,8 @@ All four channels work the same way:
   private keys stay with the owners. Agents hold no keys and publish nothing.
 - `snapshot` and `timestamp` have one key each, on the server. It signs them for a release
   it has checked, and renews them by itself: 30 days for `snapshot`, 7 for `timestamp`.
-- Renewal does not extend `targets`. In `dev` it expires on 2027-12-22 unless an owner
-  signs again before then.
+- Renewal does not extend `targets`. In `dev` it expires on 2027-12-22 and in `core`
+  on 2027-12-26, unless an owner signs again before then.
 - The fingerprint a client gives to `repo add` is that of root version 1 and stays valid:
   clients follow the signed chain to the current root.
 
@@ -97,10 +127,12 @@ Once `slopcc` has its own repository, its releases have such a directory for eac
 packages, `release/slopcc` and `release/slopcc-bootstrap`; the second has no `recipe/` (D-255).
 
 For the programs of the base system, `make packages` writes one tree for each package of
-`packages/base.toml` to `build/packages/` (D-245), without recipes. None is published yet, and
-the owners first decide who signs for `core`. On the commit to publish, with `make check`
-passing and the version in `packages/base.toml` never published before, the tag is set and checked
-first, for example `slopnet-v0.1.0`. Then, on the commit of the tag:
+`packages/base.toml` to `build/packages/` (D-245), without recipes. ZBager signs
+them for `core` (D-275). On the commit to publish, with `make check` passing and the version in
+`packages/base.toml` never published before, the tag is set and checked first, for example
+`slopnet-v0.1.0`. `spam` is written in Rust, and another version of `rustc` makes another program.
+Build it with the version that CI uses, so that it is the program in the SDK of that commit, which
+CI tested. Then, on the commit of the tag:
 
 ```sh
 git switch --detach slopnet-v0.1.0
@@ -109,7 +141,7 @@ make packages
 spam package build/packages/slopnet --sign-key KEY --output OUT
 ```
 
-Then continue with step 3. When all of them are published, the images can be locked to them
+Then continue with step 3. The images can be locked to the published packages
 ([DECENTRALIZATION.md](../DECENTRALIZATION.md#the-first-released-images)). `slopfetch` is not one
 of them (D-268): its package comes from its own repository.
 
