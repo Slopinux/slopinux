@@ -450,6 +450,66 @@ for more, message in ((["--tag", "slopbox"], "not NAME-vX.Y.Z: slopbox"),
 git("slopinux", "tag", "--delete", BOX, "slopbox-v0.1.1")
 here({}, NEXT)
 
+# The same in a repository of its own (#553), also for the starting package, which has another rule
+# for its tag, and for the package of a library: the same tagged commit before and after the merge,
+# whatever is checked out there, and without a branch `main`.
+SDK_5_LOCK = pins(SDK_5)
+MERGED = {"slopinit": "0.1.1"}
+for name, repository, version, files in (
+        ("slopfetch", "slopfetch", "0.1.7", SDK_5_LOCK), ("slopcc", "slopcc", "0.2.0", SDK_5_LOCK),
+        ("slopcc-bootstrap", "slopcc", "0.2.1", {
+            **SDK_5_LOCK, manifest: '[package]\nversion = "0.2.1"\n'}),
+        ("sloplibc", "sloplibc", "0.1.0", None)):
+    git(repository, "checkout", "--quiet", "-b", "side")
+    if files is None:  # The release that is there, which is not on main any more.
+        unmerged = libc_old
+        git(repository, "branch", "--force", "main", f"{libc_old}^")
+    else:
+        unmerged = commit(repository, {**files, "README.md": f"{name}, not merged\n"},
+                          f"v{version}")
+    records = sorted([INIT, record(name, version, unmerged, repository)])
+    OFF = f"commit {unmerged} is not in the history of the main branch of {repository}"
+    for checkout in (["main"], ["side"], ["--detach", "side"]):
+        git(repository, "checkout", "--quiet", *checkout)
+        if name == "sloplibc":
+            for result in (run(MERGED, records), run(MERGED, [INIT]), tagged("slopinit-v0.1.1")):
+                stopped(result, f"sloplibc v0.1.0 is no release: {OFF}")
+        else:
+            refused(run(MERGED, records), f"{name} {version}: {OFF}")
+    git(repository, "branch", "--move", "main", "other")
+    if name == "sloplibc":
+        stopped(run(MERGED, records), "sloplibc v0.1.0 is no release: sloplibc has no branch main")
+    else:
+        refused(run(MERGED, records), f"{name} {version}: {repository} has no branch main")
+    git(repository, "branch", "--move", "other", "main")
+    git(repository, "branch", "--force", "main", "side")
+    for checkout in (["main"], ["--detach", f"{unmerged}^"]):
+        git(repository, "checkout", "--quiet", *checkout)
+        passed(run(MERGED, records), f"{name} {version}")
+    git(repository, "checkout", "--quiet", "main")
+    git(repository, "branch", "--delete", "side")
+# A library that a package pins, and with --library another one that is on main.
+git("sloptls", "checkout", "--quiet", "-b", "side")
+unmerged = commit("sloptls", {"README.md": "not merged\n"}, "v0.1.11")
+git("sloptls", "checkout", "--quiet", "main")
+stopped(run({"spam": "0.1.5"}, [SPAM]), f"sloptls v0.1.11 is no release: commit {unmerged} is not")
+passed(run({"spam": "0.1.5"}, [SPAM], "--library", "sloptls=0.1.10"))
+git("sloptls", "merge", "--quiet", "side")
+refused(run({"spam": "0.1.5"}, [SPAM]), f"spam 0.1.5: built with {new_tls}, not ")
+git("sloptls", "tag", "--delete", "v0.1.11")
+# An SDK: the one to compare with, and the one that a package pins.
+git("slopinux", "checkout", "--quiet", "-b", "candidate", "sdk-5")
+unmerged = here({"README.md": "an SDK that is not merged\n"}, NEXT, "sdk-7")
+git("slopinux", "checkout", "--quiet", "main")
+SDK_7 = f"{digest('sdk 7')} {SITE}/slopinux/releases/download/sdk-7/slopinux-sdk-7.tar.gz"
+SEVEN = record("slopfetch", "0.1.8", commit("slopfetch", pins(SDK_7), "v0.1.8"))
+OFF = f"sdk-7: commit {unmerged} is not in the history of the main branch of slopinux"
+stopped(run(MERGED, [INIT], "--sdk", "7"), OFF)
+refused(run({"slopfetch": "0.1.8"}, [SEVEN]), f"slopfetch 0.1.8: its {OFF}")
+git("slopinux", "merge", "--quiet", "--no-ff", "--strategy=ours", "--message", "test", "candidate")
+passed(run(MERGED, [INIT], "--sdk", "7"))
+passed(run({"slopfetch": "0.1.8"}, [SEVEN]))
+
 # The packages that are not compared with slopcrypto: the build rules here do not link it to them.
 # Those of slopcc link it only to the programs of its tests.
 for name in released_inputs.WITHOUT_SLOPCRYPTO - {"slopcc", released_inputs.BOOTSTRAP}:

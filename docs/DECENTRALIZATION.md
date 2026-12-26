@@ -230,8 +230,8 @@ image is a development image, built from this tree. Only an owner signs, publish
    ```
 
 4. **Agent:** add a line to `packages/released.txt` for each new archive, with the commit that it
-   was made from, which is that of its tag; for `slopcc-bootstrap` that is the lowest release of
-   `slopcc` with its version.
+   was made from, which is that of its tag and is on `main` of its repository; for
+   `slopcc-bootstrap` that is the lowest release of `slopcc` with its version.
    Add one also for each new release, made with the SDK in its own repository, of a package that
    is in no image (`slopcc`, `slopcc-bootstrap`, `slophello`, `slopfetch`, `sloplibc`,
    `slopcrypto`). Then

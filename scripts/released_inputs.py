@@ -28,9 +28,9 @@ package if
 
   - no record has the archive in the lock
   - it has a repository of its own, and COMMIT is not what the tag vVERSION there names
-    (for slopcc-bootstrap, the lowest release tag of slopcc that has its version), or a
-    NAME.lock at COMMIT does not name the wanted release of the library or, like that of sloptls
-    for spam, is missing
+    (for slopcc-bootstrap, the lowest release tag of slopcc that has its version) or is not in
+    the history of the main branch there, or a NAME.lock at COMMIT does not name the wanted
+    release of the library or, like that of sloptls for spam, is missing
   - it was made in slopinux itself, and COMMIT is not what the tag NAME-vVERSION there names or
     is not in the history of the main branch, or packages/base.toml (for slopcc,
     scripts/make-slopcc-packages.py) at COMMIT does not have this version of it, or for spam
@@ -45,6 +45,9 @@ package if
 It also reports an SDK whose sloplibc/ is not that of the wanted release of sloplibc: as long as
 slopinux has a copy, the SDK and the packages made here contain the copy and not the release.
 slopcrypto has no repository yet, so there is no release to compare its copy with.
+
+The commit of a wanted release of a library and of an SDK must be in the history of the main branch
+of its repository too. Otherwise the check stops, or for the SDK of a package names that package.
 
 --records-only needs no network and is part of `make check`: it checks
 the form of the records and the first of these.
@@ -133,7 +136,7 @@ def git(directory, *args):
 class Sources:
     """The commits, fetched without history into one repository."""
     def __init__(self, directory, prefix):
-        self.directory, self.prefix, self.fetched, self.history = directory, prefix, {}, None
+        self.directory, self.prefix, self.fetched, self.history = directory, prefix, {}, {}
         if git(directory, "init", "--quiet", "--bare") is None:
             refuse("git init failed")
 
@@ -147,18 +150,22 @@ class Sources:
                 self.directory, "rev-parse", "--verify", "FETCH_HEAD^{commit}")
         return self.fetched[repository, name]
 
-    def on_main(self, commit):
-        """Whether a commit of slopinux is in the history of its main branch."""
-        if self.history is None:
+    def off_main(self, repository, commit):
+        """What is wrong if a commit is not in the history of the repository's main branch."""
+        if self.fetch(repository, "refs/heads/main") is None:
+            return [f"{repository} has no branch main"]
+        if repository not in self.history:
             # Of its own, because the history of the other one ends at each fetched commit. Without
             # --branch it would be that of whatever is checked out in a repository on this machine.
-            self.remote(HERE, "clone", "--quiet", "--bare", "--single-branch", "--branch=main",
-                        "--no-tags", "--filter=tree:0", into="history")
-            commits = git(f"{self.directory}/history", "rev-list", "HEAD")
+            into = f"history/{repository}"
+            self.remote(repository, "clone", "--quiet", "--bare", "--single-branch",
+                        "--branch=main", "--no-tags", "--filter=tree:0", into=into)
+            commits = git(f"{self.directory}/{into}", "rev-list", "HEAD")
             if commits is None:
-                refuse(f"cannot read the history of {HERE}")
-            self.history = set(commits.split())
-        return commit in self.history
+                refuse(f"cannot read the history of {repository}")
+            self.history[repository] = set(commits.split())
+        return [] if commit in self.history[repository] else [
+            f"commit {commit} is not in the history of the main branch of {repository}"]
 
     def remote(self, repository, *command, name=None, into=None):
         """The output of a command that reads a repository, or None if that has no `name`. Any
@@ -225,6 +232,8 @@ class Wanted:
         if self.commit is None:
             refuse(f"{HERE} has no tag sdk-{self.sdk}: this SDK is not published yet. "
                    "--sdk names an older one")
+        for problem in sources.off_main(HERE, self.commit):
+            refuse(f"sdk-{self.sdk}: {problem}")
         newer = [] if options.sdk else self.others(self.main, (*IN_SDK, TOOLCHAIN))
         if newer:
             refuse(f"the main branch of {HERE} has a newer {' and '.join(newer)} than sdk-"
@@ -245,9 +254,13 @@ class Wanted:
             self.versions[name] = self.sources.newest(name)
         version = self.versions[name]
         # The newest one is from a tag. One that --library names can be anything.
-        if version and self.sources.fetch(name, f"refs/tags/v{version}") is None:
-            refuse(f"{name} has no tag v{version}: this version is not released. "
-                   "--library names another one")
+        if version:
+            released = self.sources.fetch(name, f"refs/tags/v{version}")
+            if released is None:
+                refuse(f"{name} has no tag v{version}: this version is not released. "
+                       "--library names another one")
+            for problem in self.sources.off_main(name, released):
+                refuse(f"{name} v{version} is no release: {problem}. --library names another one")
         return version
 
     def is_release(self, name, commit):
@@ -287,9 +300,11 @@ class Wanted:
         commit = match and self.sources.fetch(HERE, f"refs/tags/sdk-{match[1]}")
         if not commit:
             return [f"built with {url}, which is no published SDK"]
+        found = [f"its sdk-{match[1]}: {problem}"
+                 for problem in self.sources.off_main(HERE, commit)]
         # A library with a lock of its own is used instead of the SDK's (D-260).
-        return [f"{path} of its sdk-{match[1]} is not that of sdk-{self.sdk}"
-                for path in self.others(commit, parts(name)) if path not in pins]
+        return found + [f"{path} of its sdk-{match[1]} is not that of sdk-{self.sdk}"
+                        for path in self.others(commit, parts(name)) if path not in pins]
 
 
 def parts(name):
@@ -322,8 +337,7 @@ def own_problems(name, version, commit, wanted, sources):
     found = tag_problems(HERE, f"{name}-v{version}", commit, sources)
     if found:
         return found
-    if not sources.on_main(commit):
-        found.append(f"commit {commit} is not in the history of the main branch of {HERE}")
+    found += sources.off_main(HERE, commit)
     path, there = version_here(name, commit, sources)
     if there != version:
         found.append(f"{path} of {HERE} does not have this version at {commit}")
@@ -365,12 +379,13 @@ def problems(name, version, record, wanted, sources):
         found = tag_problems(repository, f"v{version}", commit, sources)
         if found:
             return found
+    found = sources.off_main(repository, commit)
     if name in IN_SDK:
         newest = sources.newest(name)
-        return [] if newest == version else [f"{newest} is released, but has no record"]
+        return found if newest == version else [*found, f"{newest} is released, but has no record"]
     pins = sources.pins(commit)
     missing = [library for library in ("sdk", *LIBRARIES_OF.get(name, ())) if library not in pins]
-    return [f"its commit has no {library}.lock" for library in missing] + \
+    return found + [f"its commit has no {library}.lock" for library in missing] + \
         wanted.problems(name, version, pins)
 
 
