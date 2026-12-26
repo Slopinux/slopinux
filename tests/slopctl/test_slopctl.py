@@ -96,8 +96,11 @@ def ask(server, arguments, pieces, **options):
     connection.settimeout(60)
     with connection, connection.makefile("rb") as stream:
         request = stream.readline()
-        for piece in pieces:
-            connection.sendall(piece)
+        try:
+            for piece in pieces:
+                connection.sendall(piece)
+        except BrokenPipeError:
+            pass  # slopctl does not read all of an answer that is too long
     return request, end(process)
 
 
@@ -112,7 +115,8 @@ def main():
     server.settimeout(60)
 
     for arguments, request in REQUESTS:
-        found = ask(server, arguments, [b"OK\n"])
+        ended = arguments[0].lower() in ("list", "status", "reload")
+        found = ask(server, arguments, [b"OK\nEND\n" if ended else b"OK\n"])
         check(found == (request, (0, b"", b"")), f"{arguments}: {found}")
     for arguments, answer, *expected in KEPT_ANSWERS:
         _, found = ask(server, arguments, [answer])
@@ -136,6 +140,17 @@ def main():
     for answer in (b"", b"OK", b"NO\n", b"ok\nEND\n", b"ERR", b"\n", b"\0OK\n"):
         _, found = ask(server, ["list"], [answer])
         check(found == (1, b"", b"slopctl: malformed response\n"), f"the answer {answer}: {found}")
+
+    # An answer that ends too early, at every byte after the first line, and one that is too long (#557).
+    whole = b"OK\na\tb\nEND\n"
+    cut = [(["list"], whole[:size]) for size in range(3, len(whole))]
+    cut += [(["list"], b"OK\nEND"), (["status", "web"], b"OK\n"), (["reload"], b"OK\n"),
+            (["reload", "web"], b"OK\n"), (["start", "web"], b"OK\nweb"),
+            (["list"], b"OK\n" + lines * 2 + b"END\n")]
+    for arguments, answer in cut:
+        _, found = ask(server, arguments, [answer])
+        check(found == (1, b"", b"slopctl: incomplete response\n"),
+              f"{arguments} and {answer[:30]}, {len(answer)} bytes: {found[0]} {found[1][:30]} {found[2]}")
 
     with open("/dev/full", "wb") as full:
         _, found = ask(server, ["list"], [b"OK\na\nEND\n"], output=full)
