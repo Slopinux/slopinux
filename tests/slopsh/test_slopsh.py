@@ -1919,6 +1919,25 @@ EOF""", output=b"hello world sub $name \\ \\x 'q' \"d\"\nline joined\nraw $name 
         os.mkfifo(path)
         return path
 
+    def end_fifo(self, name="fifo", limit=10):
+        """Let the job that reads the FIFO reach its end. A plain open() for writing waits
+        until a reader is there, so a job that never started would stop the suite (#509)."""
+        deadline = time.monotonic() + limit
+        while True:
+            try:
+                os.close(os.open(self.work / name, os.O_WRONLY | os.O_NONBLOCK))
+                return
+            except OSError as error:
+                if error.errno != errno.ENXIO:
+                    raise
+            self.assertLess(time.monotonic(), deadline, f"no job reads {name}")
+            time.sleep(0.01)
+
+    def test_end_fifo_without_a_reader(self):
+        self.fifo()
+        with self.assertRaisesRegex(AssertionError, "no job reads fifo"):
+            self.end_fifo(limit=0.1)
+
     def test_background_lists_and_last_pid(self):
         self.command("printf '[%s]' \"$!\"", output=b"[]")
         # The list runs concurrently; `wait` collects it and `$!` names it.
@@ -2126,8 +2145,7 @@ EOF""", output=b"hello world sub $name \\ \\x 'q' \"d\"\nline joined\nraw $name 
         output = session.run(b"cat fifo >/dev/null &")
         self.assertRegex(output, rb"\[1\] \d+\r\n")
         self.assertIn(b"[1] + Running cat fifo >/dev/null\r\n", session.run(b"jobs"))
-        with open(self.work / "fifo", "wb"):
-            pass                               # cat reads EOF and ends
+        self.end_fifo()                        # cat reads EOF and ends
         time.sleep(0.2)
         self.assertIn(b"[1] + Done cat fifo >/dev/null\r\n", session.run(b""))
         self.assertNotIn(b"[1]", session.run(b"jobs"))
@@ -2142,8 +2160,7 @@ EOF""", output=b"hello world sub $name \\ \\x 'q' \"d\"\nline joined\nraw $name 
         self.assertIn(b"148", session.run(b"printf %s $?"))
         self.assertIn(b"[1] cat fifo >/dev/null &\r\n", session.run(b"bg"))
         self.assertIn(b"[1] + Running", session.run(b"jobs"))
-        with open(self.work / "fifo", "wb"):
-            pass
+        self.end_fifo()
         time.sleep(0.2)
         self.assertIn(b"[1] + Done cat fifo >/dev/null\r\n", session.run(b""))
 
@@ -2180,8 +2197,7 @@ EOF""", output=b"hello world sub $name \\ \\x 'q' \"d\"\nline joined\nraw $name 
         self.assertIn(b"ambiguous job", session.run(b"fg %cat"))
         self.assertIn(b"no such job", session.run(b"fg %7"))
         self.assertIn(b"usage: fg [JOB]", session.run(b"fg %1 %2"))
-        with open(self.work / "fifo", "wb"):
-            pass
+        self.end_fifo()
         session.send(b"exit 0\n")
         self.assertEqual(session.child.wait(timeout=5), 0)
 
@@ -2236,6 +2252,29 @@ EOF""", output=b"hello world sub $name \\ \\x 'q' \"d\"\nline joined\nraw $name 
                      "trap 'n=x$n; case $n in x) : >fifo; wait $p;; esac' CHLD; (exit 0); "
                      "case $n in xx) printf ok;; *) printf %s $n;; esac", output=b"ok")
 
+    def read_pipe(self, pipe, marker, limit):
+        """Reads from a program's output until `marker` is there."""
+        deadline = time.monotonic() + limit
+        output = b""
+        while marker not in output:
+            remaining = deadline - time.monotonic()
+            ready = remaining > 0 and select.select([pipe], [], [], remaining)[0]
+            self.assertTrue(ready, f"waiting for {marker!r}: {output!r}")
+            data = os.read(pipe.fileno(), 4096)
+            self.assertTrue(data, f"output ended before {marker!r}: {output!r}")
+            output += data
+        return output
+
+    def test_read_pipe_has_a_limit(self):
+        read_end, write_end = os.pipe()
+        with open(read_end, "rb") as pipe:
+            with open(write_end, "wb", buffering=0) as writer:
+                writer.write(b"some")
+                with self.assertRaisesRegex(AssertionError, "waiting for b'ready': b'some'"):
+                    self.read_pipe(pipe, b"ready", 0.1)
+            with self.assertRaisesRegex(AssertionError, "output ended before b'ready'"):
+                self.read_pipe(pipe, b"ready", 10)
+
     def test_job_table_limit_and_many_job_operands(self):
         # Hold every job on a pipe the test closes, so none ends early.
         read_end, write_end = os.pipe()
@@ -2252,10 +2291,7 @@ EOF""", output=b"hello world sub $name \\ \\x 'q' \"d\"\nline joined\nraw $name 
             os.close(read_end)
             read_end = -1
             try:
-                lines = b""
-                deadline = time.monotonic() + 60
-                while b"ready" not in lines and time.monotonic() < deadline:
-                    lines += child.stdout.read1(4096)
+                lines = self.read_pipe(child.stdout, b"ready", 60)
                 os.close(write_end)
                 write_end = -1
                 output, errors = child.communicate(timeout=60)
@@ -2824,7 +2860,7 @@ set -vx -- a; set -; printf '%s|%s' "$-" "$@" """, output=b"abCefhu|[]||a", diag
                 self.assertIn(message, result.stderr)
 
     def test_interactive_options(self):
-        fifo = self.fifo()
+        self.fifo()
         session = self.terminal()
         self.assertIn(b"[mi]", session.run(b"printf '[%s]' \"$-\""))
         # set +m: no job control, commands stay in the shell's group; set -m: back.
@@ -2833,8 +2869,7 @@ set -vx -- a; set -; printf '%s|%s' "$-" "$@" """, output=b"abCefhu|[]||a", diag
         self.assertIn(b"[mi]", session.run(b"set -m; printf '[%s]' \"$-\""))
         # set -b: a job that ends while the shell waits at the prompt is reported then.
         session.run(b"set -b; cat fifo >/dev/null &")
-        with open(fifo, "wb"):
-            pass
+        self.end_fifo()
         self.assertIn(b"Done", session.read_until(b"slopsh$ "))
         # -n is ignored, -u reports and the shell keeps running.
         self.assertIn(b"ran", session.run(b"set -n; printf ran"))
