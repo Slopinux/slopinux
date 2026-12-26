@@ -482,11 +482,14 @@ def test_refusals(work, lists):
 
     refused("the SDK of the commit", "--sdk-url", URL.replace(".tar.gz", "0.tar.gz"))
     refused("the SDK of the commit", "--sdk-url", URL.replace("https", "http"))
+    refused("the SDK of the commit", "--sdk-url", URL.replace("https://", "https://\u00e4"))
     refused("is not a SHA-256", "--sdk-sha256", "0" * 63)
     refused("the full ID of a commit with", "--workflow", "main")
     library = f"{SITE}/sloptls-0.1.0.tar.gz"
     refused("is not the https address", "--library", library.replace("https", "http"), "0" * 64)
     refused("is not the https address", "--library", library, "0" * 63)
+    refused("is not the https address", "--library",
+            library.replace("https://", "https://\u00e4"), "0" * 64)
     refused("or a second one", "--library", library, "0" * 64, "--library", library, "0" * 64)
     refused("--library is needed for exactly these: []", "--library", library, "0" * 64)
     header = f"{SITE}/v0.1.0/sloplogd/include/sloplogd.h"
@@ -1080,6 +1083,16 @@ def test_full(work):
         check(re.search(f"^{line}$", output, re.M), f"make check does not say '{line}':\n{output}")
 
 
+ONE_LINE = "is not one line with a SHA-256 and an https address"
+
+
+def bad_pins(pinned):
+    """What a pin may not be (#551), made from one that is right."""
+    line = pinned.rstrip("\n")
+    return (f"{line} extra\n", f"{line}\n{line}\n", f"{line}\n\n", f" {line}\n",
+            f"{line[:64].upper()}{line[64:]}\n", line.replace("https", "http") + "\n", "")
+
+
 def test_library(work):
     """A changed archive of a library is refused, and so is a source that is older than its lock
     or is not what the lock pins."""
@@ -1103,6 +1116,18 @@ def test_library(work):
         lock.write_text(pinned.replace(digest(path), "0" * 64))
         os.utime(lock, ns=(times.st_atime_ns, times.st_mtime_ns))
         refused("a changed lock that has its old time")
+        # A lock that a Makefile without this check unpacked: what is there does agree with it.
+        marker = out / name / ".unpacked"
+        contents = marker.read_text()
+        check(contents.startswith(pinned), f"{marker} does not begin with the lock")
+        for other in bad_pins(pinned):
+            lock.write_text(other)
+            os.utime(lock, ns=(times.st_atime_ns, times.st_mtime_ns))
+            marker.write_text(other + contents.removeprefix(pinned))
+            status, output = make(out, f"{name}/vars.mk")
+            check(status != 0 and f"{lock.name} {ONE_LINE}" in output and source.exists(),
+                  f"{name} was used with the lock {other!r}: {output}")
+        marker.write_text(contents)
         lock.write_text(pinned)
         os.utime(lock, ns=(times.st_atime_ns, times.st_mtime_ns))
         status, output = make(out, f"{name}/vars.mk")
@@ -1154,10 +1179,24 @@ def test_header(work, component):
         served.unlink()
         refused("a broken download", "curl: broken")
         served.write_text(text)
-        pin.write_text(pinned.rstrip("\n"))
+        # The pin has the form of a NAME.lock (#551), whether the header is there or not.
+        line = pinned.rstrip("\n")
+        for other in bad_pins(pinned):
+            pin.write_text(other)
+            refused(f"the pin {other!r}", f"{pin.name} {ONE_LINE}")
+            check(not (out / name).exists(), f"{path.name} was kept")
+        for other in (line, line.replace(" ", "  ") + "\n", line.replace(" ", "\t") + "\n"):
+            pin.write_text(other)
+            status, output = make(out, audit)
+            check(status == 0 and there.read_text() == text
+                  and ordinary(out / "build/bin", [component]), output)
+            shutil.rmtree(out / name)
+        pin.write_text(pinned)
         status, output = make(out, audit)
-        check(status == 0 and there.read_text() == text
-              and ordinary(out / "build/bin", [component]), output)
+        check(status == 0, output)
+        for other in bad_pins(pinned):
+            pin.write_text(other)
+            refused(f"the pin {other!r} and the header there", f"{pin.name} {ONE_LINE}")
         pin.write_text(pinned)
         test_changing_header(out, component, path, served, audit)
 
