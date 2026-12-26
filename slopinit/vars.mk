@@ -19,28 +19,8 @@ LOGFWD_TEST_AUDIT := $(BUILD)/.audit-logfwd-test
 SLOPINIT_UBSAN_OBJS := $(patsubst $(OBJ)/%,$(OBJ)/ubsan/%,$(SLOPINIT_OBJS))
 SLOPINIT_UBSAN := $(BIN)/slopinit-ubsan
 SLOPINIT_UBSAN_AUDIT := $(BUILD)/.audit-slopinit-ubsan
-
-SLOPINIT_SELFTEST  := $(BIN)/slopinit-selftest
-SLOPINIT_SELFTEST_OBJ := $(OBJ)/tests/slopinit/selftest.o
-SLOPINIT_SELFTEST_AUDIT := $(BUILD)/.audit-slopinit-selftest
-SLOPINIT_SERVICE   := $(BIN)/slopinit-test-service
-SLOPINIT_SERVICE_OBJ := $(OBJ)/tests/slopinit/test-service.o \
-                        $(OBJ)/tests/slopinit/console-probe.o
-SLOPINIT_SERVICE_AUDIT := $(BUILD)/.audit-slopinit-test-service
-SLOPINIT_INITRAMFS   := $(BUILD)/slopinit-initramfs.cpio
-ROOTFS_SLOPINIT      := $(BUILD)/rootfs-slopinit
-SLOPINIT_REBOOT_INITRAMFS := $(BUILD)/slopinit-reboot-initramfs.cpio
-ROOTFS_SLOPINIT_REBOOT    := $(BUILD)/rootfs-slopinit-reboot
-SLOPINIT_SIGTERM_INITRAMFS := $(BUILD)/slopinit-sigterm-initramfs.cpio
-ROOTFS_SLOPINIT_SIGTERM    := $(BUILD)/rootfs-slopinit-sigterm
-SLOPINIT_SIGINT_INITRAMFS := $(BUILD)/slopinit-sigint-initramfs.cpio
-ROOTFS_SLOPINIT_SIGINT    := $(BUILD)/rootfs-slopinit-sigint
-SLOPINIT_NOLOG_INITRAMFS := $(BUILD)/slopinit-nolog-initramfs.cpio
-ROOTFS_SLOPINIT_NOLOG    := $(BUILD)/rootfs-slopinit-nolog
-SLOPINIT_CONFIG      := config/slop/services
-SLOPINIT_NOLOG_CONFIG := config/slop/services-nolog
-SLOPINIT_UBSAN_INITRAMFS := $(BUILD)/slopinit-ubsan-initramfs.cpio
-ROOTFS_SLOPINIT_UBSAN    := $(BUILD)/rootfs-slopinit-ubsan
-# Stage 6 #4 test identity database and root-only probe file.
-SLOPINIT_IDENTITY    := tests/slopinit/passwd tests/slopinit/group \
-                        tests/slopinit/root-only
+# Sends the kept requests of the control protocol to PID 1 in a boot test (D-274).
+SLOPINIT_CONTROL_MESSAGES := $(OBJ)/tests/slopinit/control-messages.o
+SLOPINIT_CONTROL_TEST := $(BIN)/slopinit-control-test
+SLOPINIT_CONTROL_TEST_OBJS := $(OBJ)/tests/slopinit/control-test.o $(SLOPINIT_CONTROL_MESSAGES)
+SLOPINIT_CONTROL_TEST_AUDIT := $(BUILD)/.audit-slopinit-control-test

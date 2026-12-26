@@ -123,8 +123,8 @@ done
 cp -a "$config/available" "$config/enabled" "$rootfs/etc/slop/services/"
 # Stage 6 #4 identity fixtures: a root entry and an unprivileged test account with
 # supplementary groups, plus a file only root may read.
-cp tests/slopinit/passwd tests/slopinit/group "$rootfs/etc/"
-cp tests/slopinit/root-only "$rootfs/etc/slop/root-only"
+cp tests/slopinit-selftest/passwd tests/slopinit-selftest/group "$rootfs/etc/"
+cp tests/slopinit-selftest/root-only "$rootfs/etc/slop/root-only"
 # Stage 6 #7 journal limits, shared with the Stage 6 #6 parser.
 cp "$root/config/slop/sloplog.conf" "$rootfs/etc/slop/sloplog.conf"
 # Optional overlays (space-separated directories inside the repository) supply extra

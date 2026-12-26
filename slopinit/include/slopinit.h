@@ -10,8 +10,8 @@
  * and slopinit is released first, because it refuses a request or argument that it does
  * not know. Something incompatible gets a new first word. A client ignores lines and
  * fields that it does not know; new ones come after the others.
- * tests/slopinit/control-messages.h keeps messages that every later version must
- * understand.
+ * tests/slopinit/control-messages.c keeps requests that every later slopinit must accept, and
+ * slopctl's tests answers that every later slopctl must understand.
  *
  * Control: a root-only Unix stream socket. One request per connection, one line of at
  * most SLOPINIT_CONTROL_LINE_MAX - 1 bytes with the newline:

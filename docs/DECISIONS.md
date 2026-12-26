@@ -292,6 +292,7 @@ one and mark the old one `Superseded by D-NNN`.
 | D-271 | The packages `slopinit` and `sloplog` are divided, `slopuser` is not (amends D-245, D-258, D-266) | project (this file) |
 | D-272 | A component's repository pins the header of another program (amends D-254, D-269) | project (this file) |
 | D-273 | The journal's tests divide by program, and a chain test stays here (amends D-269, D-271) | project (this file) |
+| D-274 | The images that test slopinit stay here, and slopctl gets a suite of its own (amends D-269) | project (this file) |
 
 ---
 
@@ -3500,7 +3501,7 @@ one and mark the old one `Superseded by D-NNN`.
   3. New releases of every recipe that names `/deps/slopcc/lib` or `/deps/slopcc/include`
      (`slophello`, `slopfetch`, `slopbox`, `slopsh`, `slopgfx`, `slopnet`,
      `stage10-firstboot`, `stage10-install`, `stage6-journal-record`, `stage6-crash-writer`,
-     `sloplogd`, `sloplog`):
+     `sloplogd`, `sloplog`, `slopinit`, `slopctl`):
      `build = ["slopcc", "sloplibc"]` and `/deps/sloplibc/...`, the paths and the dependency in
      one change, not before `sloplibc` is in the channel. They work with the old and the new
      `slopcc`. `split-test.py` then has to run each recipe with a `slopcc` that has only `bin/` and
@@ -3955,3 +3956,30 @@ one and mark the old one `Superseded by D-NNN`.
   - The debug library in SDK 2: that changes an SDK which nine repositories are about to use.
 - **Limits:** a stand-in is only as good as the answers it was given. That the two real programs
   understand each other is shown by the chain test and by the boot tests, not by the client's suite.
+
+## D-274 — The images that test slopinit stay here, and slopctl gets a suite of its own (amends D-269)
+
+- **Date:** 2026-12-26 · **Status:** the owner ZBager approved preparing the repositories of `sloplogd`,
+  `sloplog`, `slopinit` and `slopctl`; how the tests divide is proposed for review.
+- **Problem:** six boots test `slopinit`, and their image has programs of eight components. `slopctl` had no
+  test of its own. The kept messages of the control protocol (D-266) were in one file for both sides.
+- **Choice:**
+  1. The self-test image, its self-test, its service and its rules are in `slopinit-selftest/` and
+     `tests/slopinit-selftest/`. They stay here and take the pinned packages after the move. `slopinit/`
+     and `tests/slopinit/` move whole.
+  2. The kept requests stay in `tests/slopinit/`, now with the code that sends them. The new program
+     `slopinit-control-test` runs that code in the boot test of `slopinit`'s own repository, so a
+     `slopinit` that no longer understands an old request fails there, before its release. As long as the
+     source is here the self-test uses the same code. After step 9 it uses `slopctl` to end the system.
+  3. `slopctl` gets a host suite with a socket of the test in the place of PID 1's, as
+     `stage6-journal-record` has it. The kept answers go there, unchanged. The self-test no longer sends
+     them to `slopctl`.
+  4. `slopctl` pins `slopinit.h` and `slopinit` pins `sloplogd.h` (D-272). So the order of the first
+     releases is `sloplogd`, `slopinit`, `slopctl`.
+- **Alternatives:**
+  - The self-test moves with `slopinit`: then its repository needs seven pinned packages for its tests,
+    among them `slopctl`, which itself waits for `slopinit`.
+  - The socket's path as an environment variable in `slopctl`: a new way to misdirect a program of root,
+    only for a test.
+- **Limits:** `slopinit`'s repository tests less in a boot than the images here do: not the accounts of
+  services, the terminals, the journal or the rescue shell. A release is pinned here only when those pass.

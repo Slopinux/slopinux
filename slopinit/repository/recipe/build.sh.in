@@ -1,0 +1,11 @@
+#!/bin/slopsh
+# slopsh-version: 1
+set -eu
+
+cd /build/src/slopinit-@VERSION@
+mkdir -p "$DESTDIR/bin"
+for source in slopinit/*.c; do
+    /deps/slopcc/bin/slopcc -c -I/deps/slopcc/include -Islopinit -Islopinit/include -Isloplogd/include -o "$source.o" "$source"
+done
+/deps/slopcc/bin/slopld -static -o "$DESTDIR/bin/slopinit" slopinit/*.o \
+    /deps/slopcc/lib/start.o /deps/slopcc/lib/libsloplibc.a

@@ -1,0 +1,21 @@
+# The slopctl package and its recipe. release.py fills in the version and the SHA-256 of
+# the source archive.
+[package]
+name = "slopctl"
+version = "@VERSION@"
+description = "Controls the services of slopinit"
+license = "MIT"
+maintainer = "Slopinux"
+architecture = ["x86_64"]
+
+[dependencies]
+runtime = []
+build = ["slopcc"]
+optional = []
+
+[source]
+file = "slopctl-@VERSION@.tar.gz"
+sha256 = "@SHA256@"
+
+[build]
+script = "./build.sh"

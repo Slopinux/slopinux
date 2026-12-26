@@ -46,7 +46,7 @@ never end up in a runtime image, and the ELF audit enforces that.
 
 ## Running tests
 
-Tests of one component are described in its own file (D-234): [sloplibc](sloplibc/TESTING.md), [slopinit](slopinit/TESTING.md), [sloplogd](sloplogd/TESTING.md), [sloplog](sloplog/TESTING.md), [slopbox](slopbox/TESTING.md), [slopsh](slopsh/TESTING.md), [slopuser and slopauth](slopuser/TESTING.md), [slopcrypto](slopcrypto/TESTING.md), [sloptls](sloptls/TESTING.md), [slopnet](slopnet/TESTING.md), [spam](spam/TESTING.md), [slopfetch](slopfetch/TESTING.md), [slopgfx](slopgfx/TESTING.md), [slopcc](slopcc/TESTING.md), [rust-port](rust-port/TESTING.md), [stage10](stage10/TESTING.md), [stage10-firstboot](stage10-firstboot/TESTING.md), [stage10-install](stage10-install/TESTING.md), [stage6-journal-record](stage6-journal-record/TESTING.md), [stage6-crash-writer](stage6-crash-writer/TESTING.md).
+Tests of one component are described in its own file (D-234): [sloplibc](sloplibc/TESTING.md), [slopinit](slopinit/TESTING.md), [slopctl](slopctl/TESTING.md), [sloplogd](sloplogd/TESTING.md), [sloplog](sloplog/TESTING.md), [slopbox](slopbox/TESTING.md), [slopsh](slopsh/TESTING.md), [slopuser and slopauth](slopuser/TESTING.md), [slopcrypto](slopcrypto/TESTING.md), [sloptls](sloptls/TESTING.md), [slopnet](slopnet/TESTING.md), [spam](spam/TESTING.md), [slopfetch](slopfetch/TESTING.md), [slopgfx](slopgfx/TESTING.md), [slopcc](slopcc/TESTING.md), [rust-port](rust-port/TESTING.md), [stage10](stage10/TESTING.md), [stage10-firstboot](stage10-firstboot/TESTING.md), [stage10-install](stage10-install/TESTING.md), [stage6-journal-record](stage6-journal-record/TESTING.md), [stage6-crash-writer](stage6-crash-writer/TESTING.md).
 This section keeps the tests of shared tools and of whole images. Describe a new test in
 the file of the component it tests.
 
@@ -67,7 +67,7 @@ the file of the component it tests.
   dependency order; Stage 6 #4 adds `user`/`group` parsing, `getpwnam`/`getgrnam`
   resolution, passwd-derived home and shell, missing/duplicate/malformed account errors
   and the group-without-user rule),
-  `sloplogd-test` and `sloplog-test` (journal daemon and client on the host, each alone, D-273), `logfwd-test` (partial journal
+  `slopctl-test` (the client with a socket in the place of PID 1's), `sloplogd-test` and `sloplog-test` (journal daemon and client on the host, each alone, D-273), `logfwd-test` (partial journal
   record drop count and per-service loss attribution), `slopinit-initramfs-test`
   (entries, modes, symlinks,
   `/dev/console`), `mkcpio-test` (the newc writer) and `initramfs-deps-test` (a `make -n`

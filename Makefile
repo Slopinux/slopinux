@@ -25,8 +25,8 @@ ROOTFS  := $(BUILD)/rootfs
 # The default goal is all, whichever rule is read first.
 .DEFAULT_GOAL := all
 
-COMPONENTS := sloplibc slopcrypto slopauth slopuser slophello slopfetch slopinit slopctl \
-              sloplogd sloplog slopbox slopgfx slopnet slopsh sloptls spam slopcc slopcc-build \
+COMPONENTS := sloplibc slopcrypto slopauth slopuser slophello slopfetch slopinit \
+              slopinit-selftest slopctl sloplogd sloplog slopbox slopgfx slopnet slopsh sloptls spam slopcc slopcc-build \
               stage6-crash-writer stage6-journal-record stage10-firstboot stage10-install stage10 \
               rust-port
 # Every file the build rules are read from; the slopcc builds depend on it.
@@ -116,7 +116,9 @@ SDK_TEST_PROGRAMS  := slopbox-ubsan slopbox-guard-test slopbox-ps-race-test \
     slopld-fuzz slopcrypto-test slopcrypto-test-ubsan slopcrypto-rust-test sloptls-test-ubsan \
     sloptls-trace-ubsan sloptls-trace spam-https-test-ubsan \
     sandbox-probe stage6-journal-record-at-path stage10-firstboot-steps stage10-install-steps \
-    sloplogd-ubsan journal-test ratelimit-test ratelimit-test-ubsan journal-fuzz journal-fuzz-ubsan
+    sloplogd-ubsan journal-test ratelimit-test ratelimit-test-ubsan journal-fuzz journal-fuzz-ubsan \
+    slopinit-ubsan slopinit-test logfwd-test slopinit-control-test \
+    slopctl-ubsan slopctl-at-path slopctl-at-path-ubsan
 # The spam in it, which tries the components' releases. When spam has moved to its own
 # repository, this is the program of its pinned package (D-254).
 SDK_SPAM           := $(BIN)/spam
@@ -456,7 +458,8 @@ SDK_TEST_COMPONENTS := $(LIBDIR)/start.o $(SLOPLIBC_LIB) $(SLOPLIBC_UBSAN_LIB) $
     $(BUILD)/.audit-slopld \
     $(BUILD)/.audit-sloparc $(BUILD)/.audit-cc $(SLOPCRYPTO_LIB) $(SLOPCRYPTO_UBSAN_LIB) \
     $(SLOPCRYPTO_RLIB) $(SLOPTLS_RLIB) $(BUILD)/.audit-spam \
-    $(SLOPLOGD_AUDIT) $(SLOPLOG_AUDIT) $(STAGE6_JOURNAL_RECORD_AUDIT) $(STAGE6_CRASH_WRITER_AUDIT) \
+    $(SLOPINIT_AUDIT) $(SLOPCTL_AUDIT) $(SLOPLOGD_AUDIT) $(SLOPLOG_AUDIT) \
+    $(STAGE6_JOURNAL_RECORD_AUDIT) $(STAGE6_CRASH_WRITER_AUDIT) \
     $(STAGE10_FIRSTBOOT_AUDIT) $(STAGE10_INSTALL_AUDIT)
 
 # One component at a time built from its own directory and the SDK: the same bytes.

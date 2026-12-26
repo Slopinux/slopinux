@@ -7,6 +7,7 @@
     slopcc-components-images slopcc-libc-opt slopcc-slopsh-opt-test slophello-test-slopcc \
     slopfetch-test-slopcc thread-fault-test-slopcc slopbox-test-slopcc slopsh-test-slopcc \
     sloplogd-test-slopcc sloplog-test-slopcc journal-chain-test-slopcc \
+    slopctl-test-slopcc slopctl-test-ubsan-slopcc \
     slopinit-test-slopcc logfwd-test-slopcc journal-fuzz-slopcc \
     slopcrypto-test-slopcc slopuser-test-slopcc slopuser-auth-test-slopcc \
     passwd-test-slopcc slopnet-test-slopcc slopnet-unit-slopcc slopnet-fuzz-slopcc \
@@ -340,7 +341,7 @@ slopcc-libc-stage2: $(SLOPB_STAMP) slopcc-selfhost slopcc-stage-ir
 SLOPCC_HOST_SUITES := slophello-test-slopcc slopfetch-test-slopcc thread-fault-test-slopcc \
                       slopbox-test-slopcc slopsh-test-slopcc \
                       sloplogd-test-slopcc sloplog-test-slopcc journal-chain-test-slopcc \
-                      slopinit-test-slopcc logfwd-test-slopcc \
+                      slopinit-test-slopcc logfwd-test-slopcc slopctl-test-slopcc \
                       journal-fuzz-slopcc slopcrypto-test-slopcc slopuser-test-slopcc \
                       slopuser-auth-test-slopcc passwd-test-slopcc slopnet-test-slopcc \
                       slopnet-unit-slopcc slopnet-fuzz-slopcc resolv-unit-slopcc \
@@ -358,6 +359,7 @@ SLOPCC_HOST_SUITES := slophello-test-slopcc slopfetch-test-slopcc thread-fault-t
 # slopnet-parser-test and resolv-test since 14k, as their GCC targets do.
 SLOPCC_UBSAN_HOST_SUITES := ubsan-trap-slopcc libc-test-ubsan-slopcc malloc-debug-ubsan-slopcc \
                             sloplogd-test-ubsan-slopcc journal-chain-test-ubsan-slopcc \
+                            slopctl-test-ubsan-slopcc \
                             slopbox-test-ubsan-slopcc \
                             slopsh-test-ubsan-slopcc slopuser-test-ubsan-slopcc \
                             passwd-test-ubsan-slopcc slopuser-auth-test-ubsan-slopcc \
@@ -452,6 +454,11 @@ slopinit-test-slopcc: $(SLOPB_AUDITS)
 	@$(SLOPB_RUN_SETUP)
 	@BUILD="$(SLOPB_RUN)" scripts/tests/suite-time.sh $@ scripts/tests/slopinit-test.sh
 
+slopctl-test-slopcc: $(SLOPB_AUDITS)
+	@$(SLOPB_RUN_SETUP)
+	@scripts/tests/suite-time.sh $@ $(PYTHON) tests/slopctl/test_slopctl.py \
+	    $(SLOPB)/bin/slopctl-at-path $(SLOPB_RUN)
+
 logfwd-test-slopcc: $(SLOPB_AUDITS)
 	@$(SLOPB_RUN_SETUP)
 	@BUILD="$(SLOPB_RUN)" scripts/tests/suite-time.sh $@ $(PYTHON) scripts/tests/logfwd-test.py
@@ -536,6 +543,11 @@ sloplogd-test-ubsan-slopcc: $(SLOPB_AUDITS)
 	    SLOPLOG_RATELIMIT_TEST="$(SLOPB)/bin/ratelimit-test-ubsan" \
 	    SLOPLOG_TEST_POLL_LIMIT="$(or $(SLOPLOG_TEST_POLL_LIMIT),20)" \
 	    scripts/tests/suite-time.sh $@ $(PYTHON) tests/sloplogd/test_sloplogd.py
+
+slopctl-test-ubsan-slopcc: $(SLOPB_AUDITS)
+	@$(SLOPB_RUN_SETUP)
+	@scripts/tests/suite-time.sh $@ $(PYTHON) tests/slopctl/test_slopctl.py \
+	    $(SLOPB)/bin/slopctl-at-path-ubsan $(SLOPB_RUN)
 
 journal-chain-test-ubsan-slopcc: $(SLOPB_AUDITS)
 	@$(SLOPB_RUN_SETUP)

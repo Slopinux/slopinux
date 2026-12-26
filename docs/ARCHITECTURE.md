@@ -821,7 +821,7 @@ Targets, created as the stages need them:
 | `make slopinit-nolog-initramfs` / `run-test-slopinit-nolog` | Boot without `sloplogd`: missing-logger restart loop, journal-queue overflow, control socket and `sloplog` failure | 3 |
 | `make slopinit-reboot-initramfs` / `-sigterm-` / `-sigint-` | Variants that exercise `slopctl reboot`, SIGTERM and SIGINT | 3 |
 | `make slopinit-ubsan-initramfs` | Assemble the image of `run-test-slopinit-ubsan`: the Stage 3 image with the UBSan trap builds | 6 |
-| `make slopinit-test-run` / `sloplogd-test` / `sloplog-test` / `journal-chain-test` | Host tests for units, the journal's daemon with the audited `journal-test` record/recovery/rotation suite, its client, and both with `slopinit`'s forwarder | 3, 6 |
+| `make slopinit-test-run` / `slopctl-test` / `sloplogd-test` / `sloplog-test` / `journal-chain-test` | Host tests for units, the journal's daemon with the audited `journal-test` record/recovery/rotation suite, its client, and both with `slopinit`'s forwarder | 3, 6 |
 | `make slopbox` / `slopbox-test` / `slopbox-guard-test` / `slopbox-ps-race-test` | Build/audit slopbox; run its host command suite, the rm path-guard unit test and the ps exit-race unit test | 4 |
 | `make slopsh` / `slopsh-test` / `slopsh-bench` | Build/audit slopsh; run its host suite (with the fault-injection test shell); optional host benchmark | 5 |
 | `make slopsh-ubsan` / `slopsh-test-ubsan` / `slopsh-fuzz` | Build/audit the host-only UBSan trap shells; run the full host suite or the bounded lexer/parser corpus against them | 5 |
@@ -1168,6 +1168,7 @@ scripts/     build helpers: environment check, ELF audit, initramfs, QEMU runner
 sloplibc/    C library + syscall layer (include/, src/, arch/x86_64/)
 slopcc-build/  rules for the other components as compiled by slopcc (D-253)
 slopinit/  slopctl/  slopsh/  slopbox/  spam/  slopcrypto/  slopnet/  sloplogd/  sloplog/
+slopinit-selftest/  the image that tests slopinit with the programs of many components (D-274)
 sloptls/     TLS library in Rust: X.509, chain validation, host names (D-115, docs/sloptls/README.md)
 slopauth/    library that the account programs share: passwords, attempts, account files (D-270)
 slopuser/    account tool, getty, login, login-verify and passwd (Stage 6)
