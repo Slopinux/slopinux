@@ -8,7 +8,7 @@ use crate::{
 };
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
-use sloplibc::ffi;
+use slopcrypto::{slop_ed25519_public_key, slop_ed25519_sign, slop_ed25519_verify, slop_sha256};
 
 pub const MAGIC: &[u8; 8] = b"SLPKG\0\r\n";
 pub const MAX_PACKAGE: usize = 128 * 1024 * 1024;
@@ -91,7 +91,7 @@ pub fn sha256(bytes: &[u8]) -> [u8; 32] {
     let mut result = [0; 32];
     // SAFETY: input and digest slices are valid for the specified sizes.
     unsafe {
-        ffi::slop_sha256(bytes.as_ptr().cast(), bytes.len(), result.as_mut_ptr());
+        slop_sha256(bytes.as_ptr().cast(), bytes.len(), result.as_mut_ptr());
     }
     result
 }
@@ -99,7 +99,7 @@ pub fn public_key(seed: &[u8; 32]) -> [u8; 32] {
     let mut key = [0; 32];
     // SAFETY: both arrays have the C API's fixed size.
     unsafe {
-        ffi::slop_ed25519_public_key(seed.as_ptr(), key.as_mut_ptr());
+        slop_ed25519_public_key(seed.as_ptr(), key.as_mut_ptr());
     }
     key
 }
@@ -540,7 +540,7 @@ pub fn build(package_toml: &str, entries: &[Entry], seed: &[u8; 32]) -> Result<V
     let mut signature = [0; 64];
     // SAFETY: seed and signature sizes match the C API; message is a valid slice.
     unsafe {
-        ffi::slop_ed25519_sign(
+        slop_ed25519_sign(
             seed.as_ptr(),
             message.as_ptr().cast(),
             message.len(),
@@ -675,7 +675,7 @@ pub fn verify_any(bytes: &[u8], keys: &[[u8; 32]]) -> Result<(VerifiedPackage, u
     let signed = |key: &[u8; 32]| {
         // SAFETY: key and signature have exactly the C API's fixed sizes; message is valid.
         let status = unsafe {
-            ffi::slop_ed25519_verify(
+            slop_ed25519_verify(
                 key.as_ptr(),
                 message.as_ptr().cast(),
                 message.len(),

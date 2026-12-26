@@ -1,0 +1,12 @@
+# What goes from Slopinux/slopinux to slopcrypto's own repository: split-component.py describes
+# the first three keys and split-test.py the others.
+moves = [
+    "docs/slopcrypto",
+    "scripts/tests/slopcrypto-test.sh",
+    "slopcrypto",
+    "tests/slopcrypto",
+]
+copies = ["LICENSE"]
+# The reviewed branches of slopcc's output, for the suites in slopcc-build/.
+stays = ["scripts/tests/slopcrypto-branches-slopcc.txt"]
+suites = ["slopcrypto-test-run", "slopcrypto-rust-test-run"]

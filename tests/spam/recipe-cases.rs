@@ -294,7 +294,7 @@ fn archives(c: &mut Checks) {
         let mut signature = [0; 64];
         // SAFETY: fixed-size key and signature, valid message slice.
         unsafe {
-            sloplibc::ffi::slop_ed25519_sign(seed.as_ptr(), msg.as_ptr().cast(), msg.len(), signature.as_mut_ptr());
+            slopcrypto::slop_ed25519_sign(seed.as_ptr(), msg.as_ptr().cast(), msg.len(), signature.as_mut_ptr());
         }
         body.extend_from_slice(&signature);
         body

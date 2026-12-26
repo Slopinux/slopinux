@@ -29,25 +29,27 @@ QEMU_SUITES += run-test-spam-unit run-test-spam-core run-test-spam-sandbox run-t
 # Stage 8 #13 part 5 (D-119): spam uses sloptls for https:// (the production rlib,
 # never the test-hooks one); every spam program finds it through -L dependency and
 # already links slopcrypto, which sloptls calls.
-$(SPAM_RLIB): $(wildcard spam/src/*.rs) $(SLOPLIBC_RLIB) $(SLOPTLS_RLIB)
+$(SPAM_RLIB): $(wildcard spam/src/*.rs) $(SLOPLIBC_RLIB) $(SLOPCRYPTO_RLIB) $(SLOPTLS_RLIB)
 	@mkdir -p $(dir $@) $(RUST_DEPS)
 	@$(BUILD_STEP) $(LOGS)/rustc-spam-library.log \
 	    $(RUSTC) $(RUSTFLAGS) --crate-type rlib --crate-name spam --extern sloplibc=$(SLOPLIBC_RLIB) \
+	    --extern slopcrypto=$(SLOPCRYPTO_RLIB) \
 	    -L dependency=$(LIBDIR) --extern sloptls=$(SLOPTLS_RLIB) \
 	    --out-dir $(dir $@) --emit=link,dep-info=$(RUST_DEPS)/spam-library.d spam/src/lib.rs
 -include $(RUST_DEPS)/spam-library.d
 
-clippy-spam-library: $(SLOPLIBC_RLIB) $(SLOPTLS_RLIB)
+clippy-spam-library: $(SLOPLIBC_RLIB) $(SLOPCRYPTO_RLIB) $(SLOPTLS_RLIB)
 	@mkdir -p $(BUILD)/test/clippy/spam-library
 	@$(BUILD_STEP) $(LOGS)/clippy-spam-library.log \
 	    $(CLIPPY) $(CLIPPYFLAGS) --crate-type rlib --crate-name spam --extern sloplibc=$(SLOPLIBC_RLIB) \
+	    --extern slopcrypto=$(SLOPCRYPTO_RLIB) \
 	    -L dependency=$(LIBDIR) --extern sloptls=$(SLOPTLS_RLIB) \
 	    --out-dir $(BUILD)/test/clippy/spam-library --emit=metadata spam/src/lib.rs
 CLIPPY_TARGETS += clippy-spam-library
 CLIPPY_ROOTS += spam/src/lib.rs
 
-$(eval $(call RUST_PROGRAM,spam-unit,tests/spam/spam-unit.rs,$(SPAM_RLIB) $(SLOPTLS_RLIB),$(SLOPCRYPTO_LIB)))
-$(eval $(call RUST_PROGRAM,spam-fuzz,tests/spam/spam-fuzz.rs,$(SPAM_RLIB),$(SLOPCRYPTO_LIB)))
+$(eval $(call RUST_PROGRAM,spam-unit,tests/spam/spam-unit.rs,$(SPAM_RLIB) $(SLOPCRYPTO_RLIB) $(SLOPTLS_RLIB),$(SLOPCRYPTO_LIB)))
+$(eval $(call RUST_PROGRAM,spam-fuzz,tests/spam/spam-fuzz.rs,$(SPAM_RLIB) $(SLOPCRYPTO_RLIB),$(SLOPCRYPTO_LIB)))
 $(eval $(call RUST_PROGRAM,spam-codec,tests/spam/spam-codec.rs,$(SPAM_RLIB),$(SLOPCRYPTO_LIB)))
 $(eval $(call RUST_PROGRAM,spam-package,tests/spam/spam-package.rs,$(SPAM_RLIB),$(SLOPCRYPTO_LIB)))
 $(eval $(call RUST_PROGRAM,spam,spam/main.rs,$(SPAM_RLIB),$(SLOPCRYPTO_LIB)))
@@ -64,10 +66,10 @@ $(eval $(call RUST_PROGRAM,spam-https-selftest,tests/spam/spam-https-selftest.rs
 $(eval $(call RUST_PROGRAM,spam-http-test,tests/spam/spam-http-test.rs,$(SPAM_RLIB) $(SLOPTLS_RLIB),$(SLOPCRYPTO_LIB)))
 # Stage 8 #13 part 5 (D-119): the transport over a fake socket and the HTTP-over-TLS
 # fuzz against the scripted TLS server of tests/spam/https-server.rs.
-$(eval $(call RUST_PROGRAM,spam-https-test,tests/spam/spam-https-test.rs,$(SPAM_RLIB) $(SLOPTLS_RLIB),$(SLOPCRYPTO_LIB)))
+$(eval $(call RUST_PROGRAM,spam-https-test,tests/spam/spam-https-test.rs,$(SPAM_RLIB) $(SLOPCRYPTO_RLIB) $(SLOPTLS_RLIB),$(SLOPCRYPTO_LIB)))
 # The same program over the UBSan-trap builds of slopcrypto and sloplibc (crate
 # spam_https_test, like sloptls-test-ubsan); make ubsan-trap-run checks its link.
-$(eval $(call RUST_PROGRAM,spam-https-test-ubsan,tests/spam/spam-https-test.rs,$(SPAM_RLIB) $(SLOPTLS_RLIB),$(SLOPCRYPTO_UBSAN_LIB),$(SLOPLIBC_UBSAN_START),$(SLOPLIBC_UBSAN_LIB),spam_https_test))
+$(eval $(call RUST_PROGRAM,spam-https-test-ubsan,tests/spam/spam-https-test.rs,$(SPAM_RLIB) $(SLOPCRYPTO_RLIB) $(SLOPTLS_RLIB),$(SLOPCRYPTO_UBSAN_LIB),$(SLOPLIBC_UBSAN_START),$(SLOPLIBC_UBSAN_LIB),spam_https_test))
 
 # Stage 8 #13 part 5 (D-119): HTTPS in the download library. The transport over a fake
 # socket, the HTTP-over-TLS seam fuzz (in-process scripted TLS server on 127.0.0.1),

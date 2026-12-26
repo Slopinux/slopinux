@@ -441,10 +441,14 @@ return `Result<(), Errno>`), `args` and `entry!`. A program is one `rustc` invoc
 `clippy::undocumented_unsafe_blocks`; `analyze.sh` fails if a `#![no_std]` crate root
 has no Clippy target.
 
-The second Rust library is `sloptls/` (crate `sloptls`, `build/lib/libsloptls.rlib`,
+The Rust interface to slopcrypto is a crate of its own, `slopcrypto/rust/lib.rs` (crate name
+`slopcrypto`, `build/lib/libslopcrypto.rlib`, D-263): only declarations, kept identical to
+`slopcrypto.h`. What calls slopcrypto is compiled with it and links `libslopcrypto.a`.
+
+The Rust TLS library is `sloptls/` (crate `sloptls`, `build/lib/libsloptls.rlib`,
 D-115): X.509 parsing, chain validation and host names, later the TLS 1.3 client. It
-links like `spam` (rlib plus `libslopcrypto.a`), declares its slopcrypto functions in the
-shared `sloplibc/rust/ffi.rs`, and keeps all its `unsafe` code in `sloptls/src/verify.rs`.
+links like `spam` (rlib plus `libslopcrypto.a`) and keeps all its `unsafe` code in
+`sloptls/src/verify.rs` and `sloptls/src/crypto.rs`.
 Its API, limits and RFC 5280 step table are in [docs/sloptls/README.md](sloptls/README.md).
 
 ### Rust host workstream: initial x86_64 contract
@@ -747,7 +751,8 @@ directory, with a Makefile that includes `sdk/sdk.mk` and the component's `vars.
 headers. Two macros in `sdk.mk` add boot tests: `BOOT_TEST` runs a script in the SDK's test
 image, `BOOT_INIT` boots a program as PID 1. If there is a `sloplibc/` with a `library.mk` beside `sdk/`, as
 in `sloplibc`'s own repository or with a `sloplibc.lock`, that one is built and linked, and nothing
-of the SDK's own is found (D-260). `slopcrypto.h` has its own directory in the SDK for that. The SDK's `test/` holds what only test programs
+of the SDK's own is found (D-260). `slopcrypto/` and a `slopcrypto.lock` work the same way (D-263),
+so the header and the Rust crate of `slopcrypto` have their own directory in the SDK. The SDK's `test/` holds what only test programs
 may link: the UBSan builds of `sloplibc` and `slopcrypto` and one test object of `slopcrypto`.
 Its `source/` holds the source of `sloplibc`, which `slopcc` compiles itself (D-248), with the
 list of its objects, `sloplibc/objects.mk`. The driver of such builds is in the SDK too (D-255).

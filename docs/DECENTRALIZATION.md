@@ -78,8 +78,8 @@ the one place where the source is changed, also if there is already a copy elsew
 | `slopcc` | the compiler | `slopcc/` | here | `slopas`, `slopld`, `sloparc`, `cc`: `arena.c`, and some of them `tool.c` and the ELF and archive code | recipes, users | prepared with all five programs and `sloplibc`'s files in one package; that is transitional |
 | `slopas`, `slopld`, `sloparc`, `cc` | one program each | `slopcc/` | here | see `slopcc` | recipes, users | not prepared |
 | `slopcc-bootstrap` | package that builds the first `slopcc`; no source of its own, only which release it is made from | `slopcc`'s release | here | `slopcc` | `slopcc`'s recipe | not prepared |
-| `sloplibc` | library, `start.o`, headers, Rust interface | `sloplibc/` | here | `slopcrypto`, whose functions its Rust crate declares | every program, SDK, `slopcc`'s package | prepared (D-260); [D-261](DECISIONS.md) has the order in which `slopcc` starts to use its package ([#523](https://github.com/Slopinux/slopinux/issues/523)) |
-| `slopcrypto` | library | `slopcrypto/` | here | `sloplibc`: its Rust interface | `sloptls`, `spam`, the account programs, SDK | not prepared |
+| `sloplibc` | library, `start.o`, headers, Rust interface | `sloplibc/` | here | nothing | every program, SDK, `slopcc`'s package | prepared (D-260); [D-261](DECISIONS.md) has the order in which `slopcc` starts to use its package ([#523](https://github.com/Slopinux/slopinux/issues/523)) |
+| `slopcrypto` | library, header, Rust interface | `slopcrypto/` | here | nothing | `sloptls`, `spam`, the account programs, SDK | prepared (D-263) |
 | `slopnet` | program | `slopnet/` | here | nothing | images, SDK | prepared |
 | `slopinit` | program | `slopinit/` | here | `slopctl`: `util.c`, `control.h`; `sloplogd`: `protocol.h` | images, SDK | not prepared |
 | `slopctl` | program | `slopinit/` | here | see `slopinit` | images, SDK | not prepared |
@@ -101,9 +101,8 @@ Rust package (`rust-port/`, D-167) gets its repository when it becomes a package
 1. **The SDK, then the seven prepared components**, `slopfetch` first as the pilot. Their two
    releases and the images follow [the steps below](#moving-a-component).
 2. **`sloplibc`, then `slopcrypto`.** After that the SDK is made from their pinned releases, not
-   from files here. The work can be prepared side by side with item 1. Proposed: the Rust
-   declarations of `slopcrypto` move from `sloplibc` to `slopcrypto` before that gets its
-   repository. Otherwise a changed function needs a release of both, `slopcrypto` first.
+   from files here. The work can be prepared side by side with item 1. Both are prepared, and
+   neither needs a release of the other for a changed function of `slopcrypto` (D-263).
 3. **`slopnet`**, which shares no code. It is prepared.
 4. **`sloplogd`, `sloplog`, `slopinit`, `slopctl`**, after their shared code and headers have one
    owner.
@@ -221,8 +220,8 @@ image is a development image, built from this tree. Only an owner signs, publish
 4. **Agent:** add a line to `packages/released.txt` for each new archive, with the commit that it
    was made from; for `slopcc-bootstrap` that is the lowest release of `slopcc` with its version.
    Add one also for each new release, made with the SDK in its own repository, of a package that
-   is in no image (`slopcc`, `slopcc-bootstrap`, `slophello`, `sloplibc`). Then check what the
-   packages contain (D-259):
+   is in no image (`slopcc`, `slopcc-bootstrap`, `slophello`, `sloplibc`, `slopcrypto`). Then
+   check what the packages contain (D-259):
 
    ```sh
    python3 scripts/released_inputs.py
@@ -447,6 +446,13 @@ before its release: `sloplibc.lock` replaces the SDK's library, headers and Rust
 headers, `start.o` and `libsloplibc.a`, without a recipe; [D-261](DECISIONS.md) has the order in
 which it and `slopcc` are published.
 
+`slopcrypto` is the third library and works like `sloplibc` (D-263), so it has no column of its own
+in the table. Its first version is 0.1.0, `RELEASE_VERSION` in `settings.mk`; only `LICENSE` is
+copied; its boot test is `boot.sl`. The archive has the C source and the crate with the Rust
+declarations, the package `include/slopcrypto.h` and `lib/libslopcrypto.a`, without a recipe. A
+`slopcrypto.lock` tries a candidate in any component. Its suites on the build by `slopcc` stay here.
+Step 9 has to wait for [its own list](#what-still-ties-slopcrypto).
+
 `spam` moves directly after `sloptls`, because until step 9 each release of the library has to
 be copied here for it. What differs:
 
@@ -472,7 +478,7 @@ of `main` here must be in `slopinux.commit` too; the script puts `COMMIT` there.
 
 Every component gets its own repository (D-258), and this one uses their signed packages at
 pinned versions, not git submodules. It starts after phases 2 and 3. [The order](#the-order) has
-all of them; `sloplibc`, `sloptls`, `spam`, `slopbox`, `slopsh`, `slopgfx` and `slopnet` are prepared:
+all of them; `sloplibc`, `slopcrypto`, `sloptls`, `spam`, `slopbox`, `slopsh`, `slopgfx` and `slopnet` are prepared:
 
 1. `spam`, which changes most often, with `sloptls` before it because `spam` links it.
    Building an image needs a `spam` to install packages with, so a pinned one has to come
@@ -572,7 +578,7 @@ where again only an owner merges, tags, signs and publishes:
 
 ## What still ties the components to this repository
 
-`make sdk-test` builds `sloplibc`, `slophello`, `slopfetch`, `slopbox`, `slopsh`, `slopnet`, `slopgfx`,
+`make sdk-test` builds `sloplibc`, `slopcrypto`, `slophello`, `slopfetch`, `slopbox`, `slopsh`, `slopnet`, `slopgfx`,
 `slopcc`, `sloptls` and `spam` from their own directory and the SDK, `spam` with `sloptls` beside it,
 and gets the bytes of the ordinary build. It also builds test programs that way.
 In brackets: what removes the tie.
@@ -591,13 +597,14 @@ All of them:
 
 | Component | Production code | Build rules | Tests |
 |---|---|---|---|
-| `sloplibc` | none | none | none; `rust-abi.c` compares the Rust interface with `slopcrypto.h`, which it takes from the SDK. What needs its files here is listed below |
+| `sloplibc` | none | none | none. What needs its files here is listed below |
+| `slopcrypto` | none; it calls `sloplibc`, which it takes from the SDK | none | none; its second list of branches, for the build by `slopcc`, stays here with `slopcc-build/`. What needs its files here is listed below |
 | `slophello` | none | its rules also make the Stage 1 image (leave that here) | none |
 | `slopfetch` | none | none | none |
 | `slopbox` | none | none | none; the guard `hostcaps.py` is in the SDK (slopnet-001) |
 | `slopsh` | none | none | the main suite runs `slopbox` and `spam` (it takes both from the SDK, slopsh-001); the console suite boots the `make run` image (it stays here) |
 | `slopcc` | none | none; the self-build and the package compile all of `sloplibc` from the SDK's `source/`, which `settings.mk` copies to `sloplibc/` (D-255) | group B compiles the sources of every C component (a pinned checkout of this repository, `slopinux.commit`); the suites and images of the components as compiled by `slopcc` stay here, in `slopcc-build/` |
-| `sloptls` | its `slopcrypto` declarations are in the SDK's Rust crate (stays so; a new function needs a new SDK) | none | none |
+| `sloptls` | the crate with the `slopcrypto` declarations is in the SDK (stays so; a new function needs a new SDK, or a `slopcrypto.lock` until then) | none | none |
 | `spam` | links `sloptls` (its source at a pinned version, D-254) | none | its suites use `slopsh`, `slopbox` and `slopnet` from the SDK's test image, the SDK's `dnsserver.py` and a copy of `slophello`'s source; the suite of the `slopcc` package stays here and links `spam`'s library (3C) |
 | `slopnet` | none | none; the rule for the network modules (`NET_KMODS`) is also used by `make run`'s image, `spam` and `slopcc-build/` here (step 9 moves it) | the network images are the SDK's test image with slopnet's units, here and there (slopnet-001) |
 | `slopgfx` | starts `slopuser`'s `/bin/login-verify` (stays so, D-239; [the interface](slopuser/README.md#login-verify) and who may change it are written down) | none | none; the QEMU suites that show it on a screen boot images of other components and stay here |
@@ -630,6 +637,28 @@ change before they are removed (step 9):
 - **`released_inputs.py`** compares `sloplibc/`, `slopcrypto/` and `scripts/toolchain.mk` here with
   the SDK's commit for each package made here (D-259). Then it has to compare the pin of
   `sloplibc` instead of its directory.
+
+### What still ties `slopcrypto`
+
+`slopcrypto`'s repository needs nothing from here either. These need its files here:
+
+- **The programs that are still here:** `slopuser/`, `sloptls/` and `spam/` link
+  `$(SLOPCRYPTO_LIB)` and use its header or its crate. They need the source at a pinned version, as
+  with `sloplibc`.
+- **The SDK:** `make-sdk.py` takes the header and the crate from `slopcrypto/`, and the library, its
+  UBSan build and the RSA test entry from the ordinary build.
+- **The build by `slopcc`:** `slopcc-build/`, `scripts/slopcc-libc.mk` and
+  `tests/slopcc-build/libc_compare.py` compile `slopcrypto/` and `tests/slopcrypto/` and run
+  `slopcrypto-test.sh` with `scripts/tests/slopcrypto-branches-slopcc.txt`. So does group B in
+  `slopcc`'s repository.
+- **Tests of the build:** `repro-test.sh`, `slopcc-repro-test.sh`, `sdk-test.py`, `split-test.py`,
+  `ubsan-trap-run`, `component-selectors-test.py`, `component-limits-test.py`,
+  `tests/slopcc/diff_gcc.py`, `ld_diff.py`, `test_arc.py` and `analyze.sh` name its programs or
+  files. `ubsan-check.sh` refuses a UBSan program that links the plain `libslopcrypto.a`, by that
+  name.
+- **`released_inputs.py`** compares `slopcrypto/` here with the SDK's commit (D-259). It does not yet
+  compare it with a release of `slopcrypto`, as it does for `sloplibc`: it would stop as long as
+  there is no such repository. Add that when the repository is there, before the first release.
 
 ## Rules
 

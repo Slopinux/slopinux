@@ -17,7 +17,7 @@ fn resign(bytes: &mut Vec<u8>) {
     let mut sig = [0; 64];
     // SAFETY: all arrays and slices have the sizes promised to the C API.
     unsafe {
-        ffi::slop_ed25519_sign(
+        slopcrypto::slop_ed25519_sign(
             SEED.as_ptr(),
             message.as_ptr().cast(),
             message.len(),

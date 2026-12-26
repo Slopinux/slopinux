@@ -27,7 +27,7 @@
 # A component that links a library with its own repository has a NAME.lock, which pins the
 # source of the library NAME as sdk.lock pins the SDK (D-254). The Makefile unpacks it to NAME/,
 # and the library's variables and rule are read before the component's rules. With a sloplibc.lock
-# the component links that sloplibc and nothing of the SDK's (D-260).
+# the component links that sloplibc and nothing of the SDK's (D-260); so with a slopcrypto.lock.
 
 .PHONY: all check run-tests release analyze clippy repro-check ubsan-check \
     sdk-parts-check
@@ -45,23 +45,28 @@ ifneq ($(abspath $(BUILD)),$(CURDIR)/build)
 $(error make release works only with $(CURDIR)/build, not with BUILD=$(BUILD))
 endif
 endif
+# $(1): sloplibc or slopcrypto, $(2): its library.mk, if that is here beside the SDK.
 # Without its lock an unpacked sloplibc/ would still replace the SDK's, but nothing would build it.
-ifneq ($(SLOPLIBC_CANDIDATE),)
-ifeq ($(filter sloplibc,$(COMPONENT) $(LIBRARIES)),)
-$(error sloplibc/ is here without sloplibc.lock: delete it and build/)
-endif
-endif
 # An object depends only on the headers that it was compiled with. So build/ may not have been made
 # with the other one of the SDK's sloplibc and sloplibc/. Nor in another directory: the lists of
 # headers have the full path of each object, so after a move nothing would be compiled again for
 # another sloplibc/.
-SLOPLIBC_ORIGIN := $(CURDIR)/$(if $(filter sloplibc,$(COMPONENT) $(LIBRARIES)),sloplibc,$(SDK))
-SLOPLIBC_BUILT  := $(shell mkdir -p $(BUILD); cd $(BUILD); [ -e sloplibc-origin ] || \
-                       echo $(SLOPLIBC_ORIGIN) >sloplibc-origin; cat sloplibc-origin)
-ifneq ($(SLOPLIBC_BUILT),$(SLOPLIBC_ORIGIN))
-$(error $(BUILD) was built with the sloplibc of $(SLOPLIBC_BUILT), not of $(SLOPLIBC_ORIGIN): \
+define LIBRARY_ORIGIN
+ifneq ($(2),)
+ifeq ($(filter $(1),$(COMPONENT) $(LIBRARIES)),)
+$$(error $(1)/ is here without $(1).lock: delete it and build/)
+endif
+endif
+$(1)_ORIGIN := $(CURDIR)/$(if $(filter $(1),$(COMPONENT) $(LIBRARIES)),$(1),$(SDK))
+$(1)_BUILT  := $$(shell mkdir -p $(BUILD); cd $(BUILD); [ -e $(1)-origin ] || \
+                   echo $$($(1)_ORIGIN) >$(1)-origin; cat $(1)-origin)
+ifneq ($$($(1)_BUILT),$$($(1)_ORIGIN))
+$$(error $(BUILD) was built with the $(1) of $$($(1)_BUILT), not of $$($(1)_ORIGIN): \
     delete everything in it but an archive that a lock needs)
 endif
+endef
+$(eval $(call LIBRARY_ORIGIN,sloplibc,$(SLOPLIBC_CANDIDATE)))
+$(eval $(call LIBRARY_ORIGIN,slopcrypto,$(SLOPCRYPTO_CANDIDATE)))
 include $(LIBRARIES:%=%/vars.mk) $(COMPONENT)/vars.mk
 include $(LIBRARIES:%=%/library.mk)
 # Every file the build rules are read from, as the top Makefile there has it.

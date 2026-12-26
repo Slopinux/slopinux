@@ -90,7 +90,8 @@ def make(repository, *args):
     settings = [f"{n}={os.environ[n]}" for n in ("KERNEL", "TIMEOUT", "QEMU_ACCEL")
                 if os.environ.get(n)]
     # A component in C, the SDK's spam included, may not need Rust.
-    rust = any(path.suffix == ".rs" for path in (WORK / repository).glob("*/src/*"))
+    rust = any(path.suffix == ".rs" for part in ("src", "rust")
+               for path in (WORK / repository).glob(f"*/{part}/*"))
     return sdk_test.make(WORK / repository, *(() if rust else ("RUSTC=/no/rustc",)), *settings,
                          *args)
 

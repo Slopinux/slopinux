@@ -132,8 +132,7 @@ STATUS.md for a result from before 2026-12-22 mean [STATUS-ARCHIVE.md](../STATUS
   sysroot) inside the binary. Report in `build/reports/rust-test-*.txt`.
   The ABI check links `tests/sloplibc/rust-abi.c` only into this test program.
   `tests/rust/abi.rs` compares sizes, alignments, field offsets and memory
-  constants with the C compiler's values, including `Sha256Ctx` (Rust allocates
-  it and C slopcrypto writes into it, #229). Keep both lists in the same order;
+  constants with the C compiler's values. Keep both lists in the same order;
   both `Pollfd` declarations are tested. This catches layout drift, not signedness
   or changes to function signatures.
   For D-154/D-155, `rust-test` accesses a C `_Thread_local` byte through both a

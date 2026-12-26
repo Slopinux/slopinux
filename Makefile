@@ -29,7 +29,8 @@ COMPONENTS := sloplibc slopcrypto slopuser slophello slopfetch slopinit sloplog 
               slopgfx slopnet slopsh sloptls spam slopcc slopcc-build stage10 rust-port
 # Every file the build rules are read from; the slopcc builds depend on it.
 BUILD_FILES := Makefile scripts/toolchain.mk $(COMPONENTS:%=%/vars.mk) $(COMPONENTS:%=%/rules.mk) \
-               sloplibc/objects.mk sloplibc/library.mk sloptls/library.mk
+               sloplibc/objects.mk sloplibc/library.mk slopcrypto/library.mk \
+               sloptls/library.mk
 
 # What the main targets run. Each rules.mk adds its component's own: ALL_TARGETS for
 # all, CHECK_TARGETS for check, QEMU_SUITES and SLOPCC_QEMU_SUITES (the suites of the
@@ -116,7 +117,7 @@ SDK_TEST_PROGRAMS  := slopbox-ubsan slopbox-guard-test slopbox-ps-race-test \
     slopnet-parser-test \
     slopgfx-ubsan slopgfx-test-ubsan slopgfx-test slopcc-ubsan slopas-ubsan slopld-ubsan \
     sloparc-ubsan cc-ubsan slopcc-pp-fuzz slopcc-parse-fuzz slopcc-sema-fuzz slopas-fuzz \
-    slopld-fuzz sloptls-test-ubsan sloptls-trace-ubsan sloptls-trace spam-https-test-ubsan \
+    slopld-fuzz slopcrypto-test slopcrypto-test-ubsan slopcrypto-rust-test sloptls-test-ubsan sloptls-trace-ubsan sloptls-trace spam-https-test-ubsan \
     sandbox-probe
 # The spam in it, which tries the components' releases. When spam has moved to its own
 # repository, this is the program of its pinned package (D-254).
@@ -485,7 +486,8 @@ SDK_TEST_COMPONENTS := $(LIBDIR)/start.o $(SLOPLIBC_LIB) $(SLOPLIBC_UBSAN_LIB) $
     $(SLOPHELLO_AUDIT) $(SLOPFETCH_AUDIT) $(SLOPBOX_AUDIT) $(SLOPSH_AUDIT) \
     $(SLOPNET_AUDIT) $(SLOPGFX_AUDIT) $(BUILD)/.audit-slopcc $(BUILD)/.audit-slopas \
     $(BUILD)/.audit-slopld \
-    $(BUILD)/.audit-sloparc $(BUILD)/.audit-cc $(SLOPTLS_RLIB) $(BUILD)/.audit-spam
+    $(BUILD)/.audit-sloparc $(BUILD)/.audit-cc $(SLOPCRYPTO_LIB) $(SLOPCRYPTO_UBSAN_LIB) \
+    $(SLOPCRYPTO_RLIB) $(SLOPTLS_RLIB) $(BUILD)/.audit-spam
 
 # One component at a time built from its own directory and the SDK: the same bytes.
 sdk-test: sdk-archive $(SDK_TEST_COMPONENTS) \
@@ -513,8 +515,10 @@ $(SPLIT_TESTS): split-test-%: sdk-archive $(SDK_TEST_COMPONENTS)
 	@BUILD="$(BUILD)" ARCHIVE="$(SDK_ARCHIVE)" MAKE="$(MAKE_COMMAND)" CC="$(CC)" LD="$(LD)" \
 	    PYTHON="$(PYTHON)" RUSTC="$(RUSTC)" $(PYTHON) -B scripts/tests/split-test.py $*
 
-# Its test programs are compared too, linked with the library that is built there (D-260).
+# Their test programs are compared too, linked with the library that is built there (D-260).
 split-test-sloplibc: $(LIBC_TEST_AUDIT) $(LIBC_TEST_UBSAN_AUDIT) $(RUST_TEST_AUDIT)
+split-test-slopcrypto: slopcrypto-test $(BUILD)/.audit-slopcrypto-rust-test \
+    $(BUILD)/.audit-sloptls-trace
 
 # Its release is compared with the packages that are made here (D-255).
 split-test-slopcc: $(SLOPCC_PACKAGES)/SHA256SUMS

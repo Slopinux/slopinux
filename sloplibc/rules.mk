@@ -31,7 +31,7 @@ RUST_ABI_OBJ := $(OBJ)/tests/sloplibc/rust-abi.o
 $(RUST_ABI_OBJ): tests/sloplibc/rust-abi.c
 	@mkdir -p $(dir $@)
 	@$(BUILD_STEP) $(LOGS)/compile-rust-abi.o.log \
-	    $(CC) $(CFLAGS) $(SLOPLIBC_PRIVATE) -I$(SLOPCRYPTO_INCLUDE) -Isloplibc/src -c -o $@ $<
+	    $(CC) $(CFLAGS) $(SLOPLIBC_PRIVATE) -Isloplibc/src -c -o $@ $<
 -include $(RUST_ABI_OBJ:.o=.d)
 $(eval $(call RUST_PROGRAM,rust-test,tests/rust/rust-test.rs,,$(RUST_ABI_OBJ)))
 # The allocator scaling test through Rust's global allocator (D-121), linked against the
