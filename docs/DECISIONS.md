@@ -290,6 +290,7 @@ one and mark the old one `Superseded by D-NNN`.
 | D-269 | Where the header of a protocol is and what it holds (amends D-265) | project (this file) |
 | D-270 | What `slopauth` holds and what its header shows (details of D-266) | project (this file) |
 | D-271 | The packages `slopinit` and `sloplog` are divided, `slopuser` is not (amends D-245, D-258, D-266) | project (this file) |
+| D-272 | A component's repository pins the header of another program (amends D-254, D-269) | project (this file) |
 | D-275 | ZBager signs the base packages for `core`; binaries first, recipes later (amends D-266) | project (this file) |
 
 ---
@@ -3892,6 +3893,40 @@ one and mark the old one `Superseded by D-NNN`.
   - The images do not change.
 - **Limits:** if a program of another package ever needs `slopauth`, this has to be decided again: the
   code must not be copied (D-266).
+
+## D-272 — A component's repository pins the header of another program (amends D-254, D-269)
+
+- **Date:** 2026-12-26 · **Status:** the owner ZBager approved pinning a protocol's header to a release
+  and a checksum, as for libraries; the details are proposed for review.
+- **Problem:** `slopinit`, `sloplog`, `stage6-journal-record` and the account programs include
+  `sloplogd.h`, and `slopctl` includes `slopinit.h`. D-269 did not say how they do that in repositories
+  of their own. A copy in each would be the same code in many places (D-266).
+- **Choice:**
+  1. `NAME.header` beside the Makefile is one line like a `NAME.lock`: the SHA-256 and the https address
+     of `NAME/include/NAME.h` at the tag of a release of `NAME`. GitHub serves each file of a tag, so the
+     owner of the header does nothing more for a release.
+  2. The Makefile that every component's repository has fetches the header to `NAME/include/NAME.h` before
+     it builds anything. That is where it is in this repository, so the rules and the recipe
+     do not differ. Git ignores `NAME/`. make refuses the directory if it holds anything but exactly
+     that file, as it refuses a library that was edited (D-254). `split-component.py` writes the names
+     of all pins into the Makefile, `sdk.lock` and those of libraries too, so a missing one is refused
+     even if what it names is still there. Another digest compiles again whatever includes the
+     header, even if the new header is older than the objects: `build/headers` has the pins of the last
+     build, or `unknown` after a header had to be fetched.
+  3. `headers = ["NAME"]` in `split.toml` and `--header URL SHA256` of `split-component.py` write it. The
+     source archive of a release contains the header, so the recipe needs no network.
+  4. `stage6-journal-record` pins `sloplogd.h` from the beginning and gets no copy. This replaces item 5
+     of D-269. So its repository can be made only after `sloplogd`'s first release from its own.
+  5. A pin may be older than the newest release: a protocol only grows, and what is valid keeps its
+     meaning (D-266). So `released_inputs.py` does not ask for the newest header.
+- **Alternatives:**
+  - An archive with the header, as libraries have, needs another file in every release of `slopinit` and
+    `sloplogd` and an owner who adds it to the release page.
+  - The name `NAME.lock`: the SDK's `component.mk` takes each one for a library with a `vars.mk` and a
+    `library.mk`. Another name works with the SDK as it is.
+  - The headers in the SDK would make every change of a protocol a new SDK (D-269).
+- **Limits:** a header that includes another file cannot be pinned this way. Neither of the two does
+  (D-269).
 
 ## D-275 — ZBager signs the base packages for `core`; binaries first, recipes later (amends D-266)
 

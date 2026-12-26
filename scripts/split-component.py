@@ -3,8 +3,8 @@
 
 usage, in this repository:
   split-component.py COMPONENT OUT --sdk-url URL --sdk-sha256 SUM --workflow COMMIT
-                     [--library URL SUM]... [--commit COMMIT] [--published REPOSITORY]
-                     [--allow-shallow]
+                     [--library URL SUM]... [--header URL SUM]... [--commit COMMIT]
+                     [--published REPOSITORY] [--allow-shallow]
 
 OUT is a new directory. It becomes a Git repository with two branches:
 
@@ -17,9 +17,10 @@ OUT is a new directory. It becomes a Git repository with two branches:
                        those that every component's repository has come from
                        scripts/component-repository/, sdk.lock pins the SDK by --sdk-url and
                        --sdk-sha256, NAME.lock the source of a library that the component
-                       links by --library, the CI calls component.yml at --workflow, and links to
-                       documents that stay here become web addresses. A slopinux.commit among the
-                       component's files gets the same commit (D-255)
+                       links by --library, NAME.header the header of another program by --header,
+                       the CI calls component.yml at --workflow, and links to documents that stay
+                       here become web addresses. A slopinux.commit among the component's files
+                       gets the same commit (D-255)
 
 COMPONENT/repository/split.toml lists files and directories of this repository:
 
@@ -29,6 +30,10 @@ COMPONENT/repository/split.toml lists files and directories of this repository:
 
 and, if it links any, the libraries with their own repository: libraries = ["NAME"]. Each needs
 one --library with the https address of NAME-VERSION.tar.gz, a release of it (D-254).
+
+and, if it includes any, the programs whose header it takes: headers = ["NAME"]. Each needs one
+--header with the https address of NAME/include/NAME.h at the tag vVERSION of a release of NAME,
+which ends with vVERSION/NAME/include/NAME.h (D-272).
 
 and, if its files were at other paths before, those: former = ["OLD/PATH"]. The history then
 begins there and not with the commit that moved them (D-264). None of them may still exist here, be
@@ -83,6 +88,7 @@ WEB = "https://github.com/Slopinux/slopinux/blob/main/"
 SLOPINUX = "https://github.com/Slopinux/slopinux.git"
 SDK_URL = re.compile(r"https://\S+/slopinux-sdk-([1-9][0-9]*)\.tar\.gz")
 LIBRARY_URL = re.compile(r"https://\S+/([a-z][a-z0-9]*)-[0-9]+\.[0-9]+\.[0-9]+\.tar\.gz")
+HEADER_URL = re.compile(r"https://\S+/v[0-9]+\.[0-9]+\.[0-9]+/([a-z][a-z0-9]*)/include/\1\.h")
 LINK = re.compile(r"(\]\()([^)#\s]+)")
 # Neither the user's settings nor a calling Git may change the result.
 ENV = {**{name: value for name, value in os.environ.items() if not name.startswith("GIT_")},
@@ -322,12 +328,15 @@ def own_files(source, commit, component, out, locks, generated, workflow):
             refuse(f"{path} would replace a file of the component")
         new.parent.mkdir(parents=True, exist_ok=True)
         text = git(source, "show", f"{commit}:{path}").replace("@COMPONENT@", component)
-        new.write_text(text.replace("@GENERATED@", "".join(f" {name}" for name in generated)))
+        for mark, names in (("@GENERATED@", generated), ("@PINS@", sorted(locks))):
+            text = text.replace(mark, "".join(f" {name}" for name in names))
+        new.write_text(text)
     for name, lock in locks.items():
-        (out / f"{name}.lock").write_text(lock)
-    # The Makefile unpacks a library beside the component, as it does the SDK.
+        (out / name).write_text(lock)
+    # The Makefile puts a library or a header beside the component, as it does the SDK.
+    pins = [Path(name).stem for name in locks if name != "sdk.lock"]
     edit(out / ".gitignore", lambda text: text + "".join(
-        f"/{name}/\n" for name in [*locks, *generated] if name != "sdk"))
+        f"/{name}/\n" for name in [*pins, *generated]))
     ci = out / ".github/workflows/ci.yml"
     if ci.read_text().count(f"{WORKFLOW}@COMMIT\n") != 1:
         refuse(f"ci.yml does not call {WORKFLOW}@COMMIT")
@@ -350,7 +359,7 @@ def own_files(source, commit, component, out, locks, generated, workflow):
 
     # The author, date and model credit are those of the last change to these files here.
     env, credit = last_change(source, commit, f"{component}/repository", SHARED)
-    pinned = " and ".join(["the SDK", *sorted(locks.keys() - {"sdk"})])
+    pinned = " and ".join(["the SDK", *sorted(pins)])
     git(out, "add", "--all")
     git(out, "commit", "--quiet", "--message",
         f"{component}: build in a repository of its own\n\n"
@@ -371,6 +380,8 @@ def main():
     parser.add_argument("--sdk-sha256", required=True, help="of the same file")
     parser.add_argument("--library", nargs=2, action="append", default=[],
                         metavar=("URL", "SHA256"), help="of a library's published source")
+    parser.add_argument("--header", nargs=2, action="append", default=[],
+                        metavar=("URL", "SHA256"), help="of a header at the tag of its release")
     parser.add_argument("--workflow", required=True, metavar="COMMIT",
                         help=f"full ID of a commit on main of Slopinux/slopinux with {WORKFLOW}")
     parser.add_argument("--commit", default="HEAD", help="the last commit to take (HEAD)")
@@ -399,15 +410,24 @@ def main():
                "the SDK of the commit")
     if not re.fullmatch(r"[0-9a-f]{64}", args.sdk_sha256):
         refuse("--sdk-sha256 is not a SHA-256")
-    locks = {"sdk": f"{args.sdk_sha256} {args.sdk_url}\n"}
-    for address, digest in args.library:
-        library = LIBRARY_URL.fullmatch(address)
-        if not library or library[1] in locks or not re.fullmatch(r"[0-9a-f]{64}", digest):
-            refuse(f"--library {address} {digest} is not the https address of a library's "
-                   "NAME-VERSION.tar.gz and its SHA-256, or a second one for the library")
-        locks[library[1]] = f"{digest} {address}\n"
-    if sorted(locks.keys() - {"sdk"}) != sorted(lists.get("libraries", [])):
-        refuse(f"--library is needed for exactly these: {lists.get('libraries', [])}")
+    locks = {"sdk.lock": f"{args.sdk_sha256} {args.sdk_url}\n"}
+    for option, given, pattern, suffix, wanted in (
+            ("--library", args.library, LIBRARY_URL, "lock",
+             "is not the https address of a library's NAME-VERSION.tar.gz"),
+            ("--header", args.header, HEADER_URL, "header",
+             "is not the https address of a header at a release's tag")):
+        for address, digest in given:
+            found = pattern.fullmatch(address)
+            if not found or f"{found[1]}.{suffix}" in locks \
+                    or not re.fullmatch(r"[0-9a-f]{64}", digest):
+                refuse(f"{option} {address} {digest} {wanted} and its SHA-256, or a second one "
+                       "for the same name")
+            locks[f"{found[1]}.{suffix}"] = f"{digest} {address}\n"
+    for option, key, suffix in (("--library", "libraries", "lock"), ("--header", "headers", "header")):
+        names = sorted(Path(name).stem for name in locks
+                       if name.endswith(f".{suffix}") and name != "sdk.lock")
+        if names != sorted(lists.get(key, [])):
+            refuse(f"{option} is needed for exactly these: {lists.get(key, [])}")
     if not re.fullmatch(r"[0-9a-f]{40}", args.workflow) \
             or WORKFLOW not in files(source, args.workflow, WORKFLOW):
         refuse(f"--workflow is not the full ID of a commit with {WORKFLOW}")

@@ -20,7 +20,7 @@ A library has no recipe: `make release` builds it from the released archive alon
 packages of sloplibc and slopcrypto must have exactly their headers, the library and for sloplibc
 start.o (D-261).
 A component that links one gets its source as such an archive, made here from the library's
-files, and curl serves that too. spam's suites must refuse a sloptls without the files for tests.
+files, and curl serves that too, as it does the header of another program (D-272). spam's suites must refuse a sloptls without the files for tests.
 slopcc's release has two packages, which must be those of `make slopcc-packages`, and the
 recipe's result must be the package itself (D-255).
 sloplibc must be built and tested without the SDK's own sloplibc: its test programs have the same
@@ -73,16 +73,17 @@ USER = {"user": 65534, "group": 0, "extra_groups": []} if os.geteuid() == 0 else
 CURL = """#!/bin/sh
 # Stands for curl: gives an archive to exactly the command the Makefile should run.
 options="--fail --silent --show-error --location --proto =https --output"
-for name in {names}; do
-    new=build/$name.part
-    [ "$*" = "$options $new {site}/$name" ] || continue
+for url in {urls}; do
+    name=${{url##*/}} new=build/${{url##*/}}.part
+    [ "$*" = "$options $new $url" ] || continue
     [ -e "{served}/$name" ] || {{ echo half >"$new"; echo "curl: broken" >&2; exit 18; }}
     exec cp "{served}/$name" "$new"
 done
 echo "curl: unexpected: $*" >&2
 exit 1
 """
-LIBRARIES = []  # write() sets it
+LIBRARIES = []  # write() sets these two
+HEADERS = []
 # The libraries that have a package, and its files in lib/.
 PACKAGED = {"sloplibc": ("start.o", "libsloplibc.a"), "slopcrypto": ("libslopcrypto.a",)}
 # The test programs that are built without the SDK's own build of the library.
@@ -126,11 +127,17 @@ def source_archive(component, name):
     return out / f"{name}-{listed[0]}.tar.gz"
 
 
-def libraries(component):
-    """The archive of each library that the component links."""
-    text = (ROOT / component / "repository/split.toml").read_text()
-    return [source_archive(component, name)
-            for name in split.tomllib.loads(text).get("libraries", [])]
+def pins(component):
+    """The archive of each library that the component links, and the headers of other programs."""
+    lists = split.tomllib.loads((ROOT / component / "repository/split.toml").read_text())
+    return ([source_archive(component, name) for name in lists.get("libraries", [])],
+            [ROOT / name / "include" / f"{name}.h" for name in lists.get("headers", [])])
+
+
+def address(path):
+    """Where curl finds an archive, or a header at the tag of a release."""
+    return f"{SITE}/{path.name}" if path.suffix != ".h" else \
+        f"{SITE}/Slopinux/{path.stem}/v1.2.3/{path.relative_to(ROOT)}"
 
 
 def digest(path):
@@ -143,8 +150,8 @@ def run_script(source, component, out, *more, env=None, full=False):
     result = subprocess.run(
         [sys.executable, "-B", SCRIPT, component, out, "--sdk-url", URL,
          "--sdk-sha256", digest(ARCHIVE), "--workflow", commit,
-         *(word for path in LIBRARIES for word in ("--library", f"{SITE}/{path.name}",
-                                                   digest(path))),
+         *(word for option, paths in (("--library", LIBRARIES), ("--header", HEADERS))
+           for path in paths for word in (option, address(path), digest(path))),
          *([] if full else ["--allow-shallow"]), *more],
         cwd=source, env={**os.environ, **(env or {})}, text=True, stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT)
@@ -153,8 +160,8 @@ def run_script(source, component, out, *more, env=None, full=False):
 
 def write(work, component):
     """The component's repository in work/repository, written from a snapshot in work/source."""
-    global LIBRARIES
-    LIBRARIES = libraries(component)
+    global LIBRARIES, HEADERS
+    LIBRARIES, HEADERS = pins(component)
     snapshot(work / "source")
     status, output = run_script(work / "source", component, work / "repository")
     if status != 0:
@@ -425,7 +432,8 @@ def test_written(work, component, lists):
     check(git(out, "rev-parse", f"{split.BRANCH}^") == git(out, "rev-parse", "main"),
           f"{split.BRANCH} is not one commit on top of main")
 
-    for name in ("sdk", *lists.get("libraries", []), *lists.get("generated", [])):
+    for name in ("sdk", *(name for key in ("libraries", "headers", "generated")
+                          for name in lists.get(key, []))):
         # Fails if git would commit it. This command knows no literal paths.
         git(out, "check-ignore", f"{name}/file", env={"GIT_LITERAL_PATHSPECS": "0"})
 
@@ -438,7 +446,8 @@ def test_written(work, component, lists):
                                                                            split.SHARED)}
     check(len(shared) >= 6 and not shared & moved.keys()
           and moved.keys() | shared | {"sdk.lock"}
-          | {f"{name}.lock" for name in lists.get("libraries", [])} == new.keys(),
+          | {f"{name}.lock" for name in lists.get("libraries", [])}
+          | {f"{name}.header" for name in lists.get("headers", [])} == new.keys(),
           f"a file was lost or added: {sorted(new)}")
     changed = {name for name in moved if moved[name] != new[name]}
     check(all(name.startswith(f"docs/{component}/") and name.endswith(".md")
@@ -479,7 +488,15 @@ def test_refusals(work, lists):
     refused("is not the https address", "--library", library.replace("https", "http"), "0" * 64)
     refused("is not the https address", "--library", library, "0" * 63)
     refused("or a second one", "--library", library, "0" * 64, "--library", library, "0" * 64)
-    refused("needed for exactly these: []", "--library", library, "0" * 64)
+    refused("--library is needed for exactly these: []", "--library", library, "0" * 64)
+    header = f"{SITE}/v0.1.0/sloplogd/include/sloplogd.h"
+    for wrong in (header.replace("https", "http"), header.replace("v0.1.0", "main"),
+                  header.replace("sloplogd.h", "journal.h")):
+        refused("is not the https address of a header at a release's tag", "--header", wrong,
+                "0" * 64)
+    refused("is not the https address of a header", "--header", header, "0" * 63)
+    refused("or a second one", "--header", header, "0" * 64, "--header", header, "0" * 64)
+    refused("--header is needed for exactly these: []", "--header", header, "0" * 64)
     refused("git ls-tree failed", "--workflow", "0" * 40)
     refused("git rev-parse failed", "--commit", "nothing")
     refused("scripts/repository/split.toml is not in the commit", component="scripts")
@@ -580,12 +597,12 @@ def serve(work):
     """Put a curl into the PATH that serves work/served, and let make's user write to work."""
     curl = work / "bin/curl"
     curl.parent.mkdir()
-    curl.write_text(CURL.format(names=" ".join(path.name for path in (ARCHIVE, *LIBRARIES)),
-                                site=SITE, served=work / "served"))
+    paths = (ARCHIVE, *LIBRARIES, *HEADERS)
+    curl.write_text(CURL.format(urls=" ".join(map(address, paths)), served=work / "served"))
     curl.chmod(0o755)
     os.environ["PATH"] = f"{curl.parent}:{os.environ['PATH']}"
     (work / "served").mkdir()
-    for path in (ARCHIVE, *LIBRARIES):
+    for path in paths:
         shutil.copy(path, work / "served")
     give(work)
 
@@ -1104,6 +1121,124 @@ def test_library(work):
         check(status == 0 and (out / name / "library.mk").exists(), output)
 
 
+def test_header(work, component):
+    """A header is refused if it is not exactly what its pin names, and a candidate that lies there
+    with its pin is used."""
+    out, audit = work / "repository", f"{work}/repository/build/.audit-{component}"
+    for path in HEADERS:
+        name, there = path.stem, out / path.relative_to(ROOT)
+        pin, served, text = out / f"{name}.header", work / "served" / path.name, path.read_text()
+        pinned = pin.read_text()
+
+        def refused(what, message=f"{name}/ is not what {name}.header pins: delete it"):
+            status, output = make(out, audit)
+            check(status != 0 and message in output, f"{path.name} was used with {what}: {output}")
+
+        check(there.read_text() == text, f"{there} is another header")
+        there.write_text(text + "/* an edit */\n")
+        refused("an edit")
+        pin.write_text(pinned.replace(digest(path), digest(there)))
+        status, output = make(out, "-q", audit)
+        check(status == 1, f"another {path.name} does not make {component} again: {output}")
+        status, output = make(out, audit)
+        check(status == 0, output)
+        pin.write_text(pinned)
+        refused("its old pin")
+        there.write_text(text)
+        (there.parent / "new.h").touch()
+        refused("a new file beside it")
+        shutil.rmtree(out / name)
+        served.write_text(text + "\n")
+        refused("other bytes from the network", "FAILED")
+        check(not (out / name).exists(), f"a changed {path.name} was kept")
+        served.unlink()
+        refused("a broken download", "curl: broken")
+        served.write_text(text)
+        pin.write_text(pinned.rstrip("\n"))
+        status, output = make(out, audit)
+        check(status == 0 and there.read_text() == text
+              and ordinary(out / "build/bin", [component]), output)
+        pin.write_text(pinned)
+        test_changing_header(out, component, path, served, audit)
+
+
+def test_changing_header(out, component, path, served, audit):
+    """make sees only times, and a header may be older than what was compiled before. Whatever was
+    done before, the program must be the one that an empty directory gives with the same pin."""
+    name, there, pin = path.stem, out / path.relative_to(ROOT), out / f"{path.stem}.header"
+    text, pinned = path.read_text(), pin.read_text()
+    program, fresh = out / "build/bin" / component, out / "build/test/fresh"
+    marked = text + 'static const char candidate[] __attribute__((used)) = "candidate";\n'
+    pins, expected = {}, {}
+
+    def change(header, way):
+        """Pin the header and put it there with an old time, or let make fetch it or fail to."""
+        pin.write_text(pins[header])
+        shutil.rmtree(out / name, ignore_errors=True)
+        if way == "old":
+            there.parent.mkdir(parents=True)
+            there.write_text(header)
+            os.utime(there, (1, 1))
+            give(out / name)
+        served.write_text(header if way == "fetched" else "another file")
+        return make(out, audit)
+
+    for header in (marked, text):
+        served.write_text(header)
+        pins[header] = pinned.replace(digest(path), digest(served))
+        status, output = change(header, "old")
+        check(status == 0, output)
+        status, output = make(out, f"BUILD={fresh}", f"{fresh}/.audit-{component}")
+        check(status == 0, output)
+        expected[header] = (fresh / "bin" / component).read_bytes()
+        shutil.rmtree(fresh)
+    check(expected[marked] != expected[text], f"{component} does not depend on {path.name}")
+    status, output = make(out, "-q", audit)
+    check(status == 0, f"a build in another directory makes {component} again: {output}")
+
+    # For one small program a walk with every step after every two others. The Makefile is the same
+    # for all, so the others only do each step once.
+    steps = [(header, way) for header in (text, marked) for way in ("old", "fetched", "broken")]
+    walk = steps
+    if component == "stage6-journal-record":
+        walk = steps[:1] * 2
+        while new := [step for step in reversed(steps)
+                      if (*walk[-2:], step) not in zip(walk, walk[1:], walk[2:])]:
+            walk.append(new[0])
+        check(len(walk) == len(steps) ** 3 + 2, f"a walk of {len(walk)} steps")
+    for number, (header, way) in enumerate(walk):
+        status, output = change(header, way)
+        done = [("the marked" if step[0] == marked else "the first", step[1])
+                for step in walk[max(number - 2, 0):number + 1]]
+        check(status != 0 if way == "broken" else
+              status == 0 and program.read_bytes() == expected[header],
+              f"{component} is not the one for the last header after {done}: {output}")
+    status, output = change(text, "fetched")
+    check(status == 0 and program.read_bytes() == expected[text], output)
+
+
+def test_pins(work):
+    """A pin that is missing is refused although what it names is still there, and a header's pin
+    that the Makefile does not know is refused too."""
+    out = work / "repository"
+    pins = ["sdk.lock", *(f"{path.name.partition('-')[0]}.lock" for path in LIBRARIES),
+            *(f"{path.stem}.header" for path in HEADERS)]
+    for name in pins:
+        pin, away = out / name, work / name
+        check(pin.exists(), f"no {name}")
+        pin.rename(away)
+        for goal in ("all", "release"):
+            status, output = make(out, goal)
+            check(status != 0 and f"{name} is missing" in output,
+                  f"make {goal} without {name}: {output}")
+        away.rename(pin)
+    other = out / "other.header"
+    other.touch()
+    status, output = make(out, "all")
+    check(status != 0 and "other.header is not in PINS" in output, output)
+    other.unlink()
+
+
 def leave_protected(build):
     """Directories as spam's tests leave them: rm alone cannot empty them (#513)."""
     for name, mode in (("read-only", 0o500), ("closed", 0)):
@@ -1307,6 +1442,8 @@ def main():
         test_full(work)
     test_use(work, component, lists)
     test_library(work)
+    test_header(work, component)
+    test_pins(work)
     if component == "spam":
         test_candidate(work, lists["suites"][0])
     if component == "slopcc":

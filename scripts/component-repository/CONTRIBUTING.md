@@ -25,7 +25,10 @@ different bytes.
 To use another SDK, change the SHA-256 and the URL in `sdk.lock` and run `make clean`. Another
 `NAME.lock` pins the source of the library `NAME` in the same way, and make unpacks it to
 `NAME/`: change the lock and delete that directory. make refuses a directory that
-was edited.
+was edited. A `NAME.header` pins one file, the header `NAME/include/NAME.h` that the program `NAME`
+has for others, at the tag of its release (D-272 in Slopinux/slopinux). To try a changed header,
+write it there and its SHA-256 into `NAME.header`. A new pin also needs its name in `PINS` in the
+Makefile, and make refuses to build without a pin that is listed there.
 
 To try this component with a changed library before that is released, run `make release` in the
 library's repository, put its archive into `build/` here and write the lock: the archive's SHA-256
