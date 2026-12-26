@@ -173,7 +173,7 @@ this repository and Slopinux crypto has had no independent review (AGENTS.md §8
 | Root metadata SHA-256 (the client's `--root-sha256`) | `3f787ea82c732012deffe4aba8425709f19231c2b957defa76821b8ef04cd6fb` |
 | Root version / expiry | 1 / 2036-12-31T00:00:00Z |
 | Targets, snapshot and timestamp | versions 5 / 5 / 5, expiring 2027-12-31T00:00:00Z |
-| Package | `slopfetch` 0.1.0, 0.1.1 and 0.1.2 (`x86_64`); see [the package record](../slopfetch/README.md) |
+| Package | `slopfetch` 0.1.0, 0.1.1 and 0.1.2 (`x86_64`); see [the package record](https://github.com/Slopinux/slopfetch/blob/main/docs/slopfetch/README.md#historical-package-on-main) |
 | Package | `hello` 1.0.0, `x86_64`, archive SHA-256 `a4cddee0639158e197ee3acdd82a96d12e33d2b5d769cd2c2f2180e642821d74` (3,785 bytes) |
 | Publisher key of the package | `0f5774b8f1681d6d159da3e6de670c0951eea39095155a37d3bf7b2461adf410` |
 | TLS certificate | `piwo.ovh` leaf through Google Trust Services `WE1` to `GTS Root R4`; the anchor is the system's `GTS_Root_R4.pem` (SHA-256 `7e8b80d078d3dd77d3ed2108dd2b33412c12d7d72cb0965741c70708691776a2`). On some systems `/etc/ssl/certs/GTS_Root_R4.pem` is a symbolic link, which SPAM refuses: copy it to a regular file with `cp -L` and pass that copy |
