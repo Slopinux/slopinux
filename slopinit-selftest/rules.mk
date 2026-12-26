@@ -12,6 +12,7 @@ QEMU_SUITES += run-test-slopinit run-test-slopinit-reboot run-test-slopinit-sigt
     run-test-slopinit-sigint run-test-slopinit-nolog run-test-slopinit-ubsan
 
 # control-messages.h is slopinit's.
+analyze: private CFLAGS += -Itests/slopinit
 $(OBJ)/tests/slopinit-selftest/%.o: tests/slopinit-selftest/%.c
 	@mkdir -p $(dir $@)
 	@$(BUILD_STEP) $(LOGS)/compile-slopinit-selftest-$(notdir $@).log \
