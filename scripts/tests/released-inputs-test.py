@@ -560,8 +560,11 @@ refused(run({"slopbox": "0.1.1", "slopfetch": "0.1.4"}, [box, FETCH]),
 
 # A lock is read the same way here and by the Makefile of a component's repository (#551), which
 # gets an archive that lies in build/ under the name that it would look for.
+COMPONENT_MK = b"all release:\n\t@echo built $@\n"
 with tarfile.open(WORK / "sdk.tar.gz", "w:gz") as made_sdk:
-    made_sdk.addfile(tarfile.TarInfo("sdk/component.mk"), io.BytesIO())
+    member = tarfile.TarInfo("sdk/component.mk")
+    member.size = len(COMPONENT_MK)
+    made_sdk.addfile(member, io.BytesIO(COMPONENT_MK))
 SDK_SUM = hashlib.sha256((WORK / "sdk.tar.gz").read_bytes()).hexdigest()
 SDK_URL = f"{SITE}/slopinux/releases/download/sdk-5/slopinux-sdk-5.tar.gz"
 MAKEFILE = (ROOT / "scripts/component-repository/Makefile").read_text()
@@ -569,8 +572,15 @@ MAKE_ENV = {name: value for name, value in ENV.items()
             if name not in ("BUILD", "MAKEFLAGS", "MFLAGS", "MAKELEVEL")}
 
 
+def run_make(directory, *arguments):
+    result = subprocess.run(["make", *arguments], cwd=directory, env=MAKE_ENV, text=True,
+                            errors="replace", stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    return result.returncode == 0, result.stdout
+
+
 def builds(text):
-    """(whether make unpacks the SDK that this sdk.lock pins, its output)"""
+    """(whether make unpacks the SDK that this sdk.lock pins, its output). It must say the same
+    about an SDK that is unpacked already, by a Makefile that did not look at the form."""
     directory = WORK / "component"
     shutil.rmtree(directory, ignore_errors=True)
     (directory / "build").mkdir(parents=True)
@@ -581,12 +591,21 @@ def builds(text):
     fields = text.split(b"\n")[0].replace(b"\0", b"").split(None, 1)
     name = os.fsdecode(fields[1].strip(b" \t").rpartition(b"/")[2]) if len(fields) == 2 else ""
     shutil.copy(WORK / "sdk.tar.gz", directory / "build" / (name or "none"))
-    result = subprocess.run(["make", "sdk/component.mk"], cwd=directory, env=MAKE_ENV,
-                            text=True, errors="replace", stdout=subprocess.PIPE,
-                            stderr=subprocess.STDOUT)
+    good, output = run_make(directory, "sdk/component.mk")
     unpacked = (directory / "sdk/component.mk").exists()
-    check(unpacked == (result.returncode == 0), result.stdout)
-    return unpacked, result.stdout
+    check(unpacked == good, output)
+    (directory / "sdk").mkdir(exist_ok=True)
+    (directory / "sdk/component.mk").write_bytes(COMPONENT_MK)
+    (directory / "sdk/.unpacked").write_bytes(text)
+    for target in ("all", "release"):
+        used, again = run_make(directory, target)
+        check(used == good and (f"built {target}" if good else ONE_LINE) in again,
+              f"make {target} with the lock {text!r} and an unpacked SDK: {again}")
+        check((directory / "sdk/.unpacked").read_bytes() == text, "make changed the unpacked SDK")
+    # -n only prints: whoever has such a lock must still be able to clean.
+    usable, again = run_make(directory, "-n", "clean")
+    check(usable, f"make clean with the lock {text!r}: {again}")
+    return unpacked, output
 
 
 def locked_with(number_of_case, text):

@@ -26,18 +26,15 @@ all:
 # NAME.lock is one line, the SHA-256 and the URL of an archive that holds the directory NAME/:
 # sdk.lock for the SDK, any other for the source of a library. Spaces or tabs are between the two,
 # and nothing else is in the file: scripts/released_inputs.py in Slopinux/slopinux accepts exactly
-# the same. make fetches what is not there and then starts again. tar -m: the times in the archive
-# are 0.
+# the same. That is checked first, also if what the file names is here already. make fetches what is
+# not there and then starts again. tar -m: the times in the archive are 0.
+ONE_LINE = [ "$$(grep -ac '' $(1))" = 1 ] && \
+    LC_ALL=C grep -aExq '[0-9a-f]{64}[[:blank:]]+https://[!-~]+' $(1)
 GET = curl --fail --silent --show-error --location --proto '=https' --output "$$file.part" "$$url"; \
     echo "$$sum  $$file.part" | sha256sum --check --strict --quiet; mv "$$file.part" "$$file"
-ONE_LINE = if [ "$$(grep -ac '' $(1))" != 1 ] || \
-        ! LC_ALL=C grep -aExq '[0-9a-f]{64}[[:blank:]]+https://[!-~]+' $(1); then \
-        echo "$(1) is not one line with a SHA-256 and an https address" >&2; exit 1; \
-    fi
 define FETCH
 	@set -eu; \
 	if [ -e $(@D) ]; then echo "$(@D)/ is older than $<: $(1)" >&2; exit 1; fi; \
-	$(call ONE_LINE,$<); \
 	read -r sum url <$< || [ -n "$$url" ]; file="build/$${url##*/}"; mkdir -p build; \
 	if [ ! -e "$$file" ]; then $(GET); fi; \
 	echo "$$sum  $$file" | sha256sum --check --strict --quiet; \
@@ -49,8 +46,8 @@ endef
 PROTOCOLS := $(basename $(filter %.header,$(PINS)))
 HEADERS   := $(foreach name,$(PROTOCOLS),$(name)/include/$(name).h)
 $(HEADERS):
-	@set -eu; $(call ONE_LINE,$(basename $(@F)).header); \
-	read -r sum url <$(basename $(@F)).header || [ -n "$$url" ]; file=build/$(@F); mkdir -p build; \
+	@set -eu; read -r sum url <$(basename $(@F)).header || [ -n "$$url" ]; \
+	file=build/$(@F); mkdir -p build; \
 	$(GET); mkdir -p $(@D); mv "$$file" $@
 
 sdk/component.mk: sdk.lock | $(HEADERS)
@@ -70,11 +67,13 @@ ifneq ($(MAKECMDGOALS),clean)
 $(foreach pin,$(PINS),$(if $(wildcard $(pin)),,$(error $(pin) is missing)))
 $(foreach pin,$(filter-out $(PINS),$(wildcard *.header)),\
     $(error $(pin) is not in PINS in the Makefile))
+$(foreach pin,$(sort $(PINS) $(wildcard *.lock)),$(if $(shell $(call ONE_LINE,$(pin)) && echo yes),,\
+    $(error $(pin) is not one line with a SHA-256 and an https address)))
 $(foreach name,$(UNPACKED),$(if \
     $(shell $(call CONTENTS,$(name)) | cmp -s - $(name)/.unpacked && echo same),,\
     $(error $(name)/ is not what $(name).lock pins: delete it and run make again)))
 $(foreach name,$(PROTOCOLS),$(if $(wildcard $(name)/.),$(if \
-    $(shell $(call ONE_LINE,$(name).header); read -r sum url <$(name).header; \
+    $(shell read -r sum url <$(name).header; \
         [ "$$(find $(name) ! -type d -exec sha256sum {} +)" = "$$sum  $(name)/include/$(name).h" ] \
         && echo same),,\
     $(error $(name)/ is not what $(name).header pins: delete it and run make again))))
