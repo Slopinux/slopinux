@@ -15,7 +15,7 @@ spam install slophello
 
 ## Contents of `dev`
 
-Checked with a `spam` client on 2026-12-22 (targets version 6). `extra` and `community` are
+Checked with a `spam` client on 2026-12-26 (targets version 7). `extra` and `community` are
 empty.
 
 | Package | Archive SHA-256 | Publisher key |
@@ -24,6 +24,12 @@ empty.
 | `slophello` 1.0.1, also as a recipe | `caf0c837d362ab5a834ea546c57096a6815fc8c766df03972b6059c67aea6d56` | `090553d0…` |
 | `slopcc` 0.1.0, without `cc` | `b8a192107775677b9c24dca4f5f0a0ba7d5591b9d20b155c8b4e0272b4dbc7df` | `10938817…` |
 | `slopcc` 0.1.1, the first with `cc` | `2bcd47c6bdab241df30f297fa2e6825feceddeee3c5eafe61a1b857a41899e5d` | `3a9dc2f8…` |
+| `slopfetch` 0.1.3, also as a recipe | `82ee67956b99f52606e8a8d56d1797ee6a6ab54cd1afd85d88831d2115576902` | `3a9dc2f8…` |
+
+`slopfetch` is the first program released from a repository of its own that was made with the
+SDK: the tag `v0.1.3` in [Slopinux/slopfetch](https://github.com/Slopinux/slopfetch). On the day of
+its release an ordinary user in QEMU built it from the recipe with `slopcc` 0.1.1 from `dev`, and
+installed and ran the published package.
 
 Neither `slopcc` has `slopio.h` or `slop_write_all`. The recipes of `slopfetch` and `slophello` build
 with 0.1.1. The twelve that D-277 names ask for 0.1.2, which is not published yet and has to be before
@@ -75,8 +81,8 @@ All four channels work the same way:
   private keys stay with the owners. Agents hold no keys and publish nothing.
 - `snapshot` and `timestamp` have one key each, on the server. It signs them for a release
   it has checked, and renews them by itself: 30 days for `snapshot`, 7 for `timestamp`.
-- Renewal does not extend `targets`. In `dev` it expires on 2027-12-22 and in `core`
-  on 2027-12-26, unless an owner signs again before then.
+- Renewal does not extend `targets`. In `dev` and in `core` it expires on 2027-12-26, unless an
+  owner signs again before then.
 - The fingerprint a client gives to `repo add` is that of root version 1 and stays valid:
   clients follow the signed chain to the current root.
 

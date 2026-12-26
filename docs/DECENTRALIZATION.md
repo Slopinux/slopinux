@@ -78,7 +78,7 @@ the one place where the source is changed, also if there is already a copy elsew
 | Repository | Holds | Today in | Edit it in | Together with | Used by | State |
 |---|---|---|---|---|---|---|
 | `slophello` | program | `slophello/` | its own repository | nothing | Stage 1 image, the Rust package's test image, SDK, compiler and SPAM tests | has its repository; switches to the SDK (3A) |
-| `slopfetch` | program, only a SPAM package (D-268) | `slopfetch/` | here | nothing | no image | prepared (3B) |
+| `slopfetch` | program, only a SPAM package (D-268) | `slopfetch/` | its own repository | nothing | no image | moved: 0.1.3 is published in `dev`; the files here are removed next |
 | `slopbox` | program; its commands are links to it | `slopbox/` | here | nothing | images, SDK | prepared |
 | `slopsh` | program | `slopsh/` | here | nothing | images, SDK | prepared |
 | `slopgfx` | program; `slopui` is a link to it | `slopgfx/` | here | nothing; starts `login-verify` | images | prepared |
@@ -365,7 +365,7 @@ repository, and its second release edits nothing here except the pinned version.
 
 The steps are the same for every component; `NAME` is its name, and the table below has what
 differs. Everything that can be prepared here is done for the components in that table. `sdk-2` is
-published, and the base packages 0.1.0 were made here (D-275). No component has moved yet.
+published, and the base packages 0.1.0 were made here (D-275). `slopfetch` has moved, as the first.
 
 `NAME/repository/` holds what only the new repository needs and only this component has: the
 recipe, the README, `settings.mk` and the list of its files, `split.toml`. The Makefile, CI, agent
@@ -434,8 +434,8 @@ build on its own.
    Look at these changes and merge them there by hand.
 
    Before the next step, compare the moved files with those of `COMMIT`, and require a new CI run
-   with exactly the published SDK. `slophello`'s pull request still names `sdk-1`. The shared files
-   in the nine other component repositories are older than those here until this is done.
+   with exactly the published SDK. The shared files in a component's repository are older than those
+   here until this is done.
 4. **Owner:** merge that pull request when its CI passes. From then on the component changes only
    in its own repository, and the copy here stays as it is. Only the copy of a library follows
    its releases: until step 9 the SDK and the packages made here contain the copy, so each

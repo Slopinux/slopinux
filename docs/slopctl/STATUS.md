@@ -18,8 +18,8 @@ Only verified facts, current state only: replace outdated text, do not add a log
 - **Implemented:** `list`, `status`, `start`, `stop`, `restart`, `enable [--now]`, `disable`, `reload [NAME]`, `poweroff` and `reboot`, through the control socket of `slopinit`
 - **Missing:** output for programs, independent review
 - **Builds:** ok 2026-12-26 (ELF audit, also with UBSan traps); package `slopctl` with `bin/slopctl`
-- **Tests:** host `slopctl-test` 56 checks PASS 2026-12-26 in the regular and UBSan builds, 10 of them with the kept answers of `slopinit` (D-266); QEMU: `run-test-slopinit` and its variants
-- **Known problems:** an answer that ends too early is printed as far as it came, and the exit status is 0; the same with one longer than 65,535 bytes
+- **Tests:** host `slopctl-test` 70 checks PASS 2026-12-26 in the regular and UBSan builds, 10 of them with the kept answers of `slopinit` (D-266); QEMU: `run-test-slopinit` and its variants
+- **Known problems:** none known; an answer longer than 65,535 bytes is refused as incomplete, and the largest of `slopinit` has about 14 KB
 
 ## Known issues
 
