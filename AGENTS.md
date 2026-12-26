@@ -207,7 +207,8 @@ Owner decision D-258; the plan, the order and the state are in `docs/DECENTRALIZ
   `sloplibc` or a shared library has it. What a second program needs goes there, or into a public
   header with one owner; it is not copied.
 - Every program, every library and every package gets its own Git repository, `sloplibc` too. Only
-  the five programs of the compiler stay together, in `slopcc`.
+  two groups stay together: the five programs of the compiler, in `slopcc`, and the five account
+  programs, in `slopuser` (D-271).
   This repository keeps the images, package locks, tests of several components, the SDK and the
   shared tools. Do not add a new program to an existing component or package.
 - Once a component has moved, change it only in its own repository. A copy in two places is

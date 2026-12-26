@@ -39,8 +39,9 @@ decide whether a component moves (D-258).
 
 Decided by the owners (D-258, [#522](https://github.com/Slopinux/slopinux/issues/522)): **one
 program per repository, one package per repository, libraries included, `sloplibc` too.** No
-component stays here for good. The one exception is the compiler: its five programs stay one
-repository and one package (D-266).
+component stays here for good. There are two exceptions, each one repository and one package: the
+five programs of the compiler, `slopcc` (D-266), and the five account programs, `slopuser` (D-271).
+Each group keeps the library that its programs share.
 
 **The same code is never in two places** (D-266). This comes first: code that several repositories
 need goes into `sloplibc`, into a library or into a public header with one owner, and the others
@@ -91,8 +92,7 @@ the one place where the source is changed, also if there is already a copy elsew
 | `slopctl` | program | `slopctl/` | here | `slopinit`: `slopinit.h` | images, SDK | not prepared |
 | `sloplogd` | program | `sloplogd/` | here | nothing but its own header `sloplogd/include/sloplogd.h`, which `slopinit`, `sloplog`, the account programs and `stage6-journal-record` use | images, SDK | not prepared |
 | `sloplog` | program | `sloplog/` | here | `sloplogd`: `sloplogd.h` | images | not prepared |
-| `slopauth` | library: checking passwords and changing accounts (D-266) | `slopauth/` | here | `sloplogd`: `sloplogd.h` | the five account programs | library here (D-270); not prepared |
-| `getty`, `login`, `login-verify`, `passwd`, `slopuser` | one program each | `slopuser/` | here | nothing; link `slopauth` (`login-request.c` is only in `login-verify` and a test) | images; `slopgfx` starts `login-verify` | not prepared |
+| `slopuser` | the five account programs `getty`, `login`, `login-verify`, `passwd` and `slopuser`, and the library `slopauth` that they share: checking passwords and changing accounts (D-270, D-271) | `slopuser/`, `slopauth/` | here | `sloplogd`: `sloplogd.h` | images; `slopgfx` starts `login-verify` | not prepared |
 | `stage10-firstboot` | program, `/init` of a fresh disk | `stage10-firstboot/` | here | nothing; starts `slopuser` and `passwd` | disk | prepared (D-264) |
 | `stage10-install` | program, `/init` of the installer | `stage10-install/` | here | nothing | installer | prepared (D-264) |
 | `stage6-journal-record` | test program; never published in an official channel | `stage6-journal-record/` | here | `sloplogd`: `sloplogd.h`, of which its repository has a copy until it can be pinned (D-269) | Stage 6 image, its tests | prepared (D-265) |
@@ -117,11 +117,11 @@ gets its repository when it becomes a package.
 4. **`sloplogd`, `sloplog`, `slopinit`, `slopctl`**, in this order: the program that listens before
    those that use its header. `sloplogd` and `slopinit` have a header each for their protocol
    (D-266, D-269), and `slop_write_all`, which they all use, is in `sloplibc`. Each has a directory
-   of its own already. Not decided yet: how another repository pins a header, and where the suites
-   that need several of the four go ([slopinit's](slopinit/TESTING.md), [sloplog's](sloplog/TESTING.md)).
-5. **`slopauth`, then the account programs.** Their shared code is that library already (D-270).
-   They check passwords, so each step needs a review of its own. Before the move `slopuser/` has to
-   be split, one directory for each program.
+   and a package of its own already (D-271). Not decided yet: how another repository pins a header,
+   and where the suites that need several of the four go ([slopinit's](slopinit/TESTING.md),
+   [sloplog's](sloplog/TESTING.md)).
+5. **`slopuser`.** The five account programs and their library `slopauth` move together, as one
+   package (D-271). They check passwords, so the move needs a review of its own.
 6. **`stage10-firstboot` and `stage10-install`, then `stage6-journal-record` and
    `stage6-crash-writer`.** None of the four has to wait for items 4 and 5: the only file of another
    program that they need is `sloplogd.h`, and `stage6-journal-record` takes a copy along. All four

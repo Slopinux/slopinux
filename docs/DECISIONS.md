@@ -289,6 +289,7 @@ one and mark the old one `Superseded by D-NNN`.
 | D-268 | `slopfetch` is only a SPAM package, in no image (amends D-245, D-246, D-256) | project (this file) |
 | D-269 | Where the header of a protocol is and what it holds (amends D-265) | project (this file) |
 | D-270 | What `slopauth` holds and what its header shows (details of D-266) | project (this file) |
+| D-271 | The packages `slopinit` and `sloplog` are divided, `slopuser` is not (amends D-245, D-258, D-266) | project (this file) |
 
 ---
 
@@ -3705,7 +3706,7 @@ one and mark the old one `Superseded by D-NNN`.
 - **Date:** 2026-12-25 · **Status:** decided by the owners. What is marked *proposed* is the agent's
   and is for review. Items 2, 3 and 4 are implemented so far, item 2 not yet in the programs that
   are only tests. D-269 has the details of items 3 and 4. Of item 5 the library exists here
-  (D-270), its repository and its package do not yet.
+  (D-270); it gets no repository and no package of its own any more (D-271).
 - **Problem:** D-258 left open who owns the code that several programs compile in, and D-261 which
   compiler makes the package of a library and what the package of `sloptls` holds.
 - **Choice, shared code:**
@@ -3861,3 +3862,32 @@ one and mark the old one `Superseded by D-NNN`.
     that is built on it. A public function of `<slopuserdb.h>` could be the one place. That changes the
     interface of sloplibc, so it is left to the owners.
   - `login_failure_delay` and the delay in `passwd` are similar but not the same, and are not joined.
+
+## D-271 — The packages `slopinit` and `sloplog` are divided, `slopuser` is not (amends D-245, D-258, D-266)
+
+- **Date:** 2026-12-26 · **Status:** decided by the owner ZBager. It changes item 2 of D-258, which
+  came from the other owner, so Brzechuu should confirm it in the review.
+- **Problem:** three packages of `packages/base.toml` still held nine programs. D-258 wanted all
+  three divided. That has to be settled before the first of them is published, because afterwards
+  installed systems would have to change to packages with other names.
+- **Choice:**
+  1. `slopinit`, `slopctl`, `sloplogd` and `sloplog` are a package each. All start with version
+     0.1.0, because none was published before.
+  2. `getty`, `login`, `login-verify`, `passwd` and `slopuser` stay one package, `slopuser`. A package
+     has one repository, so they also move together. After the compiler (D-266) this is the second
+     exception from D-258.
+  3. Their library `slopauth` gets no repository and no package of its own, because only these five
+     programs use it. This replaces that part of D-266 item 5. It stays a library with its own
+     directory and header (D-270), and `slopauth/` moves to the repository `slopuser` with them, as
+     the compiler's shared code stays in `slopcc`.
+- **Consequences:**
+  - A fix in the password check needs one release, not one of the library and then up to five. The
+    test builds of `slopuser` and `passwd`, which compile the library's sources again with their
+    hooks (D-270), have them in the same repository.
+  - The four packages name no dependency on each other, like all base packages: an image takes a
+    fixed set of them. `slopctl` without a running `slopinit`, and `sloplog` without a running
+    `sloplogd`, report that they cannot connect. The rule that the listening program is released
+    first is in D-266.
+  - The images do not change.
+- **Limits:** if a program of another package ever needs `slopauth`, this has to be decided again: the
+  code must not be copied (D-266).

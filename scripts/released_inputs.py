@@ -78,9 +78,10 @@ SLOPCC_PACKAGES = "scripts/make-slopcc-packages.py"
 # The library locks that a package made in its own repository must have, besides sdk.lock.
 LIBRARIES_OF = {"spam": ("sloptls",)}
 # These do not link slopcrypto. Any other package is compared, also one that is new.
-WITHOUT_SLOPCRYPTO = {"slopbox", "slopcc", BOOTSTRAP, "slopfetch", "slopgfx", "slophello",
-                      "slopinit", "sloplog", "slopnet", "slopsh", "stage10-firstboot",
-                      "stage10-install", "stage6-crash-writer", "stage6-journal-record"}
+WITHOUT_SLOPCRYPTO = {"slopbox", "slopcc", BOOTSTRAP, "slopctl", "slopfetch", "slopgfx",
+                      "slophello", "slopinit", "sloplog", "sloplogd", "slopnet", "slopsh",
+                      "stage10-firstboot", "stage10-install", "stage6-crash-writer",
+                      "stage6-journal-record"}
 
 
 def refuse(message):

@@ -29,8 +29,8 @@ import base_packages
 
 PACKAGES = {name: package["programs"] for name, package in base_packages.PACKAGES.items()}
 IN_IMAGE = (  # the packages with programs of the Stage 6 image
-    "slopinit", "sloplog", "slopbox", "slopsh", "slopuser", "stage6-journal-record",
-    "stage6-crash-writer")
+    "slopinit", "slopctl", "sloplogd", "sloplog", "slopbox", "slopsh", "slopuser",
+    "stage6-journal-record", "stage6-crash-writer")
 BUILD = Path(os.environ.get("BUILD", ROOT / "build")).resolve()
 IMAGE = Path(os.environ.get("IMAGE", BUILD / "stage6-root.img")).resolve()
 BIN = BUILD / "bin"
