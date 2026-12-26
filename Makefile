@@ -106,7 +106,8 @@ SLOPSH_CONFIG        := config/slop/services-shell
 SDK_IMAGE          := $(BUILD)/sdk-image.cpio
 SDK_IMAGE_PROGRAMS := slopinit slopctl sloplogd slopsh slopbox slopnet
 # Its test part (D-248): recursive, because the components' vars.mk are read below.
-SDK_TEST_FILES      = $(SLOPLIBC_UBSAN_LIB) $(SLOPCRYPTO_UBSAN_LIB) $(SLOPCRYPTO_RSA_TEST_ENTRY)
+SDK_TEST_FILES      = $(SLOPLIBC_UBSAN_LIB) $(SLOPLIBC_DEBUG_LIB) $(SLOPCRYPTO_UBSAN_LIB) \
+    $(SLOPCRYPTO_RSA_TEST_ENTRY)
 # The test programs that sdk-test.py compares.
 SDK_TEST_PROGRAMS  := slopbox-ubsan slopbox-guard-test slopbox-ps-race-test \
     slopbox-find-race-test slopsh-ubsan slopsh-fault-test-ubsan slopsh-fault-test \
@@ -117,6 +118,7 @@ SDK_TEST_PROGRAMS  := slopbox-ubsan slopbox-guard-test slopbox-ps-race-test \
     sloptls-trace-ubsan sloptls-trace spam-https-test-ubsan \
     sandbox-probe stage6-journal-record-at-path stage10-firstboot-steps stage10-install-steps \
     sloplogd-ubsan journal-test ratelimit-test ratelimit-test-ubsan journal-fuzz journal-fuzz-ubsan \
+    journal-fuzz-debug \
     slopinit-ubsan slopinit-test logfwd-test slopinit-control-test \
     slopctl-ubsan slopctl-at-path slopctl-at-path-ubsan
 # The spam in it, which tries the components' releases. When spam has moved to its own

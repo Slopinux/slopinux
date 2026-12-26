@@ -129,8 +129,8 @@ $(JOURNAL_FUZZ_UBSAN_AUDIT): $(JOURNAL_FUZZ_UBSAN)
 	@touch $@
 	@echo "journal-fuzz-ubsan: audited"
 
-# The SDK has no sloplibc with the debug allocator, so in a repository of its own only the other two
-# builds are made (D-273).
+# A sloplibc.lock gives no sloplibc with the debug allocator. With one, only the other two builds are
+# made (D-273).
 JOURNAL_FUZZ_BUILDS = $(if $(SLOPLIBC_DEBUG_LIB),journal-fuzz-debug) journal-fuzz-ubsan journal-fuzz
 
 journal-fuzz: $(JOURNAL_FUZZ_BUILDS:%=$(BUILD)/.audit-%)
