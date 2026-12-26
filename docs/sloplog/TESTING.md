@@ -1,33 +1,25 @@
 # sloplog tests
 
-Shared rules, deadlines and quality gates: [TESTING.md](../TESTING.md). Statements that cite
-STATUS.md for a result from before 2026-12-22 mean [STATUS-ARCHIVE.md](../STATUS-ARCHIVE.md).
+Shared rules, deadlines and quality gates: [TESTING.md](../TESTING.md).
 
-`tests/sloplogd/` has the tests of the sources in `sloplogd/` and the messages of its protocol.
-`sloplog-test` and `sloplog-test-ubsan` need both `sloplogd` and `sloplog`, and also run the program
-`logfwd-test` of `slopinit`. `sloplog` has no test that runs without `sloplogd`'s programs or messages.
+- `make sloplog-test` (part of `make check`) — `tests/sloplog/test_sloplog.py` runs the program with a
+  socket of the test in the place of `sloplogd`'s, and compares every byte that it asks and prints:
+  the question for each option; answers as they were sent when the test was written, also with fewer and
+  with more fields, which every later version must understand (D-266); messages with control
+  characters, line breaks, non-ASCII bytes, no byte and 4096 bytes; the users that are shown; `-f` over
+  seven questions, with a restart of `sloplogd`; and twelve answers that are broken, after which it must
+  end with an error. Wrong arguments and no `sloplogd` too.
+- In its own repository `make run-tests` boots Slopinux in QEMU and runs `tests/sloplog/boot.sl`: root
+  reads what the script itself printed, also with `-f`, and without `sloplogd` the status is 1. Here
+  `make run-test-sdk` runs it.
 
-- `make sloplog-test-ubsan` (part of `make check`) — the journal host suite of `make sloplog-test`
-  against `sloplogd-ubsan` (`SLOPLOG_LOGD` in `scripts/tests/sloplog-test.py`) and
-  the UBSan build of the rate-limiter unit test `ratelimit-test-ubsan`
-  (`SLOPLOG_RATELIMIT_TEST`). `make sloplog-test` runs the regular `ratelimit-test`:
-  more than 64 `/dev/log` uids, slot reclaim and LRU eviction with an explicit clock,
-  because the unprivileged suite cannot send foreign `SCM_CREDENTIALS` (#69). Since
-  D-147 it also starts the daemon with a nested journal directory that does not
-  exist and checks `/var`/`/var/log`-style parents are created 0755 and the journal
-  directory 0700 despite the daemon's `umask(077)`, and that a pre-existing 0700
-  parent keeps its mode.
-- Both also send every message of `tests/sloplogd/messages.py` to the real `sloplogd`: managed
-  records with and without `uid=`/`gid=`, `/dev/log` datagrams and each form of `QUERY`, and compare
-  what is stored and returned. A socket of the test then gives the kept answers to the real
-  `sloplog`, also with fewer and with more fields than today, and its output is compared. The file is
-  only ever added to: every later version must understand these messages (D-266).
-- `make journal-fuzz-run` (part of `make check`; `make journal-fuzz` only builds it) —
-  generates 10,000 deterministic journal record files (seed `0x6A11`) with valid
-  CRC-correct records, bad magic/length/field ranges/checksums, truncations, random bytes
-  and concatenations, and feeds every file to
-  `journal_decode` in the debug, UBSan-trap and default builds under a 90-second limit
-  each. The harness advances by the decoded length so multi-record files are scanned like
-  `journal_walk`; it requires every file and at least the same number of valid records in
-  all three builds, and fails on a crash, trap or timeout. Report in
-  `build/reports/journal-fuzz-*.txt` (D-058).
+## Suites that stay in Slopinux/slopinux
+
+They run it with programs of other components. After the move they take the pinned package.
+
+| Suite | Needs |
+|---|---|
+| `journal-chain-test`, `journal-chain-test-ubsan` | `sloplogd` and `slopinit`'s `logfwd-test` (D-273) |
+| the journal checks of `run-test-slopinit` and its variants | `slopinit` and its selftest |
+| the login, Stage 6 and Stage 10 suites | the images |
+| `sloplog-test-slopcc`, `journal-chain-test-slopcc`, `journal-chain-test-ubsan-slopcc` | `slopcc` |

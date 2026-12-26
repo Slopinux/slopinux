@@ -6,7 +6,7 @@ in the component's `STATUS.md` (D-234). Test results are never invented, edited 
 than the real output.
 
 The D-102 security regressions include an expired account with a correct password
-in both console-login suites. `sloplog-test` also verifies that hostile controls,
+in both console-login suites. `sloplogd-test` and `sloplog-test` also verify that hostile controls,
 literal backslashes, UTF-8 bytes and embedded newlines remain intact in the stored
 record but are escaped/indented in the client output. Its two rendering assertions
 fail against the original client. D-188 adds the permanent console-session
@@ -46,7 +46,7 @@ never end up in a runtime image, and the ELF audit enforces that.
 
 ## Running tests
 
-Tests of one component are described in its own file (D-234): [sloplibc](sloplibc/TESTING.md), [slopinit](slopinit/TESTING.md), [sloplog](sloplog/TESTING.md), [slopbox](slopbox/TESTING.md), [slopsh](slopsh/TESTING.md), [slopuser and slopauth](slopuser/TESTING.md), [slopcrypto](slopcrypto/TESTING.md), [sloptls](sloptls/TESTING.md), [slopnet](slopnet/TESTING.md), [spam](spam/TESTING.md), [slopfetch](slopfetch/TESTING.md), [slopgfx](slopgfx/TESTING.md), [slopcc](slopcc/TESTING.md), [rust-port](rust-port/TESTING.md), [stage10](stage10/TESTING.md), [stage10-firstboot](stage10-firstboot/TESTING.md), [stage10-install](stage10-install/TESTING.md), [stage6-journal-record](stage6-journal-record/TESTING.md), [stage6-crash-writer](stage6-crash-writer/TESTING.md).
+Tests of one component are described in its own file (D-234): [sloplibc](sloplibc/TESTING.md), [slopinit](slopinit/TESTING.md), [sloplogd](sloplogd/TESTING.md), [sloplog](sloplog/TESTING.md), [slopbox](slopbox/TESTING.md), [slopsh](slopsh/TESTING.md), [slopuser and slopauth](slopuser/TESTING.md), [slopcrypto](slopcrypto/TESTING.md), [sloptls](sloptls/TESTING.md), [slopnet](slopnet/TESTING.md), [spam](spam/TESTING.md), [slopfetch](slopfetch/TESTING.md), [slopgfx](slopgfx/TESTING.md), [slopcc](slopcc/TESTING.md), [rust-port](rust-port/TESTING.md), [stage10](stage10/TESTING.md), [stage10-firstboot](stage10-firstboot/TESTING.md), [stage10-install](stage10-install/TESTING.md), [stage6-journal-record](stage6-journal-record/TESTING.md), [stage6-crash-writer](stage6-crash-writer/TESTING.md).
 This section keeps the tests of shared tools and of whole images. Describe a new test in
 the file of the component it tests.
 
@@ -67,7 +67,7 @@ the file of the component it tests.
   dependency order; Stage 6 #4 adds `user`/`group` parsing, `getpwnam`/`getgrnam`
   resolution, passwd-derived home and shell, missing/duplicate/malformed account errors
   and the group-without-user rule),
-  `sloplog-test` (journal daemon/client on the host), `logfwd-test` (partial journal
+  `sloplogd-test` and `sloplog-test` (journal daemon and client on the host, each alone, D-273), `logfwd-test` (partial journal
   record drop count and per-service loss attribution), `slopinit-initramfs-test`
   (entries, modes, symlinks,
   `/dev/console`), `mkcpio-test` (the newc writer) and `initramfs-deps-test` (a `make -n`
@@ -77,7 +77,7 @@ the file of the component it tests.
   and `object-deps-test` (make's database and a dry run prove the
   Makefile reads the `.d` file of every C and assembly object, so a header change
   rebuilds it; 11 objects were once missing). Stage 6 #5b extends
-  `sloplog-test` with a second ingest writer that must not displace PID 1's connection. Stage 4 adds `slopbox-test`
+  `sloplogd-test` with a second ingest writer that must not displace PID 1's connection. Stage 4 adds `slopbox-test`
   (host success, usage and I/O-error checks, including immediate and deferred
   stdout failures against `/dev/full` with exactly one diagnostic), `slopbox-guard-test`
   (rm path guard, kept as a unit test so a regression cannot delete the host root),
@@ -95,12 +95,13 @@ the file of the component it tests.
   restarted journal and a new daemon pid (#163).
   `run-test-slopinit-nolog` boots an image without the
   `sloplogd` binary: a `logger` unit retries the missing binary, a `console = no`
-  oneshot exceeds its share of PID 1's 64 KiB journal queue. `sloplog-test`
+  oneshot exceeds its share of PID 1's 64 KiB journal queue. `journal-chain-test`
+  (`slopinit`'s forwarder, `sloplogd` and `sloplog` together on the host)
   sends a uid-1000 flood before and after 80 quiet root records through the
   forwarder, requiring all 80 in the journal and a loss note naming the noisy
   service in either order. The flood fixture limits each pressure flush to
   one byte during enqueue, then restores normal sends. `logfwd-test` checks
-  both orders with a fast reader too. `sloplog-test` also sends a single service's >16 KiB burst
+  both orders with a fast reader too. `journal-chain-test` also sends a single service's >16 KiB burst
   through `supervise_read` (200 lines) and `supervise_close_output` (400 lines)
   with a live daemon, requiring every line and no loss note. `logfwd-test` also
   checks one bounded connection attempt for an offline burst and one retry on an

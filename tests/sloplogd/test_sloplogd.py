@@ -1,28 +1,31 @@
 #!/usr/bin/env python3
-"""Host tests for the persistent sloplogd journal and sloplog (Stage 3 #5, Stage 6 #7)."""
+"""Host tests of sloplogd (Stage 3 #5, Stage 6 #7), which speak its protocol themselves.
+
+sloplog has its own suite, and scripts/tests/journal-chain-test.py in Slopinux/slopinux runs both with
+slopinit's side of the journal (D-273).
+
+Environment: BUILD, and optionally SLOPLOG_LOGD and SLOPLOG_RATELIMIT_TEST for other builds of the two
+programs and SLOPLOG_TEST_POLL_LIMIT.
+"""
 
 import os
 import re
 import resource
-import select
 import shutil
 import signal
 import socket
 import subprocess
 import sys
-import threading
 import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / "tests/sloplogd"))
 sys.dont_write_bytecode = True
-from messages import DATAGRAMS, QUERIES, RECORDS, REPLIES  # noqa: E402
+from messages import DATAGRAMS, QUERIES, RECORDS  # noqa: E402  (beside this file)
 
 BUILD = Path(os.environ.get("BUILD", ROOT / "build"))
 WORK = None
 LOGD = Path(os.environ.get("SLOPLOG_LOGD", str(BUILD / "bin" / "sloplogd")))
-LOG = BUILD / "bin" / "sloplog"
 JOURNAL_TEST = BUILD / "bin" / "journal-test"
 RATELIMIT_TEST = Path(os.environ.get("SLOPLOG_RATELIMIT_TEST",
                                      str(BUILD / "bin" / "ratelimit-test")))
@@ -36,7 +39,7 @@ def limit(name, default):
     not optimised (Stage 8 #14j, D-149)."""
     text = os.environ.get(name) or str(default)
     if not re.fullmatch(r"[1-9][0-9]*", text):
-        print(f"sloplog-test: {name}={text!r}: expected a positive integer", file=sys.stderr)
+        print(f"sloplogd-test: {name}={text!r}: expected a positive integer", file=sys.stderr)
         sys.exit(2)
     return int(text)
 
@@ -44,18 +47,16 @@ def limit(name, default):
 # Records reach the journal asynchronously: a check that needs one polls for it, up
 # to this many seconds, instead of sleeping a fixed time a loaded machine overruns.
 POLL_TIMEOUT = limit("SLOPLOG_TEST_POLL_LIMIT", 10)
-# One run of the sloplog client.
-QUERY_TIMEOUT = limit("SLOPLOG_TEST_QUERY_LIMIT", 5)
 
 
 def check(name, condition, detail=""):
     global failures, checks
     checks += 1
     if condition:
-        print(f"sloplog-test: PASS: {name}")
+        print(f"sloplogd-test: PASS: {name}")
     else:
         failures += 1
-        print(f"sloplog-test: FAIL: {name}{': ' + detail if detail else ''}",
+        print(f"sloplogd-test: FAIL: {name}{': ' + detail if detail else ''}",
               file=sys.stderr)
 
 
@@ -132,12 +133,6 @@ def devlog_send(ident, text, total_size=None):
     sock.connect(str(WORK / "dev.log"))
     sock.send(payload)
     sock.close()
-
-
-def query(*args):
-    result = subprocess.run([str(LOG), *args], env=env(), capture_output=True,
-                            timeout=QUERY_TIMEOUT)
-    return result
 
 
 class Entry:
@@ -226,8 +221,12 @@ def journal_state(*args):
         return [], None
 
 
+def payloads(*args):
+    return [entry.payload for entry in journal_state(*args)[0]]
+
+
 def has_payload(payload, *args):
-    return any(entry.payload == payload for entry in journal_state(*args)[0])
+    return payload in payloads(*args)
 
 
 def counter(name):
@@ -297,46 +296,17 @@ def fields_of(entry):
             entry.ident, entry.stream, entry.payload)
 
 
-def kept_replies():
-    """sloplog still understands every answer in tests/sloplogd/messages.py (D-266)."""
-    directory = WORK / "r"
-    directory.mkdir()
-    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as server:
-        server.bind(str(directory / "logq.sock"))
-        server.listen()
-        server.settimeout(QUERY_TIMEOUT)
-
-        def answer(reply):
-            connection, _ = server.accept()
-            with connection:
-                connection.settimeout(QUERY_TIMEOUT)
-                with connection.makefile("rb") as stream:
-                    stream.readline()
-                connection.sendall(reply)
-
-        for name, reply, output, errors in REPLIES:
-            thread = threading.Thread(target=answer, args=(reply,), daemon=True)
-            thread.start()
-            result = subprocess.run([str(LOG)], env=env() | {"SLOPLOG_SOCKET_DIR": str(directory),
-                                                             "TZ": "UTC0"},
-                                    capture_output=True, timeout=QUERY_TIMEOUT)
-            thread.join()
-            check(f"sloplog understands a kept reply, {name}",
-                  (result.returncode, result.stdout, result.stderr) == (0, output, errors),
-                  repr((result.returncode, result.stdout, result.stderr)))
-
-
 def main():
     global WORK, daemon
     # Unix socket paths are limited to 108 bytes. Keep the fixture under build/
     # and pass a short relative path to the daemon/client.
     os.chdir(ROOT)
     build_rel = os.path.relpath(BUILD, ROOT)
-    # One fixture per daemon binary, so make -j can run sloplog-test and
-    # sloplog-test-ubsan at once (#68).
+    # One fixture per daemon binary, so make -j can run sloplogd-test and
+    # sloplogd-test-ubsan at once (#68).
     WORK = Path(build_rel) / ("s" if LOGD.name == "sloplogd" else "s-" + LOGD.name)
     if len(str(WORK / "log.sock")) >= 108:
-        print(f"sloplog-test: FAIL: socket path too long: {WORK}", file=sys.stderr)
+        print(f"sloplogd-test: FAIL: socket path too long: {WORK}", file=sys.stderr)
         shutil.rmtree(WORK, ignore_errors=True)
         return 1
     shutil.rmtree(WORK, ignore_errors=True)
@@ -382,50 +352,7 @@ def main():
     finally:
         stop_logd(deep_logd)
 
-    # Exercise the actual PID 1 forwarder and journal, not just socket writes.
-    for order in ("flood-first", "quiet-first"):
-        logd = start_logd(overrides=env(journal=WORK / order))
-        try:
-            result = subprocess.run([BUILD / "bin/logfwd-test", order], env=env(),
-                                    capture_output=True, timeout=30)
-            check(f"{order}: queue drops counted and reported",
-                  result.returncode == 0 and wait_until(lambda: any(
-                      b"bytes dropped" in e.payload and b"noisy" in e.payload
-                      for e in raw_query("service=slopinit")[0])))
-            quiet, _ = raw_query("service=quiet")
-            check(f"{order}: quiet root records all reach the journal",
-                  [e.payload for e in quiet] == [f"quiet {i}\n".encode() for i in range(80)],
-                  f"received {len(quiet)} of 80")
-            check(f"{order}: flooding service still gets through",
-                  any(e.uid == 1000 for e in raw_query("service=noisy")[0]))
-        finally:
-            stop_logd(logd)
-
-    # A single service's burst larger than its 16 KiB share must still arrive
-    # completely while sloplogd is live: both the per-service and queue limits
-    # make one flush attempt before dropping.
-    for mode, count in (("supervise-read", 200), ("supervise-close", 400)):
-        logd = start_logd(overrides=env(journal=WORK / mode))
-        try:
-            result = subprocess.run([BUILD / "bin/logfwd-test", mode], env=env(),
-                                    capture_output=True, timeout=30)
-            check(f"{mode}: forwarder exits 0", result.returncode == 0,
-                  result.stderr.decode(errors="replace"))
-            wait_until(lambda: len(raw_query("service=svc")[0]) >= count)
-            entries, _ = raw_query("service=svc")
-            expected = [(f"line-{i:03d} " + "x" * 70 + "\n").encode()
-                        for i in range(count)]
-            check(f"{mode}: all {count} lines arrive",
-                  [entry.payload for entry in entries] == expected,
-                  f"received {len(entries)} of {count}")
-            notes = [entry.payload for entry in raw_query("service=slopinit")[0]
-                     if b"bytes dropped" in entry.payload]
-            check(f"{mode}: no loss note", not notes, repr(notes))
-        finally:
-            stop_logd(logd)
-
     kept_requests()
-    kept_replies()
 
     logd = start_logd()
     ingest_sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
@@ -437,20 +364,12 @@ def main():
         # One stream is ingested in order: the last record implies the others.
         wait_until(lambda: has_payload(b"alpha two\n", "service=alpha"))
 
-        result = query("-u", "alpha")
-        check("filter succeeds", result.returncode == 0, result.stderr.decode())
-        check("filter keeps alpha", b"alpha one" in result.stdout and
-              b"alpha two" in result.stdout, result.stdout.decode())
-        check("filter drops beta", b"beta one" not in result.stdout)
-
-        result = query("-n", "2")
-        check("tail succeeds", result.returncode == 0, result.stderr.decode())
-        check("tail keeps the last two", b"beta one" in result.stdout and
-              b"alpha two" in result.stdout and b"alpha one" not in result.stdout)
-
-        result = query()
-        check("all records", b"alpha one" in result.stdout and
-              b"beta one" in result.stdout and b"alpha two" in result.stdout)
+        check("the service filter keeps only that service",
+              payloads("service=alpha") == [b"alpha one\n", b"alpha two\n"], repr(payloads()))
+        check("tail keeps the last two", payloads("tail=2") == [b"beta one\n", b"alpha two\n"],
+              repr(payloads("tail=2")))
+        check("all records", payloads() == [b"alpha one\n", b"beta one\n", b"alpha two\n"],
+              repr(payloads()))
 
         # #58: a query client that disconnects before reading its whole answer must
         # not kill the daemon with SIGPIPE (it did: slopinit then logged "logger
@@ -489,10 +408,8 @@ def main():
         answered = daemon_answers()
         check("a query client that hangs up before reading does not kill sloplogd",
               answered and logd.poll() is None, f"exit status {logd.returncode}")
-        result = query("-u", "alpha")
         check("queries still work after a client hung up",
-              result.returncode == 0 and b"alpha two" in result.stdout,
-              result.stderr.decode())
+              has_payload(b"alpha two\n", "service=alpha"))
         entries, after = raw_query("service=bulk")
         check("a later query still gets the whole answer", len(entries) == 1000,
               str(len(entries)))
@@ -539,8 +456,7 @@ def main():
         bad.close()
         ingest(ingest_sock, "alpha", "after bad\n")
         wait_until(lambda: has_payload(b"after bad\n", "service=alpha"))
-        result = query("-u", "alpha")
-        check("logd survives a malformed record", b"after bad" in result.stdout)
+        check("logd survives a malformed record", has_payload(b"after bad\n", "service=alpha"))
 
         # A second root-only writer (login) must not displace PID 1's connection.
         second = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
@@ -550,44 +466,25 @@ def main():
         wait_until(lambda: has_payload(b"login failed\n", "service=login") and
                    has_payload(b"first still connected\n", "service=alpha"))
         second.close()
-        result = query()
-        check("a second ingest writer is accepted",
-              b"login failed" in result.stdout)
+        check("a second ingest writer is accepted", has_payload(b"login failed\n"))
         check("the first ingest writer stays connected",
-              b"first still connected" in result.stdout)
+              has_payload(b"first still connected\n"))
 
-        # Follow mode: start with no history, then inject a record.
-        follower = subprocess.Popen([str(LOG), "-f"], env=env(),
-                                    stdout=subprocess.PIPE,
-                                    stderr=subprocess.PIPE)
-        time.sleep(0.1)
+        # What sloplog -f asks: only what is newer than the last record it has printed.
+        last = raw_query()[0][-1].seq
+        check("no record is newer than the last one", payloads(f"after={last}") == [])
         ingest(ingest_sock, "gamma", "follow me\n")
-        line = b""
-        deadline = time.time() + POLL_TIMEOUT
-        while time.time() < deadline:
-            ready, _, _ = select.select([follower.stdout], [], [],
-                                        max(0.0, deadline - time.time()))
-            if not ready:
-                break
-            line = follower.stdout.readline()
-            if b"follow me" in line:
-                break
-        check("follow prints a new record", b"follow me" in line, repr(line))
-        follower.terminate()
-        try:
-            follower.wait(timeout=2)
-        except subprocess.TimeoutExpired:
-            follower.kill()
+        wait_until(lambda: has_payload(b"follow me\n"))
+        check("a new record is newer", payloads(f"after={last}") == [b"follow me\n"])
 
         # The journal is a disk store now: all 600 records must be queryable, and
         # the tail filter still returns only the last five.
         for i in range(600):
             ingest(ingest_sock, "ring", f"msg-{i}\n")
         wait_until(lambda: has_payload(b"msg-599\n", "service=ring"))
-        result = query("-u", "ring", "-n", "5")
-        check("ring tail succeeds", result.returncode == 0, result.stderr.decode())
-        for i in range(595, 600):
-            check(f"tail keeps msg-{i}", f"msg-{i}".encode() in result.stdout)
+        check("the tail of a service", payloads("service=ring", "tail=5")
+              == [f"msg-{i}\n".encode() for i in range(595, 600)],
+              repr(payloads("service=ring", "tail=5")))
         entries, _ = raw_query("service=ring")
         check("all 600 disk records are returned", len(entries) == 600,
               str(len(entries)))
@@ -623,13 +520,9 @@ def main():
                   sensor[0].gid == os.getgid(), str(sensor[0].gid))
         check("/dev/log ident is sanitized",
               any(entry.ident == "bad_ident_" for entry in entries))
-        result = query("-i", "sensor")
-        check("sloplog filters by /dev/log ident",
-              result.returncode == 0 and b"devlog payload" in result.stdout,
-              result.stdout.decode())
-        result = query("-u", "sensor")
-        check("a /dev/log ident is not a service filter",
-              result.returncode == 0 and b"devlog payload" not in result.stdout)
+        check("the ident filter finds /dev/log records",
+              payloads("ident=sensor") == [b"devlog payload"], repr(payloads("ident=sensor")))
+        check("a /dev/log ident is not a service filter", payloads("service=sensor") == [])
         spoof_entries, _ = raw_query("service=spoofme")
         check("a /dev/log ident is never a managed service name",
               len(spoof_entries) == 1 and spoof_entries[0].payload ==
@@ -638,24 +531,14 @@ def main():
               counters is not None and counters["spoofed"] >= 1,
               str(counters))
 
-        # Hostile messages stay intact on disk, but cannot control the terminal or
-        # impersonate a new record in the human-readable client output.
+        # Hostile messages stay intact on disk. That they cannot control the terminal is
+        # sloplog's work.
         hostile = "CONTROL:\x1b[31mred\x1b[0m\r\b\x7f\\x1b\té\nFORGED\n"
         devlog_send("escapecheck", hostile)
         wait_until(lambda: has_payload(hostile.encode(), "ident=escapecheck"))
         entries, _ = raw_query("ident=escapecheck")
         check("escaping preserves the original journal payload",
               len(entries) == 1 and entries[0].payload == hostile.encode())
-        result = query("-i", "escapecheck")
-        escaped = (b"CONTROL:\\x1b[31mred\\x1b[0m\\x0d\\x08\\x7f"
-                   b"\\\\x1b\t\\xc3\\xa9\n    FORGED\n")
-        check("sloplog escapes controls, non-ASCII and literal backslashes",
-              result.returncode == 0 and escaped in result.stdout and
-              b"\x1b" not in result.stdout and b"\r" not in result.stdout)
-        check("embedded newlines cannot start an unindented forged record",
-              b"\n    FORGED\n" in result.stdout and
-              b"\nFORGED" not in result.stdout and
-              not result.stdout.endswith(b"\n\n"))
 
         # Oversized datagrams are rejected and counted.
         devlog_send("big", "x" * 5000)
@@ -699,11 +582,6 @@ def main():
         check("records from refused ingest connections are not stored",
               not refused_entries,
               str([(entry.service, entry.payload) for entry in refused_entries]))
-        result = query("-u", "alpha")
-        check("sloplog reports refused ingest connections",
-              result.returncode == 0 and
-              b"ingest connection(s) refused" in result.stderr,
-              result.stderr.decode())
 
         # Freeing one slot and accepting a new client ends the burst: the next
         # refusal is a new burst and logs another line.
@@ -746,10 +624,9 @@ def main():
         entries, _ = raw_query("service=alpha")
         check("the journal appends after a truncated tail",
               any(entry.payload == b"after restart\n" for entry in entries))
-        result = query("-u", "ring", "-n", "2")
         check("rotated/previous records survive a restart",
-              b"msg-598" in result.stdout and b"msg-599" in result.stdout,
-              result.stdout.decode()[-500:])
+              payloads("service=ring", "tail=2") == [b"msg-598\n", b"msg-599\n"],
+              repr(payloads("service=ring", "tail=2")))
 
         # Two files in each ring. Untrusted traffic must rotate independently.
         ingest_sock.close()
@@ -762,10 +639,8 @@ def main():
             ingest(ingest_sock, "rotatecfg", f"{i}:" + "z" * 1500 + "\n")
         wait_until(lambda: any(entry.payload.startswith(b"9:") for entry in
                                journal_state("service=rotatecfg")[0]))
-        result = query("-u", "rotatecfg", "-n", "1")
         check("configured rotation keeps new records",
-              result.returncode == 0 and b"9:" in result.stdout,
-              result.stdout.decode()[-300:])
+              any(payload.startswith(b"9:") for payload in payloads("service=rotatecfg", "tail=1")))
         check("configured rotation keeps journal.log.1",
               (WORK / "journal-config" / "journal.log.1").exists())
         check("configured rotation keeps only keep_files files",
@@ -862,8 +737,6 @@ def main():
         finally:
             managed_sock.close()
         entries, managed_counters = raw_query("service=managedflood")
-        check("managed sender visible in sloplog",
-              f"uid={managed_uid} gid={managed_gid}".encode() in query("-u", "managedflood", "-n", "1").stdout)
         check("a non-root managed identity is rate-limited",
               1 <= len(entries) <= 5, str(len(entries)))
         check("a managed record carries its unit uid/gid, not the daemon's",
@@ -877,8 +750,7 @@ def main():
               managed_counters["rate_limited"] - before_rate >= 10,
               f"before={before_rate} after={managed_counters}")
 
-        # A root unit with a non-root group is stored with that gid; sloplog must
-        # show the identity even though the uid is 0.
+        # A root unit with a non-root group is stored with that gid.
         root_group_sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         root_group_sock.connect(str(WORK / "log.sock"))
         try:
@@ -887,9 +759,10 @@ def main():
             wait_until(lambda: journal_state("service=managedrootgroup")[0])
         finally:
             root_group_sock.close()
-        check("a root managed sender with a non-root gid is visible in sloplog",
-              f"uid=0 gid={managed_gid}".encode() in
-              query("-u", "managedrootgroup", "-n", "1").stdout)
+        entries, _ = raw_query("service=managedrootgroup")
+        check("a root managed sender keeps its non-root gid",
+              [(entry.uid, entry.gid) for entry in entries] == [(0, managed_gid)],
+              str([(entry.uid, entry.gid) for entry in entries]))
 
         # A write failure (file-size limit standing in for a full disk) is counted
         # and the daemon keeps serving. The unit suite injects ENOSPC and EIO too.
@@ -932,9 +805,6 @@ def main():
               logd.returncode in (0, -signal.SIGTERM),
               f"returncode={logd.returncode}")
 
-        # A query with no listener must fail cleanly after the daemon stops.
-        result = query()
-        check("query without logd fails", result.returncode == 1)
         logd = None
     finally:
         if 'ingest_sock' in locals():
@@ -945,18 +815,18 @@ def main():
 
     reports = BUILD / "reports"
     reports.mkdir(parents=True, exist_ok=True)
-    report = reports / f"sloplog-{time.strftime('%Y%m%dT%H%M%SZ', time.gmtime())}-{os.getpid()}.txt"
+    report = reports / f"sloplogd-{time.strftime('%Y%m%dT%H%M%SZ', time.gmtime())}-{os.getpid()}.txt"
     report.write_text(
-        "test: sloplogd and sloplog host tests\n"
+        "test: sloplogd host tests\n"
         f"when: {time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())}\n"
         f"checks: {checks}\n"
         f"result: {'FAIL' if failures else 'PASS'}\n"
     )
     if failures:
-        print(f"sloplog-test: FAIL ({failures} of {checks} checks); report: {report}",
+        print(f"sloplogd-test: FAIL ({failures} of {checks} checks); report: {report}",
               file=sys.stderr)
         return 1
-    print(f"sloplog-test: PASS ({checks} checks); report: {report}")
+    print(f"sloplogd-test: PASS ({checks} checks); report: {report}")
     return 0
 
 
@@ -964,5 +834,5 @@ if __name__ == "__main__":
     try:
         sys.exit(main())
     except Exception as exc:  # keep the harness output useful
-        print(f"sloplog-test: FAIL: {exc}", file=sys.stderr)
+        print(f"sloplogd-test: FAIL: {exc}", file=sys.stderr)
         sys.exit(1)

@@ -1,0 +1,21 @@
+# The sloplogd package and its recipe. release.py fills in the version and the SHA-256 of
+# the source archive.
+[package]
+name = "sloplogd"
+version = "@VERSION@"
+description = "Log daemon that writes the journal"
+license = "MIT"
+maintainer = "Slopinux"
+architecture = ["x86_64"]
+
+[dependencies]
+runtime = []
+build = ["slopcc"]
+optional = []
+
+[source]
+file = "sloplogd-@VERSION@.tar.gz"
+sha256 = "@SHA256@"
+
+[build]
+script = "./build.sh"

@@ -78,12 +78,12 @@ one and mark the old one `Superseded by D-NNN`.
 | D-050 | Per-service users in slopinit units | [slopinit](slopinit/DECISIONS.md) |
 | D-051 | slopuser multi-file rollback and account-ID uniqueness | [slopuser](slopuser/DECISIONS.md) |
 | D-052 | Service readiness, reload reconciliation and required-unit failure policy | [slopinit](slopinit/DECISIONS.md) |
-| D-053 | Persistent journal format, `/dev/log` credentials and rate limiting | [sloplog](sloplog/DECISIONS.md) |
+| D-053 | Persistent journal format, `/dev/log` credentials and rate limiting | [sloplogd](sloplogd/DECISIONS.md) |
 | D-054 | The real Stage 6 root image and the two-boot integration suite | project (this file) |
 | D-055 | The first ioctl wrapper takes a pointer argument | [sloplibc](sloplibc/DECISIONS.md) |
 | D-056 | UBSan trap builds for every Stage 6 runtime component | project (this file) |
 | D-057 | Setuid `passwd` security review (self-review only) | [slopuser](slopuser/DECISIONS.md) |
-| D-058 | A deterministic journal-record fuzz suite | [sloplog](sloplog/DECISIONS.md) |
+| D-058 | A deterministic journal-record fuzz suite | [sloplogd](sloplogd/DECISIONS.md) |
 | D-059 | The `passwd` review record: attribution and the standard-descriptor defect | [slopuser](slopuser/DECISIONS.md) |
 | D-060 | PBKDF2 precomputes the HMAC key state; slopcrypto wipes secrets | [slopcrypto](slopcrypto/DECISIONS.md) |
 | D-061 | A shutdown request interrupts a start wait; `ready_timeout` must be at least 1 s | [slopinit](slopinit/DECISIONS.md) |
@@ -103,7 +103,7 @@ one and mark the old one `Superseded by D-NNN`.
 | D-075 | A user-database lookup that finds nothing leaves errno alone (POSIX) | [sloplibc](sloplibc/DECISIONS.md) |
 | D-076 | Trusted reads of passwd, group and shadow for privileged processes | [sloplibc](sloplibc/DECISIONS.md) |
 | D-077 | The account database writer validates; FILE:LINE diagnostics; the `slop.rescue` boot | [slopuser](slopuser/DECISIONS.md) |
-| D-078 | `/dev/log` rate-limit table: reclaim refilled slots, then evict the least recently used uid | [sloplog](sloplog/DECISIONS.md) |
+| D-078 | `/dev/log` rate-limit table: reclaim refilled slots, then evict the least recently used uid | [sloplogd](sloplogd/DECISIONS.md) |
 | D-079 | Required-unit depth limit and shared request writes in slopctl/sloplog | [slopinit](slopinit/DECISIONS.md) |
 | D-080 | The real root image has the ext4 journal; an unclean power-off is tested | project (this file) |
 | D-081 | QEMU uses KVM when usable; suite deadlines come from measurements | project (this file) |
@@ -166,7 +166,7 @@ one and mark the old one `Superseded by D-NNN`.
 | D-144 | slopcc's variadic functions, structures by value, the rest of the ABI, `__int128`, builtins and `__asm__` (Stage 8 #14f) | [slopcc](slopcc/DECISIONS.md) |
 | D-145 | sloplibc and libc-test built by slopcc, slopas, sloparc and slopld alone (Stage 8 #14i) | [slopcc](slopcc/DECISIONS.md) |
 | D-146 | `spam build` and `spam package` accept the `spam key generate` key file | [spam](spam/DECISIONS.md) |
-| D-147 | sloplogd creates missing journal parents 0755 and keeps the journal directory 0700 | [sloplog](sloplog/DECISIONS.md) |
+| D-147 | sloplogd creates missing journal parents 0755 and keeps the journal directory 0700 | [sloplogd](sloplogd/DECISIONS.md) |
 | D-148 | slopfetch: an original system-information tool | [slopfetch](slopfetch/DECISIONS.md) |
 | D-149 | Every other C component and the components' C test programs built by slopcc's tools (Stage 8 #14j) | [slopcc](slopcc/DECISIONS.md) |
 | D-150 | slopcc's trap-on-undefined-behaviour instrumentation (Stage 8 #14k) | [slopcc](slopcc/DECISIONS.md) |
@@ -241,7 +241,7 @@ one and mark the old one `Superseded by D-NNN`.
 | D-220 | Assembly macro separation across empty arguments | [slopcc](slopcc/DECISIONS.md) |
 | D-221 | Preserve aggregate values across operand evaluation | [slopcc](slopcc/DECISIONS.md) |
 | D-222 | Password renewal before shell access | [slopuser](slopuser/DECISIONS.md) |
-| D-223 | Separate trusted and untrusted journal retention rings | [sloplog](sloplog/DECISIONS.md) |
+| D-223 | Separate trusted and untrusted journal retention rings | [sloplogd](sloplogd/DECISIONS.md) |
 | D-224 | Symlink-safe cp targets and descriptor-anchored rm recursion | [slopbox](slopbox/DECISIONS.md) |
 | D-225 | Non-blocking readiness peer processing in PID 1 | [slopinit](slopinit/DECISIONS.md) |
 | D-226 | Check model credits on incoming PR commits | project (this file) |
@@ -291,6 +291,7 @@ one and mark the old one `Superseded by D-NNN`.
 | D-270 | What `slopauth` holds and what its header shows (details of D-266) | project (this file) |
 | D-271 | The packages `slopinit` and `sloplog` are divided, `slopuser` is not (amends D-245, D-258, D-266) | project (this file) |
 | D-272 | A component's repository pins the header of another program (amends D-254, D-269) | project (this file) |
+| D-273 | The journal's tests divide by program, and a chain test stays here (amends D-269, D-271) | project (this file) |
 | D-275 | ZBager signs the base packages for `core`; binaries first, recipes later (amends D-266) | project (this file) |
 
 ---
@@ -3499,7 +3500,8 @@ one and mark the old one `Superseded by D-NNN`.
      profile it is refused beside the old `slopcc`, which has these files itself.
   3. New releases of every recipe that names `/deps/slopcc/lib` or `/deps/slopcc/include`
      (`slophello`, `slopfetch`, `slopbox`, `slopsh`, `slopgfx`, `slopnet`,
-     `stage10-firstboot`, `stage10-install`, `stage6-journal-record`, `stage6-crash-writer`):
+     `stage10-firstboot`, `stage10-install`, `stage6-journal-record`, `stage6-crash-writer`,
+     `sloplogd`, `sloplog`):
      `build = ["slopcc", "sloplibc"]` and `/deps/sloplibc/...`, the paths and the dependency in
      one change, not before `sloplibc` is in the channel. They work with the old and the new
      `slopcc`. `split-test.py` then has to run each recipe with a `slopcc` that has only `bin/` and
@@ -3927,6 +3929,37 @@ one and mark the old one `Superseded by D-NNN`.
   - The headers in the SDK would make every change of a protocol a new SDK (D-269).
 - **Limits:** a header that includes another file cannot be pinned this way. Neither of the two does
   (D-269).
+
+## D-273 — The journal's tests divide by program, and a chain test stays here (amends D-269, D-271)
+
+- **Date:** 2026-12-26 · **Status:** the owner ZBager approved preparing the repositories of `sloplogd`,
+  `sloplog`, `slopinit` and `slopctl`; how the tests divide is proposed for review.
+- **Problem:** `scripts/tests/sloplog-test.py` started three programs: `slopinit`'s forwarder in
+  `logfwd-test`, `sloplogd` and `sloplog`. After the move they are in three repositories, and none of
+  them can run it.
+- **Choice:**
+  1. `tests/sloplogd/test_sloplogd.py` has the daemon alone and speaks the protocol itself. It goes with
+     `sloplogd`.
+  2. `tests/sloplog/test_sloplog.py` has the client alone, with a socket of the test in the place of the
+     daemon's. It goes with `sloplog`, and so do the kept answers of the daemon (D-266), which only the
+     client must understand.
+  3. `scripts/tests/journal-chain-test.py` stays here and runs the three together: the records that must
+     not be lost in `slopinit`'s queue, and what `sloplog` shows of real records. After the move it takes
+     the pinned packages. `logfwd-test` is in none, so it is then built from `slopinit`'s source at the
+     pinned release.
+  4. `sloplogd`'s repository runs two of the three fuzz builds. `journal-fuzz-debug` needs `sloplibc` with
+     the debug allocator, which the SDK does not have. It keeps running here. Before step 9 of
+     `sloplogd`'s move removes its source here, an SDK must have that library.
+  5. The documents divide too: `docs/sloplogd/` has what `docs/sloplog/` said about the daemon, with all
+     decisions, and `docs/sloplog/` is about the client only.
+- **Alternatives:**
+  - The whole suite only here: then a change in `sloplogd`'s repository is tested first when its
+    package is pinned here.
+  - The other programs as pinned packages in each repository: `sloplogd` would need `sloplog`'s
+    package for its tests, and `sloplog` needs `sloplogd`'s header. Neither could be released first.
+  - The debug library in SDK 2: that changes an SDK which nine repositories are about to use.
+- **Limits:** a stand-in is only as good as the answers it was given. That the two real programs
+  understand each other is shown by the chain test and by the boot tests, not by the client's suite.
 
 ## D-275 — ZBager signs the base packages for `core`; binaries first, recipes later (amends D-266)
 

@@ -1,4 +1,4 @@
-# sloplog decisions
+# sloplogd decisions
 
 ## D-223 — Separate trusted and untrusted journal retention rings
 
