@@ -422,6 +422,9 @@ the file of the component it tests.
   `spam` has none either, and gets the source of `sloptls` as such an archive, made here. That
   archive must be refused when it is changed, and the unpacked source when its lock is newer or
   changed, or when a file in it was edited or added.
+  `stage6-journal-record` pins the header of `sloplogd` (D-272): one that was edited, whose pin
+  changed, that another file lies beside or that arrives with other bytes must be refused, and another
+  one with its own pin must make the program again.
   `spam`'s suite must also fail with an archive that lacks one of the files in `sloptls/testing/`.
   slopcc's release must have the files of `make slopcc-packages`, and its recipe, run with the
   starting package, must give the `slopcc` package byte for byte (D-255).

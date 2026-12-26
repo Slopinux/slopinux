@@ -771,7 +771,8 @@ what the SDK does not cover.
 
 A component's own repository pins the archive in `sdk.lock` and calls the reusable workflow
 `.github/workflows/component.yml`, which runs `make check`, `make run-tests` and `make
-release` there (D-242). A `NAME.lock` pins the source of a library the same way (D-254).
+release` there (D-242). A `NAME.lock` pins the source of a library the same way (D-254), and a
+`NAME.header` the header `NAME/include/NAME.h` of another program at the tag of its release (D-272).
 These targets are the same for all components, in the SDK's
 `component.mk`; the repository's `settings.mk` has what differs (D-249), and for `slopcc` a
 `release` of its own and the suites that need a checkout of this repository (D-255).
