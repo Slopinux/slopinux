@@ -529,7 +529,8 @@ as [3C](#phase-3--tools-for-separate-projects-and-pilots) describes it for `slop
 written yet.
 
 `slopcc` has two packages, `slopcc` and `slopcc-bootstrap`, in two directories of the release
-(D-255), until the second one is dropped (D-266). In step 6 sign the starting package only when its
+(D-255), until the second one is dropped (D-266). Only `scripts/make-slopcc-packages.py` says which
+version `make release` gives `slopcc`; nothing given to make changes it. In step 6 sign the starting package only when its
 version is new. After step 3, a commit
 of `main` here must be in `slopinux.commit` too; the script puts `COMMIT` there.
 
