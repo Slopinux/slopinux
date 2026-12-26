@@ -42,8 +42,6 @@ TARGETS = [
     "login-initramfs",
     "login-survivor-initramfs",
     "vga-login-initramfs",
-    "slopnet-initramfs",
-    "slopnet-dhcp-initramfs",
     "vga-initramfs",
     "gfx-initramfs",
     "{build}/run-initramfs.cpio",

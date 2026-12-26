@@ -824,7 +824,7 @@ Targets, created as the stages need them:
 | `make slopgfx` / `slopgfx-ubsan` / `slopgfx-test-run` / `slopgfx-program-test` | Build/audit the framebuffer tool and its UBSan build; run the host colour/fill/clip/font/text tests; run the program itself without a display | display |
 | `make run-test-gfx` | Boot the framebuffer image headlessly: `/dev/fb0` + `/dev/dri/card0`, `slopgfx info`, red screenshot, the centered PPM fixture's pixels, a centered text screenshot and clean poweroff | display (D-126–D-128) |
 | `make run-login` / `run-test-login` | Boot the login image interactively / drive the serial login, logout, failure, lock, journal and `passwd` checks | 6 |
-| `make slopnet` / `slopnet-test` / `slopnet-parser-test` / `slopnet-unit` / `slopnet-fuzz` | Build/audit slopnet; run its host suite; build the UBSan trap netlink/DHCP parser test and run its hand-made cases or 12,000 generated inputs per parser (all run by `make check`) | 9 |
+| `make slopnet` / `slopnet-test` / `slopnet-parser-test` / `slopnet-unit` / `slopnet-fuzz` / `slopnet-initramfs-test` | Build/audit slopnet; run its host suite; build the UBSan trap netlink/DHCP parser test and run its hand-made cases or 12,000 generated inputs per parser; check what the builder of its two network images packs and refuses (all run by `make check`) | 9 |
 | `make resolv-test` / `resolv-unit` / `resolv-fuzz` / `resolv-host-test` | Build/audit the UBSan trap test of sloplibc's resolver (`slopresolv.h`); run its DNS and API cases, 12,000 generated DNS replies, and the lookup/TCP connect suite against a scripted DNS server on loopback (all run by `make check`, D-074) | 9 |
 | `make logfwd-test-run` / `mkcpio-test` / `run-qemu-test` / `console-image-test` | Host tests for the journal forwarder, the newc writer, the QEMU runner and the image each console suite boots (part of `make check`) | 3 |
 | `make slopsh-initramfs` | Assemble the interactive image: journal plus a `console = interactive` slopsh unit | 5 |
@@ -835,7 +835,7 @@ Targets, created as the stages need them:
 | `make run-test-libc-ubsan` | Boot the UBSan trap build of the test suite as `/init` in QEMU | 2 |
 | `make run-test-slopinit` / `-reboot` / `-sigterm` / `-sigint` / `-nolog` | Boot slopinit and check service, notify readiness, reload, required-unit failure, `enable --now`, journal, poweroff/reboot, signal and no-journal paths | 3, 6 |
 | `make run-test-slopsh` | Drive the `run-slopsh` image over the serial console: prompt, commands, Ctrl-C, trap, job control, `slopctl poweroff` | 5 |
-| `make slopnet-initramfs` / `slopnet-dhcp-initramfs` | Assemble the network test images: the slopinit image plus slopnet, the virtio network modules of the booting kernel (D-071) and a static or `method = dhcp` configuration | 9 |
+| `make slopnet-initramfs` / `slopnet-dhcp-initramfs` | Assemble the network test images: the SDK's test image plus slopnet and its units (slopnet-001), the virtio network modules of the booting kernel (D-071) and a static or `method = dhcp` configuration | 9 |
 | `make run-test-slopnet` / `run-test-slopnet-dhcp` | Boot a network image with a virtio card on QEMU user networking; check addresses, routes, ping, TCP to a host server, DNS and `/etc/hosts` (static), or the DHCP lease and the same checks | 9 |
 | `make run-tests` | Run every QEMU suite; fails if any suite fails | 2 |
 | `make stage6-disk-test` / `stage6-disk-image` / `run-test-stage6-disk` | Build/audit the ext4 persistence probe, build its image and boot it twice | 6 |

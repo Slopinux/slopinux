@@ -273,8 +273,8 @@ the file of the component it tests.
   `build/rust-native-toolchain/`, including the distinction between old R6
   inputs and ordinary `build/r6/obj` files (ARCHITECTURE.md §4.1).
 - `make hostcaps-test` (part of `make check`) — unit tests of
-  `scripts/tests/hostcaps.py`, the guard for host cases that expect `EPERM` from the
-  kernel (`slopnet-test`'s permission checks, `slopbox-test`'s `insmod` check). It
+  `scripts/hostcaps.py`, which is also in the SDK, the guard for host cases that expect
+  `EPERM` from the kernel (`slopnet-test`'s permission checks, `slopbox-test`'s `insmod` check). It
   reads `CapEff` and `CapAmb` from `/proc/self/status`. The tests feed it made-up
   status texts: each of the 64 bits alone in either set, the other sets, root, and
   missing, repeated or malformed fields, which count as "held" so that an unknown
@@ -459,27 +459,26 @@ the file of the component it tests.
   (D-255). The test breaks each of these rules in copies of the three files and must notice it.
   The workflows themselves run only on GitHub.
 - `make release-test` (part of `check`) — `scripts/release.py` in copies of a repository of
-  `slophello`, with the recipe files in `tests/release/slophello/` (D-241). The inputs made
-  in two directories, with other modes, times and umask, must be the same and have exactly
-  the expected files, modes and manifest. Then a trial release: signed, published,
-  installed, updated and rolled back. SPAM runs behind a script that notes every key: each
-  must be one of the trial's own, mode 0600 in a directory with mode 0700, and none may be
-  left, also after SIGTERM. The test requires a clear refusal of wrong versions,
-  placeholders, manifests, sources, programs, names and output directories, of changed
-  inputs, and when SPAM signs differently the second time, fails to publish, returns another
-  recipe, does not update, or installs other files or modes. The source archive of a library
-  must unpack to one directory and have the same bytes when it is made again (D-254). A
-  library's package is tried with a stand-in made from `sloplibc`'s headers, `start.o` and
-  `libsloplibc.a` (D-261): an update adds, changes and removes headers, and one that is left,
-  missing or old after the update or the rollback must be noticed. Two files at one place, a place
-  outside, a missing file, a program that is not executable,
-  prepared files or directories with other modes and a manifest that promises a missing recipe
-  must be refused. `make release` runs in the stand-in with the real `component.mk`, with
-  and without `RELEASE_PACKAGE`, and refuses another `BUILD` whose library differs from that in
-  `build/`. About 40 s. As root it
-  runs `release.py` as user 65534, because `spam package` refuses root. It does not build
-  the recipe: `run-test-slopcc-package` builds `slophello` with `slopcc` in the sandbox,
-  from the recipe in `spam/recipes/`.
+  `slophello`, with the recipe files in `tests/release/slophello/` (D-241). The inputs made in
+  two directories, with other modes, times and umask, must be the same and have exactly the
+  expected files, modes and manifest. Then a trial release: signed, published, installed, updated
+  and rolled back. SPAM runs behind a script that notes every key: each must be one of the
+  trial's own, mode 0600 in a directory with mode 0700, and none may be left, also after SIGTERM.
+  The test requires a clear refusal of wrong versions, placeholders, manifests, sources,
+  programs, names and output directories, of changed inputs, and when SPAM signs differently the
+  second time, fails to publish, returns another recipe, does not update, or installs other files
+  or modes. The source archive of a library must unpack to one directory and have the same bytes
+  when it is made again (D-254). A library's package is tried with a stand-in made from
+  `sloplibc`'s headers, `start.o` and `libsloplibc.a` (D-261): an update adds, changes and
+  removes headers, and one that is left, missing or old after the update or the rollback must be
+  noticed. Two files at one place, a place outside, a missing file, a program that is not
+  executable, prepared files or directories with other modes and a manifest that promises a
+  missing recipe must be refused. `make release` runs in the stand-in with the real
+  `component.mk`, with and without `RELEASE_PACKAGE`, and refuses another `BUILD` whose library
+  differs from that in `build/`. About 40 s. As root it runs `release.py` as user 65534, because `spam package` refuses root. It does not build the recipe:
+  `run-test-slopcc-package` builds `slophello` with `slopcc` in the sandbox, from the recipe in
+  `spam/recipes/`. The recipes of the components here must ask for exactly the packages they use,
+  and step 3 of D-261 must name each one that takes the C library from `slopcc`'s package.
 - `make stage6-journal-test` (part of `check`) replays a delayed logger and
   a failed write with stale console echo. Both Stage 6 suites retry missing
   or refused connections for up to 30 seconds within the boot deadline.
@@ -911,7 +910,7 @@ The ordinary-user jobs run as on a developer host: root-only checks report SKIP.
 root job runs those root-only branches (D-087) and in turn reports SKIP for the checks
 that only hold for an ordinary user (a mode-0 file is readable by root; the cases that
 expect the kernel to refuse a network or module change are never tried as root,
-`scripts/tests/hostcaps.py`). It is safe only because the container is thrown away:
+`scripts/hostcaps.py`). It is safe only because the container is thrown away:
 do not run `make check` as root on a developer host (AGENTS.md §7). `make run-tests`
 is not repeated as root because the QEMU suites already run as root inside the guest.
 In `make run-tests` and `make run-tests-media`, a boot fails instead of falling back to

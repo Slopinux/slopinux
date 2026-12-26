@@ -1,0 +1,17 @@
+# What goes from Slopinux/slopinux to slopnet's own repository: split-component.py describes
+# the first three keys and split-test.py the others.
+moves = [
+    # The units of the two network test images.
+    "config/slop/services-net",
+    "config/slop/services-net-dhcp",
+    "docs/slopnet",
+    "scripts/make-slopnet-initramfs.py",
+    "scripts/tests/slopnet-qemu-test.py",
+    "slopnet",
+    "tests/slopnet",
+]
+copies = ["LICENSE"]
+# The network of the image that `make run` boots.
+stays = ["config/slop/run/etc/slop/slopnet"]
+suites = ["slopnet-unit", "slopnet-initramfs-test", "ubsan-check"]
+recipe-suite = "slopnet-test"

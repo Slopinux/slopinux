@@ -326,3 +326,35 @@ decision file; the rules and the index of all decisions are in
     checks; `slopnet` and `slopnet-parser-test` passed the ELF audit;
     `make -j4 decisions-check decisions-check-test` PASS (9 checks); `make -j4
     analyze` PASS (257 C sources, 30 Rust crates).
+
+## slopnet-001 — The network test images are the SDK's test image with slopnet's units
+
+- **Date:** 2026-12-23 · **Status:** the owner approved the step
+  ([DECENTRALIZATION.md](../DECENTRALIZATION.md), phase 4, D-258); the details are proposed for
+  review.
+- **Problem:** `run-test-slopnet` and `run-test-slopnet-dhcp` are the only tests of slopnet on a
+  real interface. Their images were made by `make-slopinit-initramfs.sh`, which needs eleven
+  programs of five other components. slopnet's own repository has none of them.
+- **Choice:**
+  1. `scripts/make-slopnet-initramfs.py` takes the SDK's test image (`slopinit`, `slopctl`,
+     `sloplogd`, `slopsh`, `slopbox`), and puts slopnet, its units, the guest scripts and the
+     network modules into it. The same rule makes the images here and in the new repository, so
+     both suites move, with all their checks. The units and both guest accounts move too.
+  2. The program that decides whether a host test may expect a refusal is now
+     `scripts/hostcaps.py` and in the SDK, for `slopbox` and `slopnet`. Rules pass its path as
+     `HOSTCAPS`. Its test stays in Slopinux/slopinux. `slopbox-test` fails if the program is
+     missing; before, that skipped the `insmod` case.
+  3. `tests/slopnet/boot.sl` has what root can do to `lo`, and the refusals. It needs no card.
+  4. The first release is 0.1.0, and that number is only in `settings.mk`.
+- **Alternatives:** leaving both suites in Slopinux/slopinux would mean that a change of slopnet
+  is tested on a network only after its release. Adding the other programs to the SDK would give
+  every component programs that only this image has, and does not use. A second image rule in
+  `settings.mk`, as `spam` has for its modules, could become different from the one here.
+- **Limits:**
+  - The images no longer hold `getty`, `login`, `passwd`, `sloplog` and slopinit's test programs.
+    No check used them. `run-test-slopnet-slopcc` still boots an image of
+    `make-slopinit-initramfs.sh`.
+  - In the new repository `slopinit`, `slopsh` and `slopbox` are those of the pinned SDK.
+  - `make run-tests` there needs the modules of `KERNEL`, as it does here (D-071).
+  - The rule for the network modules is also used by other images here. It moves to the top
+    `Makefile` when `slopnet/` is removed.

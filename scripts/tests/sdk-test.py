@@ -34,8 +34,9 @@ WORK = BUILD / "test" / "sdk"
 # What the SDK must have beside the headers and the Rust crate, and the modes.
 SDK_FILES = {
     **dict.fromkeys(("bin/spam", "build-step.sh", "elf-audit.py", "run-qemu.sh", "qemu-accel.sh",
-                     "kernel-version.py", "make-initramfs.sh", "mkcpio.py", "release.py", "analyze.sh",
-                     "ubsan-check.sh", "slopcc-build.py", "slopcc-record.sh"), 0o755),
+                     "kernel-version.py", "make-initramfs.sh", "mkcpio.py", "release.py",
+                     "analyze.sh", "ubsan-check.sh", "hostcaps.py", "slopcc-build.py",
+                     "slopcc-record.sh"), 0o755),
     **dict.fromkeys(("VERSION", "SHA256SUMS", "sdk.mk", "component.mk", "toolchain.mk",
                      "kernel-module.py", "dnsserver.py", "slopcrypto/include/slopcrypto.h",
                      "image/base.cpio",
@@ -52,6 +53,7 @@ COMPONENTS = {
                                 "lib/libsloplibc.rlib"]),
     "slopbox": (["slopbox"], ["bin/slopbox"]),
     "slopsh": (["slopsh"], ["bin/slopsh"]),
+    "slopnet": (["slopnet"], ["bin/slopnet"]),
     "slopgfx": (["slopgfx"], ["bin/slopgfx"]),
     "slopcc": (["slopcc"], [f"bin/{t}" for t in SLOPCC_TOOLS]),
     "sloptls": (["sloptls"], ["lib/libsloptls.rlib"]),
@@ -64,6 +66,7 @@ TESTS = {
                                     "slopbox-ps-race-test", "slopbox-find-race-test"]),
     "slopsh": (["tests/slopsh"], ["slopsh-ubsan", "slopsh-fault-test-ubsan",
                                   "slopsh-fault-test"]),
+    "slopnet": (["tests/slopnet"], ["slopnet-parser-test"]),
     "slopgfx": (["tests/slopgfx"], ["slopgfx-ubsan", "slopgfx-test-ubsan", "slopgfx-test"]),
     "slopcc": (["tests/slopcc"], ["slopcc-ubsan", "slopas-ubsan", "slopld-ubsan",
                                   "sloparc-ubsan", "cc-ubsan", "slopcc-pp-fuzz",

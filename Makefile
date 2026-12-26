@@ -113,6 +113,7 @@ SDK_TEST_FILES      = $(SLOPLIBC_UBSAN_LIB) $(SLOPCRYPTO_UBSAN_LIB) $(SLOPCRYPTO
 # The test programs that sdk-test.py compares.
 SDK_TEST_PROGRAMS  := slopbox-ubsan slopbox-guard-test slopbox-ps-race-test \
     slopbox-find-race-test slopsh-ubsan slopsh-fault-test-ubsan slopsh-fault-test \
+    slopnet-parser-test \
     slopgfx-ubsan slopgfx-test-ubsan slopgfx-test slopcc-ubsan slopas-ubsan slopld-ubsan \
     sloparc-ubsan cc-ubsan slopcc-pp-fuzz slopcc-parse-fuzz slopcc-sema-fuzz slopas-fuzz \
     slopld-fuzz sloptls-test-ubsan sloptls-trace-ubsan sloptls-trace spam-https-test-ubsan \
@@ -482,7 +483,8 @@ $(SDK_IMAGE): $(SDK_IMAGE_PROGRAMS:%=$(BUILD)/.audit-%) scripts/make-sdk-image.p
 # The ordinary build of the components that build with the SDK.
 SDK_TEST_COMPONENTS := $(LIBDIR)/start.o $(SLOPLIBC_LIB) $(SLOPLIBC_UBSAN_LIB) $(SLOPLIBC_RLIB) \
     $(SLOPHELLO_AUDIT) $(SLOPFETCH_AUDIT) $(SLOPBOX_AUDIT) $(SLOPSH_AUDIT) \
-    $(SLOPGFX_AUDIT) $(BUILD)/.audit-slopcc $(BUILD)/.audit-slopas $(BUILD)/.audit-slopld \
+    $(SLOPNET_AUDIT) $(SLOPGFX_AUDIT) $(BUILD)/.audit-slopcc $(BUILD)/.audit-slopas \
+    $(BUILD)/.audit-slopld \
     $(BUILD)/.audit-sloparc $(BUILD)/.audit-cc $(SLOPTLS_RLIB) $(BUILD)/.audit-spam
 
 # One component at a time built from its own directory and the SDK: the same bytes.

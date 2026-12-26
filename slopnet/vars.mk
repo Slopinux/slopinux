@@ -21,16 +21,15 @@ SLOPNET_PARSER_TEST_OBJS := $(OBJ)/ubsan/slopnet/netlink.o \
 SLOPNET_PARSER_TEST       := $(BIN)/slopnet-parser-test
 SLOPNET_PARSER_TEST_AUDIT := $(BUILD)/.audit-slopnet-parser-test
 SLOPNET_FUZZ_CASES        := 12000
-# sloplibc's resolver (slopresolv.h, D-074) with UBSan traps: the DNS parser's
-# Stage 9 #7: slopinit with slopnet, a virtio card driver from KERNEL's own modules
-# (D-071) and the network selftest.
+# Stage 9 #7: the SDK's test image (slopinit, slopsh and slopbox) with slopnet, a virtio card
+# driver from KERNEL's own modules (D-071) and the network selftest (slopnet-001). In slopnet's
+# own repository the test image comes with the SDK.
+SDK_IMAGE            ?= $(SDK)/image/base.cpio
 SLOPNET_INITRAMFS    := $(BUILD)/slopnet-initramfs.cpio
-ROOTFS_SLOPNET       := $(BUILD)/rootfs-slopnet
 SLOPNET_CONFIG       := config/slop/services-net
 SLOPNET_GUEST        := tests/slopnet/guest
 # Criterion 7: the same image, but eth0 is configured by `slopnet dhcp`.
 SLOPNET_DHCP_INITRAMFS := $(BUILD)/slopnet-dhcp-initramfs.cpio
-ROOTFS_SLOPNET_DHCP    := $(BUILD)/rootfs-slopnet-dhcp
 SLOPNET_DHCP_CONFIG    := config/slop/services-net-dhcp
 NET_MODULES          := virtio_pci virtio_net
 NET_KMODS            := $(BUILD)/kmods-net

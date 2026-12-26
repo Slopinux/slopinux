@@ -1,0 +1,21 @@
+# The slopnet package and its recipe. release.py fills in the version and the SHA-256 of
+# the source archive.
+[package]
+name = "slopnet"
+version = "@VERSION@"
+description = "Network configuration and diagnosis"
+license = "MIT"
+maintainer = "Slopinux"
+architecture = ["x86_64"]
+
+[dependencies]
+runtime = []
+build = ["slopcc"]
+optional = []
+
+[source]
+file = "slopnet-@VERSION@.tar.gz"
+sha256 = "@SHA256@"
+
+[build]
+script = "./build.sh"

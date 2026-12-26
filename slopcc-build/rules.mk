@@ -83,7 +83,8 @@ run-test-login-slopcc: $(SLOPCC_LOGIN_INITRAMFS)
 run-test-slopnet-slopcc: $(SLOPCC_SLOPNET_INITRAMFS)
 	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" PYTHON="$(PYTHON)" \
 	    INITRAMFS="$(SLOPCC_SLOPNET_INITRAMFS)" TIMEOUT="$(TIMEOUT)" \
-	    LABEL="QEMU boot (slopnet, slopcc build)" $(PYTHON) scripts/tests/slopnet-qemu-test.py
+	    RUN_QEMU="$(SCRIPTS)/run-qemu.sh" LABEL="QEMU boot (slopnet, slopcc build)" \
+	    $(PYTHON) scripts/tests/slopnet-qemu-test.py
 
 run-test-stage6-system-slopcc: $(SLOPCC_STAGE6_ROOT_IMAGE)
 	@if [ -z "$(KERNEL)" ]; then \
