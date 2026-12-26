@@ -199,6 +199,7 @@ Shared build, test, CI and image issues. Component issues are in the component's
     [the order](DECENTRALIZATION.md#the-order). The repositories of `sloplibc` and
     `slopcrypto` can be written, with their packages (D-260, D-261, D-263); next are the SDK from a
     pinned release and `slopcc`'s package without its files
-    ([#523](https://github.com/Slopinux/slopinux/issues/523)).
+    ([#523](https://github.com/Slopinux/slopinux/issues/523)). Twelve programs, `slopbox` among them,
+    can only be released after `slopcc` 0.1.2 (D-277).
 
 Separate track, owner request 2026-12-14: [Rust host](rust-port/STATUS.md#next-tasks).

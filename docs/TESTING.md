@@ -496,8 +496,8 @@ the file of the component it tests.
   differs from that in `build/`. About 40 s. As root it runs `release.py` as user 65534, because `spam package` refuses root. It does not build the recipe:
   `run-test-slopcc-package` builds `slophello` with `slopcc` in the sandbox, from the recipe in
   `spam/recipes/`. The recipes of the components here must ask for exactly the packages they use,
-  and step 3 of D-261 must name each one that takes the C library from `slopcc`'s package. Those must ask for the versions of
-  `slopcc` that D-277 names, and only `slopfetch` for any; `recipe-compiler-test`
+  and step 3 of D-261 must name each one that takes the C library from `slopcc`'s package. The twelve that D-277 names must
+  ask for the versions of `slopcc` given there, `slopfetch` for any; `recipe-compiler-test`
   ([slopcc](slopcc/TESTING.md)) tries that.
 - `make stage6-journal-test` (part of `check`) replays a delayed logger and
   a failed write with stale console echo. Both Stage 6 suites retry missing

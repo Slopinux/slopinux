@@ -25,9 +25,9 @@ empty.
 | `slopcc` 0.1.0, without `cc` | `b8a192107775677b9c24dca4f5f0a0ba7d5591b9d20b155c8b4e0272b4dbc7df` | `10938817…` |
 | `slopcc` 0.1.1, the first with `cc` | `2bcd47c6bdab241df30f297fa2e6825feceddeee3c5eafe61a1b857a41899e5d` | `3a9dc2f8…` |
 
-Neither `slopcc` has `slopio.h` or `slop_write_all`. The recipe of `slopfetch` builds with
-0.1.1. Those of the other components ask for 0.1.2 (D-277), which is not published yet and has to be
-before any of them.
+Neither `slopcc` has `slopio.h` or `slop_write_all`. The recipes of `slopfetch` and `slophello` build
+with 0.1.1. The twelve that D-277 names ask for 0.1.2, which is not published yet and has to be before
+any of these twelve.
 
 `slopcc` has no recipe there, and `slopcc-bootstrap`, which its recipe needs, is not
 published. A program built with `cc`:

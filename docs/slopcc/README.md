@@ -7193,7 +7193,7 @@ choices of D-219 await the owners.
 
 ### Using the compiler in a recipe
 
-Name it in `package.toml` (`[dependencies]` with `build = ["slopcc"]`) and write full
+Name it in `package.toml` (`[dependencies]` with `build = ["slopcc@>=0.1.2,<0.2.0"]`) and write full
 paths in the script, as `spam/recipes/slophello/build.sh.in` does:
 
 ```sh
@@ -7202,10 +7202,10 @@ paths in the script, as `spam/recipes/slophello/build.sh.in` does:
     /deps/slopcc/lib/start.o /deps/slopcc/lib/libsloplibc.a
 ```
 
-A recipe that needs something of the C library which an older release does not have names the first
-one that has it, and one that takes the library from this package also excludes 0.2.0, which will
-not have it (D-261): `slopcc@>=0.1.2,<0.2.0` in the recipes of all components but
-`slopfetch` (D-277).
+The lower limit is the first release whose C library has what the recipe needs. The upper one is there
+because 0.2.0 will not have the library any more (D-261). The twelve recipes that D-277 names ask for
+exactly this. `slopfetch` and `slophello` still ask for any `slopcc` and get the upper limit in step
+3 of D-261.
 
 ### `make slopcc-packages`
 
