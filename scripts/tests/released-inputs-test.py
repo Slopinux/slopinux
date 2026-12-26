@@ -7,18 +7,20 @@ The two cases it is there for: only the lock on main has the new SDK while the i
 has the old program, and the SDK is new but the release pins an old sloptls. Each must be
 reported although every sdk.lock on main is right. Then the packages that Slopinux/slopinux
 itself releases, those in no image, a fix that the SDK or the copy of a library here did not
-get, a new SDK that changes nothing for a package, the part that `make check` runs, and
-everything about the records, tags and arguments that must not pass.
+get, a new SDK that changes nothing for a package, the part that `make check` runs, the locks
+that the build and this check must both accept or both refuse, and everything about the records, tags and arguments that must not pass.
 
 Environment: BUILD. Everything is written below BUILD/test/released-inputs.
 """
 import hashlib
+import io
 import os
 from pathlib import Path
 import re
 import shutil
 import subprocess
 import sys
+import tarfile
 import tomllib
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -494,6 +496,79 @@ commit("slopbox", pins(NEW.replace(digest("sdk 3"), digest("sdk 2"))), "v0.1.1")
 box = record("slopbox", "0.1.1", git("slopbox", "rev-parse", "HEAD"))
 refused(run({"slopbox": "0.1.1", "slopfetch": "0.1.4"}, [box, FETCH]),
         "slopfetch 0.1.4: sdk.lock has another SHA-256 than that of slopbox 0.1.1")
+
+# A lock is read the same way here and by the Makefile of a component's repository (#551), which
+# gets an archive that lies in build/ under the name that it would look for.
+with tarfile.open(WORK / "sdk.tar.gz", "w:gz") as made_sdk:
+    made_sdk.addfile(tarfile.TarInfo("sdk/component.mk"), io.BytesIO())
+SDK_SUM = hashlib.sha256((WORK / "sdk.tar.gz").read_bytes()).hexdigest()
+SDK_URL = f"{SITE}/slopinux/releases/download/sdk-5/slopinux-sdk-5.tar.gz"
+MAKEFILE = (ROOT / "scripts/component-repository/Makefile").read_text()
+MAKE_ENV = {name: value for name, value in ENV.items()
+            if name not in ("BUILD", "MAKEFLAGS", "MFLAGS", "MAKELEVEL")}
+
+
+def builds(text):
+    """(whether make unpacks the SDK that this sdk.lock pins, its output)"""
+    directory = WORK / "component"
+    shutil.rmtree(directory, ignore_errors=True)
+    (directory / "build").mkdir(parents=True)
+    (directory / "Makefile").write_text(
+        MAKEFILE.replace("@COMPONENT@", "slopnet").replace("@GENERATED@", ""))
+    (directory / "sdk.lock").write_bytes(text)
+    # What the shell's read makes of the first line, also if there is more in it than a URL.
+    fields = text.split(b"\n")[0].replace(b"\0", b"").split(None, 1)
+    name = os.fsdecode(fields[1].strip(b" \t").rpartition(b"/")[2]) if len(fields) == 2 else ""
+    shutil.copy(WORK / "sdk.tar.gz", directory / "build" / (name or "none"))
+    result = subprocess.run(["make", "sdk/component.mk"], cwd=directory, env=MAKE_ENV,
+                            text=True, errors="replace", stdout=subprocess.PIPE,
+                            stderr=subprocess.STDOUT)
+    unpacked = (directory / "sdk/component.mk").exists()
+    check(unpacked == (result.returncode == 0), result.stdout)
+    return unpacked, result.stdout
+
+
+def locked_with(number_of_case, text):
+    """The check of a slopnet that was released with this sdk.lock."""
+    (WORK / "slopnet/sdk.lock").write_bytes(text)
+    git("slopnet", "add", "--all")
+    git("slopnet", "commit", "--quiet", "--allow-empty", "--message", "test")
+    version = f"0.2.{number_of_case}"
+    git("slopnet", "tag", f"v{version}")
+    return version, run({"slopnet": version}, [record(
+        "slopnet", version, git("slopnet", "rev-parse", "HEAD"))])
+
+
+ONE_LINE = "sdk.lock is not one line with a SHA-256 and an https address"
+GOOD_LOCKS = [f"{SDK_SUM}{between}{SDK_URL}{end}" for between, end in (
+    (" ", "\n"), ("  ", "\n"), ("\t", "\n"), (" \t ", "\n"), (" ", ""))]
+BAD_LOCKS = [f"{SDK_SUM} {SDK_URL} extra\n", f"{SDK_SUM} {SDK_URL}\textra\n",
+             f"{SDK_SUM} {SDK_URL}\n{SDK_SUM} {SDK_URL}\n", f"{SDK_SUM} {SDK_URL}\n# comment\n",
+             f"{SDK_SUM} {SDK_URL}\n\n", f"\n{SDK_SUM} {SDK_URL}\n",
+             f" {SDK_SUM} {SDK_URL}\n", f"{SDK_SUM} {SDK_URL} \n", f"{SDK_SUM} {SDK_URL}\r\n",
+             f"{SDK_SUM} {SDK_URL}\0\n", f"{SDK_SUM} {SDK_URL}\0extra\n",
+             f"{SDK_SUM.upper()} {SDK_URL}\n", f"{SDK_SUM[:63]} {SDK_URL}\n",
+             f"{SDK_SUM}0 {SDK_URL}\n", f"{'g' * 64} {SDK_URL}\n",
+             f"{SDK_SUM} {SDK_URL.replace('https', 'http')}\n",
+             f"{SDK_SUM} {SDK_URL.replace('slopinux/', 'slopin\u00fcx/')}\n",
+             f"{SDK_SUM}{SDK_URL}\n", f"{SDK_SUM}\n", ""]
+check(SDK_SUM.upper() != SDK_SUM, "a digest with a letter")
+for case, text in enumerate((*GOOD_LOCKS, *BAD_LOCKS)):
+    unpacked, output = builds(text.encode())
+    version, result = locked_with(case, text.encode())
+    if text in GOOD_LOCKS:
+        check(unpacked, f"make refuses the lock {text!r}: {output}")
+        passed(result, f"  {SDK_SUM} {SDK_URL}\n")
+    else:
+        check(not unpacked and ONE_LINE in output, f"make accepts the lock {text!r}: {output}")
+        refused(result, f"slopnet {version}: {ONE_LINE}")
+# The same URL with two digests, whatever is between the two. The same digest is no difference.
+two = commit("slopgfx", {"sdk.lock": f"{SDK_SUM}\t{SDK_URL}\n"}, "v0.2.0")
+three = commit("slopgfx", {"sdk.lock": f"{digest('another')}  {SDK_URL}\n"}, "v0.3.0")
+NET = record("slopnet", "0.2.0", git("slopnet", "rev-parse", "v0.2.0"))
+passed(run({"slopgfx": "0.2.0", "slopnet": "0.2.0"}, [record("slopgfx", "0.2.0", two), NET]))
+refused(run({"slopgfx": "0.3.0", "slopnet": "0.2.0"}, [record("slopgfx", "0.3.0", three), NET]),
+        "slopnet 0.2.0: sdk.lock has another SHA-256 than that of slopgfx 0.3.0")
 
 # A library that has no release, and one that nobody has.
 refused(run(VERSIONS, GOOD, "--library", "slopssl=0.1.1"), "no package contains the library slopssl")

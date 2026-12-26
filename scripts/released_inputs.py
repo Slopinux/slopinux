@@ -36,6 +36,8 @@ package if
     scripts/make-slopcc-packages.py) at COMMIT does not have this version of it, or for spam
     sloptls/ is not that of the wanted release, or of the main branch as long as there is no
     release
+  - a NAME.lock at COMMIT is not one line that the Makefile of a component's repository accepts, or
+    two packages have another SHA-256 for the same URL
   - sloplibc/, scripts/toolchain.mk or, if it links it, slopcrypto/ are not those of the wanted
     SDK, in the SDK that it pins or at COMMIT in slopinux. Another number of the SDK alone is
     no reason to release a package again.
@@ -66,6 +68,8 @@ ROOT = locked_image.ROOT
 SITE = "https://github.com/Slopinux"
 RECORD = re.compile(r"([a-z0-9][a-z0-9-]*) ([0-9]+\.[0-9]+\.[0-9]+) ([0-9a-f]{64}) "
                     r"([a-z0-9][a-z0-9-]*) ([0-9a-f]{40})")
+# The one line of a NAME.lock. scripts/component-repository/Makefile accepts exactly the same.
+PIN = re.compile(rb"([0-9a-f]{64})[ \t]+(https://[!-~]+)\n?")
 HERE = "slopinux"
 # The starting package of slopcc is made in the release of slopcc, with a version of its own.
 BOOTSTRAP = "slopcc-bootstrap"
@@ -182,10 +186,18 @@ class Sources:
         return git(self.directory, "show", f"{commit}:{path}")
 
     def pins(self, commit):
-        """{NAME: "SHA256 URL"} of each NAME.lock beside the Makefile."""
+        """{NAME: (SHA256, URL)} of each NAME.lock beside the Makefile, or None for one that is not
+        such a line."""
         names = [name for name in git(self.directory, "ls-tree", "--name-only",
                                       commit).splitlines() if name.endswith(".lock")]
-        return {name.removesuffix(".lock"): self.show(commit, name) for name in names}
+        return {name.removesuffix(".lock"): self.pin(commit, name) for name in names}
+
+    def pin(self, commit, name):
+        # The bytes, because show() leaves out what is around the text, and the build does not.
+        text = subprocess.run(["git", "-C", self.directory, "cat-file", "blob", f"{commit}:{name}"],
+                              capture_output=True).stdout
+        match = PIN.fullmatch(text)
+        return match and tuple(part.decode() for part in match.groups())
 
     def content(self, commit, path):
         """What stands for the content of a library's directory or of the build options, or None.
@@ -218,7 +230,7 @@ class Wanted:
             refuse(f"the main branch of {HERE} has a newer {' and '.join(newer)} than sdk-"
                    f"{self.sdk}: raise scripts/sdk-version and publish the SDK. If no package "
                    f"needs the change: --sdk {self.sdk}")
-        self.pins = {}  # {the URL in a lock: (that lock, the first package that has it)}
+        self.pins = {}  # {the URL in a lock: (its SHA-256, the first package that has it)}
 
     def others(self, commit, paths):
         """Those of the paths that are missing at the commit or are not those of the SDK."""
@@ -251,10 +263,13 @@ class Wanted:
         """What is wrong with the NAME.lock files of a package."""
         found = []
         for library, pin in sorted(pins.items()):
-            _, _, url = pin.partition(" ")
+            if pin is None:
+                found.append(f"{library}.lock is not one line with a SHA-256 and an https address")
+                continue
+            digest, url = pin
             # Its SHA-256 was compared when the package was built, so all have the same one.
-            first, other = self.pins.setdefault(url, (pin, f"{name} {version}"))
-            if first != pin:
+            first, other = self.pins.setdefault(url, (digest, f"{name} {version}"))
+            if first != digest:
                 found.append(f"{library}.lock has another SHA-256 than that of {other}")
             if library == "sdk":
                 found += self.sdk_problems(name, url, pins)
@@ -422,8 +437,8 @@ def check(options):
     print(f"released_inputs: PASS ({len(locked)} packages in the images; newest records in no "
           f"image: {', '.join(f'{name} {version}' for name, version, _ in others) or 'none'})")
     print(f"  the libraries of sdk-{wanted.sdk}, commit {wanted.commit}")
-    for pin, _ in sorted(wanted.pins.values(), key=lambda value: value[0].split()[1]):
-        print(f"  {pin}")
+    for url, (digest, _) in sorted(wanted.pins.items()):
+        print(f"  {digest} {url}")
 
 
 def library(text):

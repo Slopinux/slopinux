@@ -81,8 +81,8 @@ BY_HAND = ("\nThe files are those that scripts/split-component.py in Slopinux/sl
            "for this main.")
 WEB = "https://github.com/Slopinux/slopinux/blob/main/"
 SLOPINUX = "https://github.com/Slopinux/slopinux.git"
-SDK_URL = re.compile(r"https://\S+/slopinux-sdk-([1-9][0-9]*)\.tar\.gz")
-LIBRARY_URL = re.compile(r"https://\S+/([a-z][a-z0-9]*)-[0-9]+\.[0-9]+\.[0-9]+\.tar\.gz")
+SDK_URL = re.compile(r"https://[!-~]+/slopinux-sdk-([1-9][0-9]*)\.tar\.gz")
+LIBRARY_URL = re.compile(r"https://[!-~]+/([a-z][a-z0-9]*)-[0-9]+\.[0-9]+\.[0-9]+\.tar\.gz")
 LINK = re.compile(r"(\]\()([^)#\s]+)")
 # Neither the user's settings nor a calling Git may change the result.
 ENV = {**{name: value for name, value in os.environ.items() if not name.startswith("GIT_")},

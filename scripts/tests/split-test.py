@@ -473,11 +473,14 @@ def test_refusals(work, lists):
 
     refused("the SDK of the commit", "--sdk-url", URL.replace(".tar.gz", "0.tar.gz"))
     refused("the SDK of the commit", "--sdk-url", URL.replace("https", "http"))
+    refused("the SDK of the commit", "--sdk-url", URL.replace("https://", "https://\u00e4"))
     refused("is not a SHA-256", "--sdk-sha256", "0" * 63)
     refused("the full ID of a commit with", "--workflow", "main")
     library = f"{SITE}/sloptls-0.1.0.tar.gz"
     refused("is not the https address", "--library", library.replace("https", "http"), "0" * 64)
     refused("is not the https address", "--library", library, "0" * 63)
+    refused("is not the https address", "--library",
+            library.replace("https://", "https://\u00e4"), "0" * 64)
     refused("or a second one", "--library", library, "0" * 64, "--library", library, "0" * 64)
     refused("needed for exactly these: []", "--library", library, "0" * 64)
     refused("git ls-tree failed", "--workflow", "0" * 40)

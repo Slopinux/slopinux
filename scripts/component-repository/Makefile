@@ -21,11 +21,17 @@ GENERATED :=@GENERATED@
 all:
 
 # NAME.lock is one line, the SHA-256 and the URL of an archive that holds the directory NAME/:
-# sdk.lock for the SDK, any other for the source of a library. make fetches what is not there
-# and then starts again. tar -m: the times in the archive are 0.
+# sdk.lock for the SDK, any other for the source of a library. Spaces or tabs are between the two,
+# and nothing else is in the file: scripts/released_inputs.py in Slopinux/slopinux accepts exactly
+# the same. make fetches what is not there and then starts again. tar -m: the times in the archive
+# are 0.
 define FETCH
 	@set -eu; \
 	if [ -e $(@D) ]; then echo "$(@D)/ is older than $<: $(1)" >&2; exit 1; fi; \
+	if [ "$$(grep -ac '' $<)" != 1 ] || \
+	    ! LC_ALL=C grep -aExq '[0-9a-f]{64}[[:blank:]]+https://[!-~]+' $<; then \
+	    echo "$< is not one line with a SHA-256 and an https address" >&2; exit 1; \
+	fi; \
 	read -r sum url <$< || [ -n "$$url" ]; file="build/$${url##*/}"; mkdir -p build; \
 	if [ ! -e "$$file" ]; then \
 	    curl --fail --silent --show-error --location --proto '=https' \
