@@ -1,0 +1,14 @@
+# The sloplibc package. release.py fills in the version. It has no recipe yet: that needs the
+# package slopcc-bootstrap in the same channel (D-261 in Slopinux/slopinux).
+[package]
+name = "sloplibc"
+version = "@VERSION@"
+description = "The C library of Slopinux: headers, startup code and static library"
+license = "MIT"
+maintainer = "Slopinux"
+architecture = ["x86_64"]
+
+[dependencies]
+runtime = []
+build = []
+optional = []

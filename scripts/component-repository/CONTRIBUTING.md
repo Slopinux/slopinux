@@ -46,6 +46,7 @@ Afterwards delete `sloplibc.lock`, `sloplibc/` and `build/`.
    [LIVE-REPO.md](https://github.com/Slopinux/slopinux/blob/main/docs/spam/LIVE-REPO.md#publishing)
    describes. To build from the recipe, clients need the `slopcc` package on the same channel.
 
-The release of a library is one source archive, which programs pin by its SHA-256. An owner
-checks it and adds it to the tag's release page on GitHub. A SPAM package of each library is
-planned (D-258 in Slopinux/slopinux), but the release tools cannot write one yet.
+The release of a library has a source archive, which programs pin by its SHA-256. An owner
+checks it and adds it to the tag's release page on GitHub. If `settings.mk` sets
+`RELEASE_PACKAGE`, the release also has a SPAM package, which an owner signs and publishes like
+that of a program.

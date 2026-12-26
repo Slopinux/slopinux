@@ -63,8 +63,15 @@ have the rest.
   tools end with one zero byte more than stage 2's, so a recipe that copies them fails;
   one that does is built too and must be told apart. Last, `slopcc` is installed and its
   `cc` builds a C program (slopcc-001): it runs, nothing else is left behind, and it is
-  byte for byte what the installed `slopcc` and `slopld` make. 57 checks. It has no
-  default-build twin (`NO_TWIN` in `run-test-images-test.py`).
+  byte for byte what the installed `slopcc` and `slopld` make. Then the same files are
+  published as two packages, `sloplibc` and a `slopcc` 0.2.0 that needs it (D-261): `sloplibc` is
+  refused beside the old `slopcc`, a recipe builds with `cc` in the sandbox, and after an upgrade
+  and after the rollback `cc` gives the same program. The same follows with the package that
+  `sloplibc`'s own repository prepares, whose library GCC compiled: a recipe with `cc` and one
+  with the paths of D-261's step 3 must give the `slophello` that the same compiler and library
+  give outside, after the upgrade `cc` must link the new library, and after the rollback the old
+  one. All of these programs run. 103 checks. It has no default-build twin (`NO_TWIN` in
+  `run-test-images-test.py`).
 - `make slopcc-packages-test` (part of `make check`; issue #402,
   `tests/slopcc/slopcc_packages_test.py`) — builds a synthetic prepared tree with
   `scripts/make-slopcc-packages.py`, requires `--verify` to accept it, plants 14 defects
@@ -353,7 +360,11 @@ have the rest.
   for byte those of the separate commands, pass the ELF audit and run. `-c`, compile,
   assembly and link errors, missing and broken tools, unknown options, usage errors and
   outputs that are inputs: exact status, messages, and the files there afterwards, so a
-  leftover file fails. Then the build tree's own `cc`.
+  leftover file fails. Then the C library in a package of its own (D-261): found in the
+  profile and beside the package with the same result, in that order; not used when `cc`'s own
+  package has a library or a part of one, or when others can write to the directory, its `lib/` or
+  its `include/`; and a note when there is none, or that names the directory not used and why.
+  Then the build tree's own `cc`.
 - `make slopld-test`, `make slopld-diff`, `make sloparc-test`, `make slopld-fuzz` (all
   part of `make check`; Stage 8 #14h, D-141, docs/slopcc/README.md §12) — the static
   linker `slopld` and the archiver `sloparc`. `slopld-test` runs the hand-written cases

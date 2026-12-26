@@ -73,7 +73,8 @@ the file of the component it tests.
   `/dev/console`), `mkcpio-test` (the newc writer) and `initramfs-deps-test` (a `make -n`
   against an empty build directory proves every `$(BIN)` initramfs rule builds each
   binary `make-slopinit-initramfs.sh` packs; `gfx-initramfs` once missed `getty`,
-  `login` and `passwd`), and `object-deps-test` (make's database and a dry run prove the
+  `login` and `passwd`. The rule for the package of `sloplibc` must name every file in it, D-261),
+  and `object-deps-test` (make's database and a dry run prove the
   Makefile reads the `.d` file of every C and assembly object, so a header change
   rebuilds it; 11 objects were once missing). Stage 6 #5b extends
   `sloplog-test` with a second ingest writer that must not displace PID 1's connection. Stage 4 adds `slopbox-test`
@@ -467,7 +468,15 @@ the file of the component it tests.
   placeholders, manifests, sources, programs, names and output directories, of changed
   inputs, and when SPAM signs differently the second time, fails to publish, returns another
   recipe, does not update, or installs other files or modes. The source archive of a library
-  must unpack to one directory and have the same bytes when it is made again (D-254). About 15 s. As root it
+  must unpack to one directory and have the same bytes when it is made again (D-254). A
+  library's package is tried with a stand-in made from `sloplibc`'s headers, `start.o` and
+  `libsloplibc.a` (D-261): an update adds, changes and removes headers, and one that is left,
+  missing or old after the update or the rollback must be noticed. Two files at one place, a place
+  outside, a missing file, a program that is not executable,
+  prepared files or directories with other modes and a manifest that promises a missing recipe
+  must be refused. `make release` runs in the stand-in with the real `component.mk`, with
+  and without `RELEASE_PACKAGE`, and refuses another `BUILD` whose library differs from that in
+  `build/`. About 40 s. As root it
   runs `release.py` as user 65534, because `spam package` refuses root. It does not build
   the recipe: `run-test-slopcc-package` builds `slophello` with `slopcc` in the sandbox,
   from the recipe in `spam/recipes/`.
@@ -757,7 +766,8 @@ the file of the component it tests.
     measurement yet.
   - 420 s `run-test-slopcc-package` (Stage 8 #14n, D-219): 98 s under TCG on the Mac
     (2026-12-22, 57 checks since slopcc-001), 4 x 98 = 392 → 420. The 49-check version
-    took 96 s (390 s), the 42-check one 73-88 s (360 s). 15 s under KVM in CI. No x86_64 TCG measurement yet.
+    took 96 s (390 s), the 42-check one 73-88 s (360 s). 15 s under KVM in CI. With the real
+    package of `sloplibc` (103 checks, 2026-12-24) 91 s under TCG on x86_64: unchanged.
   - 120 s: `run-test-slopinit` and its four variants, `run-test-slopsh`. A 29 s → 120
     (F alone: 21 s → 90). Holds.
   - 360 s `run-test-login`: A 84 s → 360 (F 61.3 s → 270). Holds.

@@ -74,11 +74,11 @@ the one place where the source is changed, also if there is already a copy elsew
 | `slopsh` | program | `slopsh/` | here | nothing | images, SDK | prepared |
 | `slopgfx` | program; `slopui` is a link to it | `slopgfx/` | here | nothing; starts `login-verify` | images | prepared |
 | `spam` | program | `spam/` | here | nothing; links `sloptls` | images, SDK | prepared |
-| `sloptls` | library (Rust) | `sloptls/` | here | nothing | `spam` | prepared as source; no package yet |
+| `sloptls` | library (Rust) | `sloptls/` | here | nothing | `spam` | prepared as source; no package yet: a compiled Rust library works only with the `rustc` that made it, so the owners have to decide what it would hold (D-261) |
 | `slopcc` | the compiler | `slopcc/` | here | `slopas`, `slopld`, `sloparc`, `cc`: `arena.c`, and some of them `tool.c` and the ELF and archive code | recipes, users | prepared with all five programs and `sloplibc`'s files in one package; that is transitional |
 | `slopas`, `slopld`, `sloparc`, `cc` | one program each | `slopcc/` | here | see `slopcc` | recipes, users | not prepared |
 | `slopcc-bootstrap` | package that builds the first `slopcc`; no source of its own, only which release it is made from | `slopcc`'s release | here | `slopcc` | `slopcc`'s recipe | not prepared |
-| `sloplibc` | library, `start.o`, headers, Rust interface | `sloplibc/` | here | `slopcrypto`, whose functions its Rust crate declares | every program, SDK, `slopcc`'s package | prepared as source (D-260); no package yet ([#523](https://github.com/Slopinux/slopinux/issues/523)) |
+| `sloplibc` | library, `start.o`, headers, Rust interface | `sloplibc/` | here | `slopcrypto`, whose functions its Rust crate declares | every program, SDK, `slopcc`'s package | prepared (D-260); [D-261](DECISIONS.md) has the order in which `slopcc` starts to use its package ([#523](https://github.com/Slopinux/slopinux/issues/523)) |
 | `slopcrypto` | library | `slopcrypto/` | here | `sloplibc`: its Rust interface | `sloptls`, `spam`, the account programs, SDK | not prepared |
 | `slopnet` | program | `slopnet/` | here | nothing | images, SDK | not prepared |
 | `slopinit` | program | `slopinit/` | here | `slopctl`: `util.c`, `control.h`; `sloplogd`: `protocol.h` | images, SDK | not prepared |
@@ -132,7 +132,7 @@ copy goes when its condition is met:
 | `tests/slopsh/posix.sl`, `config/slop/slopsh-root.conf` | `slopsh`; here for `slopinit`'s self-test, and as the example of a root configuration | the images take `slopsh` from its package, and both files come from the same release. It does not have them yet; how they get here is open |
 | `slophello/` here, which only follows its own repository | `slophello` | the Stage 1 image, the Rust package's test image and the tests here take it from a pinned release |
 | `slophello/slophello.c`, `spam/recipes/slophello` | `spam`, `slopcc` | `slophello` has a release made with the SDK: then they pin that |
-| the files of `sloplibc` in `slopcc`'s package | `slopcc` | `slopcc` depends on the package `sloplibc` ([#523](https://github.com/Slopinux/slopinux/issues/523)) |
+| the files of `sloplibc` in `slopcc`'s package | `slopcc` | `slopcc` depends on the package `sloplibc`: step 4 of D-261 ([#523](https://github.com/Slopinux/slopinux/issues/523)) |
 
 ## Phase 0 — shared files and measurements
 
@@ -432,8 +432,9 @@ build on its own.
 
 `sloptls` is a library. Programs are built with its source archive, which they pin (D-254). In
 step 6 an owner checks the archive in CI's artifact and adds it to the tag's release page on
-GitHub. `make release` builds the library from the archive. A SPAM package of a library is
-decided (D-258) but not prepared yet, so steps 7 and 8 wait for it. Before `sloptls.lock` in
+GitHub. `make release` builds the library from the archive. A library with `RELEASE_PACKAGE` in its
+`settings.mk` also gets a SPAM package (D-261). `sloptls` has none yet, because the compiled
+library works only with the `rustc` that made it, so steps 7 and 8 wait for a decision about it. Before `sloptls.lock` in
 `spam` advances, `spam`'s own suites have to pass with exactly that archive: they need the files
 in `sloptls/testing/`, which the build of the library does not. A candidate can be tried before its
 release: put the archive into `build/` there and its SHA-256 into `sloptls.lock`.
@@ -443,7 +444,9 @@ release: put the archive into `build/` there and its SHA-256 into `sloptls.lock`
 has an older `sloplibc`, which nothing there uses. Any component can be tried with a candidate
 before its release: `sloplibc.lock` replaces the SDK's library, headers and Rust crate. Delete
 `build/` before the lock is added or removed. Step 9 has to wait for
-[the list below](#what-still-ties-sloplibc).
+[the list below](#what-still-ties-sloplibc). The release also has the SPAM package with the
+headers, `start.o` and `libsloplibc.a`, without a recipe; [D-261](DECISIONS.md) has the order in
+which it and `slopcc` are published.
 
 `spam` moves directly after `sloptls`, because until step 9 each release of the library has to
 be copied here for it. What differs:

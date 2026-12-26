@@ -14,6 +14,10 @@
 #   RELEASE_LIBRARY   its file or files in build/lib. A release is one archive of the
 #                     RELEASE_SOURCES, from which a user builds the library with the
 #                     component's vars.mk and library.mk
+#   RELEASE_PACKAGE   what the library's SPAM package has, each as PLACE=FILE, such as
+#                     lib/start.o=build/lib/start.o. The release then also has the package, as
+#                     recipe/ describes it, and is tried (D-261). Leave it out for a library that
+#                     is of no use as a compiled file, such as an rlib.
 #
 # or neither, if its release is of another kind: then settings.mk has the target `release`,
 # which writes build/release and tries it (D-255).
@@ -129,8 +133,8 @@ ifdef RELEASE_LIBRARY
 TRIAL := $(BUILD)/test/release
 release: $(RELEASE_LIBRARY:%=$(LIBDIR)/%)
 	$(CHECK_VERSION)
-	@$(PYTHON) $(SDK)/release.py source $(COMPONENT) $(VERSION) build/release \
-	    --sources $(sort $(RELEASE_SOURCES))
+	@$(PYTHON) $(SDK)/release.py $(RELEASE_KIND) $(VERSION) build/release \
+	    --sources $(sort $(RELEASE_SOURCES)) $(RELEASE_PLACES)
 	@rm -rf $(TRIAL)
 	@mkdir -p $(TRIAL)
 	@cp -R $(SDK) $(LIBRARIES) $(TRIAL)/
@@ -143,6 +147,20 @@ release: $(RELEASE_LIBRARY:%=$(LIBDIR)/%)
 	    cmp $(LIBDIR)/$$file $(TRIAL)/build/lib/$$file || exit 1; \
 	done
 	@echo "release: the archive gives the same $(RELEASE_LIBRARY)"
+	$(RELEASE_TRY)
+
+ifdef RELEASE_PACKAGE
+release: $(patsubst build/%,$(BUILD)/%,$(filter build/%,$(subst =, ,$(RELEASE_PACKAGE))))
+RELEASE_KIND   := prepare recipe
+RELEASE_PLACES  = --library $(COMPONENT) --files $(RELEASE_PACKAGE)
+define RELEASE_TRY
+	@$(PYTHON) $(SDK)/release.py $(RELEASE_KIND) 0.0.0 build/previous \
+	    --sources $(sort $(RELEASE_SOURCES)) $(RELEASE_PLACES)
+	@$(PYTHON) $(SDK)/release.py try build/release $(SDK)/bin/spam --previous build/previous
+endef
+else
+RELEASE_KIND   := source $(COMPONENT)
+endif
 else
 ifdef RELEASE_PROGRAMS
 RELEASE_FILES = $(if $(RELEASE_SOURCES),--sources $(sort $(RELEASE_SOURCES))) \

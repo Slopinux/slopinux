@@ -7,7 +7,8 @@ and cc is started through a symbolic link in another directory, as from a SPAM p
 with an empty environment. Every case runs in a directory of its own on cc and on its
 UBSan trap build, which must do the same, and states the exit status, the messages and
 every file that is there afterwards; so a file left behind, or an output written by a
-failed run, fails the case. Programs are run, compared byte for byte with what the
+failed run, fails the case. The C library is also tried in a package of its own (D-261).
+Programs are run, compared byte for byte with what the
 separate commands make, and pass the ELF audit. The build tree's own cc, with the
 files it finds there, is tried last.
 """
@@ -263,6 +264,119 @@ def error_cases(t):
     os.rename(linker + ".away", linker)
 
 
+def library_cases(t):
+    """Where cc finds the C library when it is not in the package of cc (D-261): the store
+    objects slopcc/ and sloplibc/, and a profile TREE of links to both, as SPAM makes it."""
+    top = os.path.join(WORK, t.name, "split")
+    root, tree = os.path.join(top, "slopcc"), os.path.join(top, "tree")
+    library = os.path.join(top, "object")
+    include, lib = (os.path.join(library, n) for n in ("include", "lib"))
+    shutil.copytree(t.bin, os.path.join(root, "bin"))
+    for name in ("include", "lib"):
+        shutil.copytree(os.path.join(t.root, name), os.path.join(library, name))
+    for name in ("cc", *sorted(os.listdir(include)), *sorted(os.listdir(lib))):
+        place = "bin" if name == "cc" else "lib" if name in os.listdir(lib) else "include"
+        os.makedirs(os.path.join(tree, place), exist_ok=True)
+        os.symlink(os.path.join(root if name == "cc" else library, place, name),
+                   os.path.join(tree, place, name))
+    os.makedirs(os.path.join(top, "user/bin"))
+    os.symlink("../../tree/bin/cc", os.path.join(top, "user/bin/cc"))
+    for path in (tree, root, library):
+        os.chmod(path, 0o755)
+    in_tree, by_user = os.path.join(tree, "bin/cc"), os.path.join(top, "user/bin/cc")
+    direct, sibling = os.path.join(root, "bin/cc"), os.path.join(top, "sloplibc")
+
+    want = t.case("library-want", {"hello.c": HELLO})
+    t.expect("library-want", want, ["-o", "hello", "hello.c"], new=["hello"])
+    t.expect("library-want", want, ["-c", "hello.c"], new=["hello.o"])
+    own, count = t.cc, 0
+
+    def attempt(name, cc, status=0, says=(), args=("-o", "hello", "hello.c")):
+        nonlocal count
+        count += 1
+        d = t.case("library-%d" % count, {"hello.c": HELLO, "plain.c": "int x;\n"})
+        output = args[args.index("-o") + 1] if "-o" in args else "hello.o"
+        t.cc = cc if cc.startswith("/") else os.path.relpath(os.path.join(top, cc), d)
+        err = t.expect(name, d, list(args), status=status, says=says, new=[] if status else [output])
+        t.cc = own
+        if not status and output != "plain.o":
+            check(read(d, output) == read(want, output), name, "not what the one package gives")
+        return err
+
+    def broken(directory):
+        """A library that no program can be linked with."""
+        os.makedirs(os.path.join(directory, "lib"))
+        for name in os.listdir(lib):
+            write(directory, {"lib/" + name: "broken\n"})
+        os.chmod(directory, 0o755)
+
+    nothing = ["<stdio.h>", "cc: note: found no C library in %s," % root]
+    attempt("library-none", direct, 1, nothing)
+    attempt("library-none", direct, args=("-o", "plain.o", "-c", "plain.c"))
+    # through the profile: its own link, a link to that one, and a relative path
+    attempt("library-profile", in_tree)
+    attempt("library-profile", in_tree, args=("-c", "hello.c"))
+    attempt("library-profile", by_user)
+    attempt("library-profile", "user/bin/cc")
+    # A profile is not trusted if others can write to it, to its lib/ or to its include/, and
+    # the message says which of them it was. (cc names it by its link: TREE/bin/..)
+    refused = "cc: note: did not use the C library in %s: %s %s\n"
+    writable = "can be written to by its group or by others"
+    parts = ((".", "the directory"), ("lib", "its lib/"), ("include", "its include/"))
+    for part, which in parts:
+        path = os.path.join(tree, part)
+        for mode in (0o775, 0o757):
+            os.chmod(path, mode)
+            err = attempt("library-writable", in_tree, 1, [
+                "<stdio.h>", refused % (os.path.join(tree, "bin/.."), which, writable)])
+            check("found no C library" not in err, "library-writable", err)
+        os.chmod(path, 0o755)
+        if os.geteuid() == 0:
+            os.chown(path, 65534, 65534)
+            attempt("library-owner", in_tree, 1, ["<stdio.h>", refused % (
+                os.path.join(tree, "bin/.."), which, "belongs to neither root nor the owner of cc")])
+            os.chown(path, 0, 0)
+    attempt("library-profile", in_tree)
+    # beside the package, as in /deps
+    shutil.copytree(library, sibling)
+    os.chmod(sibling, 0o755)
+    attempt("library-beside", direct)
+    os.rename(os.path.join(tree, "lib"), os.path.join(tree, "away"))
+    attempt("library-beside", in_tree)
+    os.rename(os.path.join(tree, "away"), os.path.join(tree, "lib"))
+    beside = os.path.join(root, "../sloplibc")
+    for part, which in parts:
+        os.chmod(os.path.join(sibling, part), 0o777)
+        attempt("library-writable", direct, 1, ["<stdio.h>", refused % (beside, which, writable)])
+        attempt("library-writable", in_tree)       # another place has one
+        if part == "lib":                          # both are refused: both are named
+            os.chmod(os.path.join(tree, part), 0o775)
+            attempt("library-writable", in_tree, 1, [
+                refused % (os.path.join(tree, "bin/.."), which, writable),
+                refused % (beside, which, writable)])
+            os.chmod(os.path.join(tree, part), 0o755)
+        os.chmod(os.path.join(sibling, part), 0o755)
+    shutil.rmtree(sibling)
+    # the profile comes before it
+    broken(sibling)
+    attempt("library-order", in_tree)
+    attempt("library-order", direct, 1, ["<stdio.h>"])
+    # cc's own package comes first, also when only a part is there: nothing is mixed
+    write(root, {"lib/start.o": "broken\n"})
+    err = attempt("library-part", in_tree, 1, ["<stdio.h>"])
+    check("cc: note" not in err, "library-part", err)
+    err = attempt("library-part", in_tree, 1, [os.path.join(root, "lib/")],
+                  ("-I", include, "-o", "hello", "hello.c"))
+    check(tree not in err and sibling not in err, "library-part", err)
+    shutil.rmtree(os.path.join(root, "lib"))
+    for name in ("include", "lib"):
+        shutil.copytree(os.path.join(library, name), os.path.join(root, name))
+    shutil.rmtree(os.path.join(tree, "lib"))
+    broken(tree)
+    for cc in (direct, in_tree, by_user):
+        attempt("library-own", cc)
+
+
 def build_tree():
     """cc where make puts it: it finds the headers, start.o and the library there."""
     d = os.path.join(WORK, "build-tree")
@@ -279,6 +393,7 @@ def main():
         installed = listing(t.root)
         build_cases(t)
         error_cases(t)
+        library_cases(t)
         check(listing(t.root) == installed, name, "the installed tree changed")
     if not os.environ.get("SLOPCC_TOOLS"):     # stage 2's tree has no headers beside bin/
         build_tree()
