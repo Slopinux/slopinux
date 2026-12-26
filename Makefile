@@ -26,7 +26,8 @@ ROOTFS  := $(BUILD)/rootfs
 .DEFAULT_GOAL := all
 
 COMPONENTS := sloplibc slopcrypto slopuser slophello slopfetch slopinit sloplog slopbox \
-              slopgfx slopnet slopsh sloptls spam slopcc slopcc-build stage10 rust-port
+              slopgfx slopnet slopsh sloptls spam slopcc slopcc-build stage10-firstboot \
+              stage10-install stage10 rust-port
 # Every file the build rules are read from; the slopcc builds depend on it.
 BUILD_FILES := Makefile scripts/toolchain.mk $(COMPONENTS:%=%/vars.mk) $(COMPONENTS:%=%/rules.mk) \
                sloplibc/objects.mk sloplibc/library.mk slopcrypto/library.mk \
@@ -117,8 +118,9 @@ SDK_TEST_PROGRAMS  := slopbox-ubsan slopbox-guard-test slopbox-ps-race-test \
     slopnet-parser-test \
     slopgfx-ubsan slopgfx-test-ubsan slopgfx-test slopcc-ubsan slopas-ubsan slopld-ubsan \
     sloparc-ubsan cc-ubsan slopcc-pp-fuzz slopcc-parse-fuzz slopcc-sema-fuzz slopas-fuzz \
-    slopld-fuzz slopcrypto-test slopcrypto-test-ubsan slopcrypto-rust-test sloptls-test-ubsan sloptls-trace-ubsan sloptls-trace spam-https-test-ubsan \
-    sandbox-probe
+    slopld-fuzz slopcrypto-test slopcrypto-test-ubsan slopcrypto-rust-test sloptls-test-ubsan \
+    sloptls-trace-ubsan sloptls-trace spam-https-test-ubsan \
+    sandbox-probe stage10-firstboot-steps stage10-install-steps
 # The spam in it, which tries the components' releases. When spam has moved to its own
 # repository, this is the program of its pinned package (D-254).
 SDK_SPAM           := $(BIN)/spam
@@ -313,20 +315,20 @@ BASE_PACKAGES := $(BUILD)/packages
 BASE_PACKAGES_AUDITS := $(SLOPINIT_AUDIT) $(SLOPCTL_AUDIT) $(SLOPLOGD_AUDIT) $(SLOPLOG_AUDIT) \
     $(SLOPBOX_AUDIT) $(SLOPSH_AUDIT) $(GETTY_AUDIT) $(LOGIN_AUDIT) $(LOGIN_VERIFY_AUDIT) \
     $(PASSWD_AUDIT) $(SLOPUSER_AUDIT) $(SLOPNET_AUDIT) $(SLOPFETCH_AUDIT) \
-    $(BUILD)/.audit-spam $(SLOPGFX_AUDIT)
+    $(BUILD)/.audit-spam $(SLOPGFX_AUDIT) $(STAGE10_FIRSTBOOT_AUDIT) $(STAGE10_INSTALL_AUDIT)
 
-packages: $(BASE_PACKAGES_AUDITS) stage10-tools
+packages: $(BASE_PACKAGES_AUDITS)
 	@$(PYTHON) scripts/base_packages.py $(BIN) $(BASE_PACKAGES)
 
 # The same image from the same programs, packed, published, installed and taken from the
 # installed profile (D-237): byte for byte the normal one.
-stage6-packages-test: stage6-root-image $(BASE_PACKAGES_AUDITS) stage10-tools $(SLOPHELLO_AUDIT)
+stage6-packages-test: stage6-root-image $(BASE_PACKAGES_AUDITS) $(SLOPHELLO_AUDIT)
 	@BUILD="$(BUILD)" IMAGE="$(STAGE6_ROOT_IMAGE)" \
 	    $(PYTHON) scripts/tests/stage6-packages-test.py
 
 # The same image from the packages and tools that a lock file names, and what must stop that
 # build (D-250).
-locked-image-test: stage6-root-image $(BASE_PACKAGES_AUDITS) stage10-tools $(SLOPHELLO_AUDIT)
+locked-image-test: stage6-root-image $(BASE_PACKAGES_AUDITS) $(SLOPHELLO_AUDIT)
 	@BUILD="$(BUILD)" IMAGE="$(STAGE6_ROOT_IMAGE)" \
 	    $(PYTHON) scripts/tests/locked-image-test.py
 
@@ -487,7 +489,8 @@ SDK_TEST_COMPONENTS := $(LIBDIR)/start.o $(SLOPLIBC_LIB) $(SLOPLIBC_UBSAN_LIB) $
     $(SLOPNET_AUDIT) $(SLOPGFX_AUDIT) $(BUILD)/.audit-slopcc $(BUILD)/.audit-slopas \
     $(BUILD)/.audit-slopld \
     $(BUILD)/.audit-sloparc $(BUILD)/.audit-cc $(SLOPCRYPTO_LIB) $(SLOPCRYPTO_UBSAN_LIB) \
-    $(SLOPCRYPTO_RLIB) $(SLOPTLS_RLIB) $(BUILD)/.audit-spam
+    $(SLOPCRYPTO_RLIB) $(SLOPTLS_RLIB) $(BUILD)/.audit-spam \
+    $(STAGE10_FIRSTBOOT_AUDIT) $(STAGE10_INSTALL_AUDIT)
 
 # One component at a time built from its own directory and the SDK: the same bytes.
 sdk-test: sdk-archive $(SDK_TEST_COMPONENTS) \

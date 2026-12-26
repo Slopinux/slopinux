@@ -12,7 +12,7 @@ own: its Makefile fetches the SDK that sdk.lock pins from a curl that serves the
   - `make all`, unless split.toml says all = false, the targets that `suites` in it names, and
     `make release`
   - if the release has a recipe, the target `recipe-suite` with the program that the recipe
-    gives, built with slopcc on this host
+    gives, built with slopcc on this host. Without that key the program is only built
 
 After the first of these, git must find nothing to add in the repository.
 
@@ -301,8 +301,9 @@ def test_refresh(work):
         git(where, "commit", "--quiet", "--message", f"{message}\n\nCo-Authored-By: {message}",
             env={**IDENTITY, "GIT_AUTHOR_DATE": f"{clock} +0100"})
 
-    def lists(*copies):
-        return f"moves = ['tool']\ncopies = {['LICENSE', *copies]}\nstays = []\n"
+    def lists(*copies, former="old/a"):
+        return (f"moves = ['tool']\ncopies = {['LICENSE', *copies]}\nstays = []\n"
+                f"former = {[former] if former else []}\n")
 
     def again(name):
         out = work / "refreshed" / name  # where ../published is another directory
@@ -329,13 +330,17 @@ def test_refresh(work):
     shared = {path.relative_to(ROOT).as_posix(): path.read_text()
               for path in (ROOT / split.SHARED).rglob("*") if path.is_file()}
     lines = "".join(f"line {n}\n" for n in range(20))
+    save(source, "before the move", {"old/a": "1\n", "old/b": "1\n"})
     save(source, "first", {
-        **shared, split.WORKFLOW: "on: workflow_call\n", "LICENSE": "free\n",
+        "old/a": None, **shared, split.WORKFLOW: "on: workflow_call\n", "LICENSE": "free\n",
         "scripts/sdk-version": (ROOT / "scripts/sdk-version").read_text(), "helper": "1\n",
         "tool/a": "1\n", "tool/repository/split.toml": lists("helper"),
         "tool/repository/README.md": lines, "tool/repository/settings.mk": lines})
     status, output = run_script(source, "tool", work / "refresh-1", full=True)
     check(status == 0, output)
+    # The history begins where the file was before the component had a directory (D-264).
+    found = git(work / "refresh-1", "log", "--reverse", "--format=%s", "--name-only", "main")
+    check(found.startswith("before the move\n\nold/a\nfirst\n") and "old/b" not in found, found)
     git(work, "clone", "--quiet", "--bare", work / "refresh-1", published)
     status, output, out = again("refresh-same")
     check(status == 0 and tips(out) == tips(published), f"nothing is new, but it changed: {output}")
@@ -388,8 +393,13 @@ def test_refresh(work):
     refused("refresh-5", "has other changes in settings.mk")
     change_there("main", "in main", {"tool/a": "there\n"})
     refused("refresh-6", "changes that were not made here: tool/a")
+    for path, message in (("old/b", "still exists"), ("old/c", "was never here")):
+        save(source, "another list", {"tool/repository/split.toml": lists(former=path)})
+        status, output = run_script(source, "tool", work / "former", full=True)
+        check(status == 1 and f"former: {path} {message}" in output
+              and not (work / "former").exists(), output)
     git(source, "checkout", "--quiet", "--orphan", "other")
-    save(source, "another history", {})
+    save(source, "another history", {"tool/repository/split.toml": lists(former=None)})
     refused("refresh-7", "does not contain")
 
 
@@ -410,13 +420,14 @@ def test_written(work, component, lists):
     check(git(out, "for-each-ref", "--format=%(refname)").split()
           == [f"refs/heads/{split.BRANCH}", "refs/heads/main"], "other branches")
     paths = lists["moves"] + lists["copies"]
-    same_history(source, paths, out, component)
+    same_history(source, [*paths, *lists.get("former", [])], out, component)
     check(split.files(out, "main") == split.files(source, "HEAD", *paths), "main: other files")
     check(git(out, "rev-parse", f"{split.BRANCH}^") == git(out, "rev-parse", "main"),
           f"{split.BRANCH} is not one commit on top of main")
 
     for name in ("sdk", *lists.get("libraries", []), *lists.get("generated", [])):
-        git(out, "check-ignore", f"{name}/file")  # fails if git would commit it
+        # Fails if git would commit it. This command knows no literal paths.
+        git(out, "check-ignore", f"{name}/file", env={"GIT_LITERAL_PATHSPECS": "0"})
 
     # On top: every file is still there, with the shared ones, and only documents differ.
     old, new = split.files(out, "main"), split.files(out, split.BRANCH)
@@ -505,6 +516,52 @@ def test_refusals(work, lists):
             found = paths_of(**{"moves": [], "copies": [], "stays": [], name: [path]})
             check(f"{path} is in split.toml: write it" in found, f"{name}: {found}")
 
+    # The former paths, in a made-up repository: old/a.c went to tool/, old/b.c to other/.
+    made = work / "former-made"
+    git(work, "init", "--quiet", "--initial-branch=main", made)
+    empty = "moves = []\ncopies = []\nstays = []\n"
+
+    def save(changes):
+        for name, content in changes.items():
+            (made / name).parent.mkdir(parents=True, exist_ok=True)
+            (made / name).unlink() if content is None else (made / name).write_text(content)
+        git(made, "add", "--all")
+        git(made, "commit", "--quiet", "--message", "x", env=IDENTITY)
+
+    save({f"{top}/{name}.c": name for top in ("old", "lost", "past", "theirs")
+          for name in "ab"})
+    save({**{f"{top}/{name}.c": None for top in ("old", "lost", "past", "theirs")
+             for name in "ab"},
+          "tool/a.c": "a", "other/b.c": "b", "tool/repository/split.toml": empty,
+          "other/repository/split.toml":
+              "moves = ['other', 'theirs/new']\ncopies = ['shared']\nstays = []\n"
+              "former = ['old/b.c', 'lost']\n", "theirs/new": "x", "shared": "x"})
+
+    def former_of(*former):
+        try:
+            return split.former_of(made, "HEAD", "tool", {"former": list(former)}, False)
+        except SystemExit as error:
+            return str(error)
+
+    check(former_of("old/a.c") == ["old/a.c"] and former_of() == [], former_of("old/a.c"))
+    for path in ("./old/a.c", "old/../old/a.c", "old//a.c", "old/a.c/", "/old/a.c", "../old/a.c",
+                 "", ".", ".."):
+        check("write it without" in former_of(path), f"former {path!r}: {former_of(path)}")
+    for path in ("old/*.c", "old/?.c", "old/[a].c", ":(glob)old/*.c", ":/old/a.c", "*"):
+        check(f"{path} was never here" in former_of(path), f"former {path}: {former_of(path)}")
+    for paths in (("old/a.c", "old/a.c"), ("past/a.c", "past"), ("past", "past/a.c")):
+        check("is there twice, or below" in former_of(*paths), f"{paths}: {former_of(*paths)}")
+    for path, theirs in (("old/b.c", "old/b.c"), ("lost/a.c", "lost"), ("other/old.c", "other"),
+                         ("shared/x", "shared"), ("lost", "lost"), ("theirs", "theirs/new")):
+        check(f"{path} belongs to other: its split.toml has {theirs}" in former_of(path),
+              f"former {path}: {former_of(path)}")
+    # A pattern takes nothing else along either where Git itself reads the list.
+    split.history(made, git(made, "rev-parse", "HEAD").strip(), ["tool", "old/a.c", "old/*"],
+                  work / "former-out")
+    listed = set(git(work / "former-out", "log", "--format=", "--name-only", "main").split())
+    check(listed == {"old/a.c", "tool/a.c", "tool/repository/split.toml"},
+          f"the history has {listed}")
+
 
 def make(out, *args):
     """A component without Rust sources must not need rustc."""
@@ -574,10 +631,12 @@ def test_use(work, component, lists):
         test_slopcc_release(work)
         return
     payload = out / "build/release/tree/payload"
-    programs = [path.name for path in payload.glob("bin/*")]
-    check(ordinary(payload / "bin", programs), f"the release has other programs: {programs}")
+    programs = sorted(contents(payload))  # each with its directory, such as bin/slopbox
+    package = split.tomllib.loads((ROOT / "packages/base.toml").read_text())[component]
+    check(ordinary(payload, programs) and programs == sorted(package["programs"]),
+          f"the release has other programs than the package made here: {programs}")
     if (out / "recipe/build.sh.in").exists():
-        test_recipe(work, programs, lists["recipe-suite"])
+        test_recipe(work, programs, lists.get("recipe-suite"))
     else:
         check("which has no recipe" in output and "without a recipe" in output, output)
 
@@ -930,7 +989,8 @@ def run_recipe(work, source, added=None):
 def test_recipe(work, programs, suite):
     """The recipe's programs, built with slopcc, pass the suite in the place of the ordinary
     ones. The library is GCC's build of it. A source file that the recipe does not name must
-    be in the program too."""
+    be in the program too. Without a suite, for a program that may not run on this host, only
+    that is tested. programs are places in the package."""
     out, recipe = work / "repository", work / "recipe"
     tools = recipe / "deps/slopcc"
     (tools / "bin").mkdir(parents=True)
@@ -945,21 +1005,24 @@ def test_recipe(work, programs, suite):
     check(modes(recipe / "build") == payload,
           f"the recipe installs {modes(recipe / 'build')}, the package has {payload}")
 
-    check(any(b"a file added later" in path.read_bytes()
-              for path in (recipe / "build/bin").iterdir()),
+    check(any(b"a file added later" in (recipe / "build" / place).read_bytes()
+              for place in programs),
           "the recipe does not compile every source file")
+    if not suite:
+        return
 
     # make must take these programs as they are: -o names their audits, which it then neither
     # makes again nor compares with anything.
     built = out / "build/bin"
-    for name in programs:
+    names = {Path(place).name: recipe / "build" / place for place in programs}
+    for name, compiled in names.items():
         shutil.copy2(built / name, recipe / name)
-        shutil.copyfile(recipe / "build/bin" / name, built / name)
-    status, output = make(out, *(f"--old-file={out}/build/.audit-{name}" for name in programs),
+        shutil.copyfile(compiled, built / name)
+    status, output = make(out, *(f"--old-file={out}/build/.audit-{name}" for name in names),
                           suite)
     check(status == 0, f"the recipe's programs fail: {output}")
-    for name in programs:
-        check((built / name).read_bytes() == (recipe / "build/bin" / name).read_bytes(),
+    for name, compiled in names.items():
+        check((built / name).read_bytes() == compiled.read_bytes(),
               f"the suite ran with another {name} than the recipe's")
         shutil.copyfile(recipe / name, built / name)
         shutil.copystat(recipe / name, built / name)
@@ -967,7 +1030,7 @@ def test_recipe(work, programs, suite):
     if work.name == FULL:  # a recipe that hides a command of the system (D-243)
         hiding = shutil.copytree(out / "build/release/recipe", work / "hiding")
         with open(hiding / "build.sh", "a") as script:
-            script.write(f'\ncp "$DESTDIR/bin/{programs[0]}" "$DESTDIR/bin/ls"\n')
+            script.write(f'\ncp "$DESTDIR/{programs[0]}" "$DESTDIR/bin/ls"\n')
         run_recipe(work, hiding)
         found = modes(recipe / "build")
         check(found.pop("bin/ls", None) and found == payload, f"bin/ls is not noticed: {found}")

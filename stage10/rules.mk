@@ -1,24 +1,11 @@
 # Rules of stage10, read by the top Makefile after every vars.mk.
 
-.PHONY: image iso stage10-tools stage10-test slopboot slopboot-pin-test live-iso run-test-live \
+.PHONY: image iso stage10-test slopboot slopboot-pin-test live-iso run-test-live \
     run-test-stage10 run-tests-media image-locks locked-images run-test-locked-media
 
 CHECK_TARGETS += stage10-test
 
-$(OBJ)/stage10/%.o: stage10/%.c
-	@mkdir -p $(dir $@)
-	$(CC) $(CFLAGS) -c -o $@ $<
-
--include $(STAGE10_TOOLS:%=$(OBJ)/stage10/%.d)
-$(STAGE10_TOOLS:%=$(BIN)/stage10-%): $(BIN)/stage10-%: $(OBJ)/stage10/%.o $(SLOPLIBC_START) $(SLOPLIBC_LIB)
-	@mkdir -p $(dir $@)
-	$(CC) $(LDFLAGS) -Wl,-Map=$@.map -o $@ $^
-
-stage10-tools: $(STAGE10_TOOLS:%=$(BIN)/stage10-%)
-	@$(PYTHON) scripts/elf-audit.py --map $(BIN)/stage10-firstboot.map $(BIN)/stage10-firstboot
-	@$(PYTHON) scripts/elf-audit.py --map $(BIN)/stage10-install.map $(BIN)/stage10-install
-
-stage10-test: stage10-tools slopboot-pin-test
+stage10-test: $(STAGE10_FIRSTBOOT_AUDIT) $(STAGE10_INSTALL_AUDIT) slopboot-pin-test
 	$(PYTHON) scripts/tests/stage10-layout.py
 	$(PYTHON) scripts/tests/live-mounts-test.py
 	$(PYTHON) scripts/tests/stage10-hang-test.py
@@ -41,10 +28,10 @@ else
 endif
 	$(MAKE) -C slopboot BUILD="$(abspath $(BUILD))/slopboot" check
 
-image: stage10-tools $(STAGE10_BASE)
+image: $(STAGE10_FIRSTBOOT_AUDIT) $(STAGE10_BASE)
 	$(STAGE10_BUILD) image
 
-iso: image
+iso: image $(STAGE10_INSTALL_AUDIT)
 	$(STAGE10_BUILD) iso
 
 live-iso: $(STAGE10_BASE) slopgfx login-verify $(GPU_KMODS)/load-order

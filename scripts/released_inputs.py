@@ -71,7 +71,8 @@ TOOLCHAIN = "scripts/toolchain.mk"
 LIBRARIES_OF = {"spam": ("sloptls",)}
 # These do not link slopcrypto. Any other package is compared, also one that is new.
 WITHOUT_SLOPCRYPTO = {"slopbox", "slopcc", BOOTSTRAP, "slopfetch", "slopgfx", "slophello",
-                      "slopinit", "sloplog", "slopnet", "slopsh", "stage10"}
+                      "slopinit", "sloplog", "slopnet", "slopsh", "stage10-firstboot",
+                      "stage10-install"}
 
 
 def refuse(message):

@@ -1,0 +1,21 @@
+# The stage10-install package and its recipe. release.py fills in the version and the SHA-256 of
+# the source archive.
+[package]
+name = "stage10-install"
+version = "@VERSION@"
+description = "Installer that writes Slopinux to a blank disk"
+license = "MIT"
+maintainer = "Slopinux"
+architecture = ["x86_64"]
+
+[dependencies]
+runtime = []
+build = ["slopcc"]
+optional = []
+
+[source]
+file = "stage10-install-@VERSION@.tar.gz"
+sha256 = "@SHA256@"
+
+[build]
+script = "./build.sh"

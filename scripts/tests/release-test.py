@@ -57,7 +57,8 @@ sha256 = "@SHA256@"
 [build]
 script = "./build.sh"
 """
-LIBRARY_SCRIPT = "#!/bin/slopsh\n# slopsh-version: 1\nset -eu\ncd /build/src/sloplib\n"
+LIBRARY_SCRIPT = "#!/bin/slopsh\n# slopsh-version: 1\nset -eu\ncd /build/src/sloplib\n" \
+    "cp tool \"$DESTDIR/bin/tool\"\n"
 # spam package refuses root (D-112), and CI also runs this suite as root: release.py then
 # runs as this user. Group 0 lets it pass a /root that others may not enter.
 USER = {"user": 65534, "group": 0, "extra_groups": []} if os.geteuid() == 0 else {}
@@ -257,6 +258,10 @@ def test_prepare_refusals():
             (manifest, "slophello-@VERSION@", "other-@VERSION@", "[source] is not the file"),
             (manifest, "./build.sh", "./other.sh", "[build] is not the script"),
             (script, "src/slophello", "src/other", "does not build in /build/src/slophello-1.0.1"),
+            (script, "$DESTDIR/bin/slophello", "$DESTDIR/libexec/slophello",
+             "does not write $DESTDIR/bin/slophello"),
+            (script, "$DESTDIR/bin/slophello", "$DESTDIR/bin/slophello2",
+             "does not write $DESTDIR/bin/slophello"),
             (manifest, 'name = "slophello"', 'name = "../slophello"', "is not a package name"),
             (manifest, "[package]", "[package", "TOMLDecodeError"),
             (manifest, "[package]", "[other]", "KeyError: 'package'")):
@@ -536,6 +541,63 @@ def test_library_refusals():
     refused("names a recipe, but there is no build.sh.in")
 
 
+def test_program_release():
+    """`make release` in a program's repository, with component.mk as it is in the SDK and the
+    rest of the SDK reduced to what the rule needs."""
+    top = component("program-make")
+    (top / "sdk/bin").mkdir()
+    shutil.copyfile(ROOT / "scripts/component.mk", top / "sdk/component.mk")
+    shutil.copy2(BUILD / "bin/spam", top / "sdk/bin/spam")
+    (top / "sdk/sdk.mk").write_text(
+        "SDK := sdk\nBUILD ?= $(CURDIR)/build\nBIN = $(BUILD)/bin\n"
+        f"PYTHON := {sys.executable} -B\n")
+    (top / "slophello/vars.mk").write_text("")
+    (top / "slophello/rules.mk").write_text("$(BUILD)/.audit-slophello:\n\t@touch $@\n")
+    (top / "build/bin/slophello.map").write_text("")
+    (top / "Makefile").write_text("COMPONENT := slophello\ninclude sdk/component.mk\n")
+    settings = ("RELEASE_VERSION := 0.1.0\nRELEASE_PROGRAMS := slophello\n"
+                "RELEASE_SOURCES := LICENSE slophello/slophello.c\n")
+    script = top / "recipe/build.sh.in"
+    in_bin = script.read_text()
+
+    def make(more, *args, environment=(), **options):
+        """The status, the output and the prepared files, without the previous version."""
+        (top / "settings.mk").write_text(settings + more)
+        for name in ("release", "previous"):
+            shutil.rmtree(top / "build" / name, ignore_errors=True)
+        if USER:
+            for path in (top, *top.rglob("*")):
+                os.chown(path, 65534, 0, follow_symlinks=False)
+        result = subprocess.run(["make", "release", *args], cwd=top, text=True, timeout=120,
+                                env={"PATH": "/usr/bin:/bin", "HOME": str(HOME),
+                                     **dict(environment)},
+                                stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                stderr=subprocess.STDOUT, **USER)
+        return result.returncode, result.stdout, \
+            set(tree(top / OUT)) if (top / OUT).exists() else set()
+
+    # RELEASE_DIRECTORY (D-264): bin or libexec, and only settings.mk says which.
+    libexec = "RELEASE_DIRECTORY := libexec\n"
+    for more, text, place in (("", in_bin, "bin"), (libexec, in_bin.replace("/bin/slophello",
+                                                    "/libexec/slophello"), "libexec")):
+        script.write_text(text)
+        for environment in ({}, {"RELEASE_DIRECTORY": "libexec" if place == "bin" else "bin"}):
+            status, output, files = make(more, environment=environment)
+            check(status == 0 and "rolled back" in output
+                  and f"tree/payload/{place}/slophello" in files, f"{place}, {environment}: {output}")
+        for arguments in (("RELEASE_DIRECTORY=libexec",), ("RELEASE_DIRECTORY=bin",), ("-e",)):
+            status, output, files = make(more, *arguments,
+                                         environment={"RELEASE_DIRECTORY": place})
+            check(status != 0 and "set in settings.mk only" in output and not files,
+                  f"{more}{arguments}: {output}")
+        status, output, files = make("" if more else libexec)  # the recipe has the other place
+        check(status != 0 and "does not write $DESTDIR/" in output and not files, output)
+    for word in ("libexc", "bin/", "./bin", "bin libexec", ""):
+        status, output, files = make(f"RELEASE_DIRECTORY := {word}\n")
+        check(status != 0 and "must be bin or libexec" in output and not files,
+              f"RELEASE_DIRECTORY {word!r}: {output}")
+
+
 def test_component_release():
     """`make release` in a library's repository, with component.mk as it is in the SDK and the
     rest of the SDK reduced to what the rule needs."""
@@ -731,7 +793,8 @@ def main():
     shutil.rmtree(WORK, ignore_errors=True)
     HOME.mkdir(parents=True)
     for test in (test_prepare, test_prepare_refusals, test_source, test_without_recipe,
-                 test_recipes, test_library, test_library_refusals, test_component_release, test_try):
+                 test_recipes, test_library, test_library_refusals, test_program_release,
+                 test_component_release, test_try):
         try:
             test()
         except AssertionError as error:

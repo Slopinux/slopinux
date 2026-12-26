@@ -46,7 +46,7 @@ never end up in a runtime image, and the ELF audit enforces that.
 
 ## Running tests
 
-Tests of one component are described in its own file (D-234): [sloplibc](sloplibc/TESTING.md), [slopinit](slopinit/TESTING.md), [sloplog](sloplog/TESTING.md), [slopbox](slopbox/TESTING.md), [slopsh](slopsh/TESTING.md), [slopuser](slopuser/TESTING.md), [slopcrypto](slopcrypto/TESTING.md), [sloptls](sloptls/TESTING.md), [slopnet](slopnet/TESTING.md), [spam](spam/TESTING.md), [slopfetch](slopfetch/TESTING.md), [slopgfx](slopgfx/TESTING.md), [slopcc](slopcc/TESTING.md), [rust-port](rust-port/TESTING.md), [stage10](stage10/TESTING.md).
+Tests of one component are described in its own file (D-234): [sloplibc](sloplibc/TESTING.md), [slopinit](slopinit/TESTING.md), [sloplog](sloplog/TESTING.md), [slopbox](slopbox/TESTING.md), [slopsh](slopsh/TESTING.md), [slopuser](slopuser/TESTING.md), [slopcrypto](slopcrypto/TESTING.md), [sloptls](sloptls/TESTING.md), [slopnet](slopnet/TESTING.md), [spam](spam/TESTING.md), [slopfetch](slopfetch/TESTING.md), [slopgfx](slopgfx/TESTING.md), [slopcc](slopcc/TESTING.md), [rust-port](rust-port/TESTING.md), [stage10](stage10/TESTING.md), [stage10-firstboot](stage10-firstboot/TESTING.md), [stage10-install](stage10-install/TESTING.md).
 This section keeps the tests of shared tools and of whole images. Describe a new test in
 the file of the component it tests.
 
@@ -375,16 +375,17 @@ the file of the component it tests.
   files that contain only their own name, without the tools that make filesystems. What `make
   packages` wrote must be the programs of `build/bin` byte for byte, with the right modes and
   `SHA256SUMS`, and pass the ELF audit.
-- `make sdk-test` (part of `check`) — builds `sloplibc`, `slopcrypto`, `slophello`, `slopfetch`, `slopbox`, `slopsh`,
-  `slopgfx`, `slopcc` (with `slopas`, `slopld`, `sloparc` and `cc`), `sloptls` and `spam` one at a time
-  in `build/test/sdk/`, from a copy of the component's directory and the unpacked archive of
+- `make sdk-test` (part of `check`) — builds `sloplibc`, `slopcrypto`, `slophello`, `slopfetch`, `slopbox`,
+  `slopsh`, `slopgfx`, `slopcc` (with `slopas`, `slopld`, `sloparc` and `cc`), `sloptls`, `spam`,
+  `stage10-firstboot` and `stage10-install` one at a time in `build/test/sdk/`, from a copy of the
+  component's directory and the unpacked archive of
   `make sdk-archive` (D-238, D-240).
   Every program must pass the audit there and equal the ordinary build's byte for byte;
   for `sloptls`, `slopcrypto` and `sloplibc` that is the library, which holds nothing to audit until a program
   links it.
   No command, source or header may lie elsewhere in this repository. `spam` also gets
   `sloptls/`. No production build may use the SDK's `test/` or `source/`.
-  Then the component's directory in `tests/` is added and 25 test programs are compared in
+  Then the component's directory in `tests/` is added and its test programs are compared in
   the same way: every one that links the SDK's test part, UBSan builds above all, and the
   other C ones. `slopcc` also compiles itself with the SDK's source of `sloplibc` (stage 2,
   `-O0`) and the SDK's copy of the build driver, and the five tools must equal those of `make slopcc-stage2` (D-248).
@@ -407,7 +408,8 @@ the file of the component it tests.
   The recipe's commands, run on this host with `slopsh` and `slopcc`, must install the files of
   the package with their modes and no others, so that a recipe cannot hide a command of the
   system either (D-243), and its programs must pass the suite `recipe-suite` there, also with a
-  source file more.
+  source file more. The two programs of Stage 10 may not run on the host and have no such suite
+  (D-264): there the recipe's program is only built.
   A library has no recipe; its `make release` builds it from the released archive (D-254).
   `spam` has none either, and gets the source of `sloptls` as such an archive, made here. That
   archive must be refused when it is changed, and the unpacked source when its lock is newer or
@@ -428,7 +430,7 @@ the file of the component it tests.
   library and RSA test entry, differ with a changed source, and fail for a declaration that only the
   SDK's crate has, for a `slopcrypto/` without its lock and for a `build/` made with the other one.
   What is the same for every component is tested with `slopfetch` only: all of `make check`, a
-  made-up history with merges and renames, one with the same change on two branches, a repository
+  made-up history with merges and renames, one whose files had other paths before (`former`), one with the same change on two branches, a repository
   written again with `--published` after a copied file left the list (#531: both branches must
   contain the published ones and keep changes made only there; a change in the published `main` and
   a conflict must be refused), and what
@@ -445,7 +447,8 @@ the file of the component it tests.
   component that has a `split.toml` and a `tests/NAME/boot.sl`, and run that script in the
   SDK's test image; for `spam` it is only `make boot-test-spam`, because its other QEMU suites
   take minutes and run here anyway. `sloplibc` has no such script and boots `libc-test`
-  with `make run-test-libc`. `slophello` must boot as PID 1 from its own directory and
+  with `make run-test-libc`. The two programs of Stage 10 boot twice: alone as PID 1, where they must
+  give up and power off, and with their `boot.sl`. `slophello` must boot as PID 1 from its own directory and
   the unpacked archive. With this build's `slopinit` as the component's program a boot test
   must pass.
   Six more boots must fail, each with the line on the console that shows why: a script

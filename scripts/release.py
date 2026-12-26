@@ -10,6 +10,7 @@ release.py prepare RECIPE VERSION OUT [--sources FILE...] [--programs PLACE=FILE
     OUT/recipe/   package.toml, build.sh and sources/NAME-VERSION.tar.gz with the
                   sources, for `spam package --recipe` and `spam build`
     OUT/SHA256SUMS
+  The script must name each program as $DESTDIR/PLACE.
   Without --sources it is a package without a recipe, for a program that cannot be built on
   Slopinux (D-254): there is no OUT/recipe/, and package.toml.in must not promise one.
   With --library it is the package of a library (D-261), and OUT also has the archive
@@ -308,6 +309,12 @@ def prepare(args):
     for place in files:
         if place.startswith("bin/"):
             refuse(f"{place}: would not be executable; name it with --programs")
+    if recipe:  # The package and the recipe must have the programs at the same places.
+        script = contents(templates / "build.sh.in").decode(errors="replace")
+        for place in sorted(programs):
+            if not re.search(rf"\$DESTDIR/{re.escape(place)}(?![\w/.+-])", script):
+                refuse(f"{templates / 'build.sh.in'}: does not write $DESTDIR/{place}, which the "
+                       "package has")
     manifest = None if recipe else binary_manifest(
         templates, args.version, "are no --sources" if library is None else "is no build.sh.in")
 
