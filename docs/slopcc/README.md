@@ -7188,7 +7188,7 @@ choices of D-219 await the owners.
 | Package | Content | Made by |
 |---|---|---|
 | `slopcc-bootstrap` 0.1.0 | `bin/`: stage 2's slopcc, slopas, slopld and sloparc | the ordinary build; `spam package` signs it |
-| `slopcc` 0.1.1 | `bin/`: the four tools and `cc` (§21); `lib/`: `libsloplibc.a`, `start.o`; `include/`: sloplibc's headers | `spam build` from source, with `slopcc-bootstrap` |
+| `slopcc` 0.1.2 | `bin/`: the four tools and `cc` (§21); `lib/`: `libsloplibc.a`, `start.o`; `include/`: sloplibc's headers | `spam build` from source, with `slopcc-bootstrap` |
 | `slophello` 0.1.0 | `bin/slophello` | `spam build` from source, with `slopcc` |
 
 ### Using the compiler in a recipe
@@ -7201,6 +7201,11 @@ paths in the script, as `spam/recipes/slophello/build.sh.in` does:
 /deps/slopcc/bin/slopld -static -o "$DESTDIR/bin/hello" hello.o \
     /deps/slopcc/lib/start.o /deps/slopcc/lib/libsloplibc.a
 ```
+
+A recipe that needs something of the C library which an older release does not have names the first
+one that has it, and one that takes the library from this package also excludes 0.2.0, which will
+not have it (D-261): `slopcc@>=0.1.2,<0.2.0` in the recipes of all components but
+`slopfetch` (D-277).
 
 ### `make slopcc-packages`
 
@@ -7266,7 +7271,8 @@ The guest has QEMU's default 256 MiB of memory.
 ### Not done in 14n
 
 - Publishing: a key holder does it (326.b). `slopcc` 0.1.0 and 0.1.1 are in the live
-  `dev` repository ([LIVE-REPO.md](../spam/LIVE-REPO.md)); `slopcc-bootstrap` is not.
+  `dev` repository ([LIVE-REPO.md](../spam/LIVE-REPO.md)); `slopcc-bootstrap` is not. 0.1.2, the
+  version made here, is not published yet.
 - `slopcc` does not link (`cc` does, §21), and recipes cannot find it by name (D-219, 322.a).
 
 ## 21. The command `cc`

@@ -19,13 +19,22 @@ once more in `make system-check`, with all seeds.
 | B | `slopcc-fuzz`, `slopcc-parse-fuzz`, `slopcc-sema-fuzz` | the same sources as seeds; they also pass without them, with fewer seeds | slopcc's repository |
 | B | `slopcc-packages`, `slopcc-packages-test` | `scripts/make-slopcc-packages.py`, `spam/recipes/`, `slophello.c` | slopcc's repository |
 | B | `slopcc-libc-stage2`; `slopcc-opt-suites`, the two stage 2 jobs and `slopcc-stage2-suites-check` | the slopcc build in that checkout; the suites they run | slopcc's repository |
-| C | `slopcc-libc`, `slopcc-libc-test`, `slopcc-libc-compare`, `slopcc-libc-compare-test`, `slopcc-build-check-test`, `slopcc-pinned-test`, `slopcc-libc-repro`, `slopcc-libc-opt`, `slopcc-slopsh-opt-test`, `slopcc-components-test` and `-ubsan-test` with every `*-slopcc` host suite, every `run-test-*-slopcc`, `run-test-slopcc-package`, `slopsh-spam-path-test`, `slopsh-left-out-test` | the components, their suites and images, and one slopcc | this repository, with a pinned `slopcc` package |
+| C | `slopcc-libc`, `slopcc-libc-test`, `slopcc-libc-compare`, `slopcc-libc-compare-test`, `slopcc-build-check-test`, `slopcc-pinned-test`, `recipe-compiler-test`, `slopcc-libc-repro`, `slopcc-libc-opt`, `slopcc-slopsh-opt-test`, `slopcc-components-test` and `-ubsan-test` with every `*-slopcc` host suite, every `run-test-*-slopcc`, `run-test-slopcc-package`, `slopsh-spam-path-test`, `slopsh-left-out-test` | the components, their suites and images, and one slopcc | this repository, with a pinned `slopcc` package |
 
 The rules of group C, and of `slopcc-libc-stage2`, are in `slopcc-build/`, their own scripts in
 `tests/slopcc-build/`. `SLOPB_TOOLS` names the compiler they use: `make
 SLOPB_TOOLS=/path/to/slopcc-package/bin slopcc-components-test`. `slopcc/` and `tests/slopcc/`
 have the rest.
 
+- `make recipe-compiler-test` (part of `make check`; D-277,
+  `tests/slopcc-build/recipe_compiler_test.py`) — the recipe of every component that builds with
+  `slopcc`, as its release has it. With a local repository that has only stand-ins for 0.1.0 and
+  0.1.1, `spam build` must refuse it before anything is fetched or run. With the package of `make
+  slopcc-packages` and a stand-in for 0.2.0 beside them SPAM must take that package, and `slopsh`
+  must build the recipe with the files that SPAM unpacked. A recipe without the limit must get
+  0.1.1, so the test can fail. `slopfetch`'s recipe asks for any `slopcc` and is only built. `spam
+  build` runs without its sandbox here. About 5 s. As root only the build of the recipes is
+  tested, because `spam build` refuses root.
 - `make slopcc-pinned-test` (part of `make check`; D-253,
   `tests/slopcc-build/pinned_test.py`) — group C with a slopcc that this tree did not build.
   In an empty build directory make gets only copies of the tools in the package that
@@ -67,11 +76,12 @@ have the rest.
   byte for byte what the installed `slopcc` and `slopld` make. Then the same files are
   published as two packages, `sloplibc` and a `slopcc` 0.2.0 that needs it (D-261): `sloplibc` is
   refused beside the old `slopcc`, a recipe builds with `cc` in the sandbox, and after an upgrade
-  and after the rollback `cc` gives the same program. The same follows with the package that
-  `sloplibc`'s own repository prepares, whose library GCC compiled: a recipe with `cc` and one
+  and after the rollback `cc` gives the same program. A recipe
+  that asks for `slopcc@>=0.1.2,<0.2.0` still builds with the older one (D-277). The same follows
+  with the package that `sloplibc`'s own repository prepares, whose library GCC compiled: a recipe with `cc` and one
   with the paths of D-261's step 3 must give the `slophello` that the same compiler and library
   give outside, after the upgrade `cc` must link the new library, and after the rollback the old
-  one. All of these programs run. 103 checks. It has no default-build twin (`NO_TWIN` in
+  one. All of these programs run. 105 checks. It has no default-build twin (`NO_TWIN` in
   `run-test-images-test.py`).
 - `make slopcc-packages-test` (part of `make check`; issue #402,
   `tests/slopcc/slopcc_packages_test.py`) — builds a synthetic prepared tree with

@@ -293,6 +293,7 @@ one and mark the old one `Superseded by D-NNN`.
 | D-272 | A component's repository pins the header of another program (amends D-254, D-269) | project (this file) |
 | D-273 | The journal's tests divide by program, and a chain test stays here (amends D-269, D-271) | project (this file) |
 | D-274 | The images that test slopinit stay here, and slopctl gets a suite of its own (amends D-269) | project (this file) |
+| D-277 | Which `slopcc` the recipes of the components ask for (amends D-261) | project (this file) |
 
 ---
 
@@ -3502,14 +3503,16 @@ one and mark the old one `Superseded by D-NNN`.
      (`slophello`, `slopfetch`, `slopbox`, `slopsh`, `slopgfx`, `slopnet`,
      `stage10-firstboot`, `stage10-install`, `stage6-journal-record`, `stage6-crash-writer`,
      `sloplogd`, `sloplog`, `slopinit`, `slopctl`):
-     `build = ["slopcc", "sloplibc"]` and `/deps/sloplibc/...`, the paths and the dependency in
-     one change, not before `sloplibc` is in the channel. They work with the old and the new
-     `slopcc`. `split-test.py` then has to run each recipe with a `slopcc` that has only `bin/` and
+     `build = ["slopcc@>=0.1.2", "sloplibc"]` and `/deps/sloplibc/...`, the paths and the
+     dependencies in one change, not before `sloplibc` is in the channel. The limit `<0.2.0` of
+     D-277 goes in the same change. They work with the old and the new `slopcc`.
+     `split-test.py` then has to run each recipe with a `slopcc` that has only `bin/` and
      with the library beside it. `release-test` fails if a recipe is missing in this list.
   4. `slopcc` 0.2.0 without `include/` and `lib/`, with `runtime = ["sloplibc"]`. Before it,
      `release.py try` must be able to publish a dependency beside the package, and
      `make-slopcc-packages.py` and `run-test-slopcc-package` must expect the new layout. Recipes
-     from before step 3 fail from then on with a missing file, unless they ask for `slopcc@<0.2.0`.
+     from before step 3 fail from then on with a missing file, unless they ask for `slopcc@<0.2.0`,
+     as twelve do (D-277). So a 0.1 release has to stay in the channel.
   5. Then the copy in `slopcc`'s package is gone
      ([the list of copies](DECENTRALIZATION.md#copies-that-exist-only-for-the-move)).
 
@@ -3983,3 +3986,37 @@ one and mark the old one `Superseded by D-NNN`.
     only for a test.
 - **Limits:** `slopinit`'s repository tests less in a boot than the images here do: not the accounts of
   services, the terminals, the journal or the rescue shell. A release is pinned here only when those pass.
+
+## D-277 — Which `slopcc` the recipes of the components ask for (amends D-261)
+
+- **Date:** 2026-12-26 · **Status:** proposed for review.
+- **Problem:** the recipes asked for any `slopcc`. The published 0.1.1 has no `slopio.h` and no
+  `slop_write_all`, so `slopbox`, `slopsh`, `slopnet`, `slopgfx`, `stage6-crash-writer` and
+  `stage6-journal-record` failed in the compiler
+  ([#550](https://github.com/Slopinux/slopinux/issues/550)). `sloplogd`, `sloplog`, `slopinit` and
+  `slopctl`, whose repositories were prepared since, use it too. The package made here has both, but
+  was also called 0.1.1.
+- **Choice:**
+  1. The package made here is `slopcc` 0.1.2. `slopcc-bootstrap` stays 0.1.0: it was never
+     published, and it has only the four tools, without the C library.
+  2. Twelve recipes that take the C library from `slopcc`'s package ask for `slopcc@>=0.1.2,<0.2.0`:
+     those ten, `stage10-firstboot` and `stage10-install`. That is the first release with what they use, and none without the
+     library (D-261 step 4). SPAM then refuses 0.1.1 before it fetches or runs anything.
+  3. The two programs of Stage 10 build with 0.1.1 today and ask for the same all the same. The tests
+     build recipes only with this tree's compiler, and one rule is easier to keep than a list
+     of who uses which function.
+  4. `slopfetch` is the exception and asks for any `slopcc`. It has its own repository, where its files
+     change from now on, its recipe builds with 0.1.1 (#550), and its release 0.1.3 comes before
+     `slopcc` 0.1.2.
+  5. When a component starts to use something newer of the C library, the lower limit of its recipe
+     rises to the first release of `slopcc` that has it, in the same change.
+- **Consequences:** `slopcc` 0.1.2 must be in the channel before the release of any of the twelve, but
+  not before that of `slopfetch`.
+- **Alternatives:** one place for the text instead of twelve would need a placeholder in `release.py`,
+  which is in the published `sdk-2`, and each recipe goes to its own repository anyway.
+  `release-test` requires the same text in all of them.
+- **Limits:**
+  - The recipe of `slopfetch` 0.1.3 can no longer be built when `slopcc` 0.2.0 is out, so `slopfetch`
+    needs its release of D-261 step 3 before that.
+  - `spam/recipes/slophello` and `slophello`'s own repository ask for any `slopcc` too: they work with
+    every published one, until D-261 step 3 changes them.

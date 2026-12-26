@@ -29,7 +29,7 @@ import release
 
 ROOT = Path(__file__).resolve().parents[1]
 RECIPES = ROOT / "spam" / "recipes"
-VERSIONS = {"slopcc": "0.1.1", "slophello": "0.1.0"}  # of the packages with a recipe
+VERSIONS = {"slopcc": "0.1.2", "slophello": "0.1.0"}  # of the packages with a recipe
 TOOLS = ("slopcc", "slopas", "slopld", "sloparc")   # of the starting package
 PROGRAMS = (*TOOLS, "cc")                           # of the slopcc package
 INCLUDE = "sloplibc/include/"
