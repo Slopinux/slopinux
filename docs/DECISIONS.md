@@ -290,6 +290,7 @@ one and mark the old one `Superseded by D-NNN`.
 | D-269 | Where the header of a protocol is and what it holds (amends D-265) | project (this file) |
 | D-270 | What `slopauth` holds and what its header shows (details of D-266) | project (this file) |
 | D-271 | The packages `slopinit` and `sloplog` are divided, `slopuser` is not (amends D-245, D-258, D-266) | project (this file) |
+| D-275 | ZBager signs the base packages for `core`; binaries first, recipes later (amends D-266) | project (this file) |
 
 ---
 
@@ -3891,3 +3892,23 @@ one and mark the old one `Superseded by D-NNN`.
   - The images do not change.
 - **Limits:** if a program of another package ever needs `slopauth`, this has to be decided again: the
   code must not be copied (D-266).
+
+## D-275 — ZBager signs the base packages for `core`; binaries first, recipes later (amends D-266)
+
+- **Date:** 2026-12-26 · **Status:** decided by both owners, ZBager and Brzechuu.
+- **Problem:** D-266 left open who signs for `core`. It also wants a recipe beside the binary of each
+  package (item 8). The base packages have none as long as they are made here, because a recipe is
+  written by a component's own repository. Waiting for all of those would also hold back the images
+  made from packages.
+- **Choice:**
+  1. ZBager signs the twelve packages of `packages/base.toml` for `core`: the archives with the
+     publisher key `3a9dc2f8…`, and the channel's `targets`. Brzechuu's keys stay valid for `core`,
+     where one signature of two owners is enough.
+  2. They are published as binaries first. The recipes follow for the same versions: SPAM accepts a
+     recipe for a version whose binary is already in the channel.
+  3. *Proposed:* the recipe of a published version is made from the sources of that version's tag,
+     never from newer ones.
+- **Consequences:**
+  - `spam install NAME` and `--binary` work now, `--build` does not yet.
+  - The first release from a component's own repository is 0.1.1, because 0.1.0 is taken.
+- **Limits:** `spam` gets no recipe before the optional Rust package (D-266 item 10).

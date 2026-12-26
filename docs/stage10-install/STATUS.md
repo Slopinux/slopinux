@@ -26,4 +26,4 @@ None recorded besides *Known problems* above.
 ## Next tasks
 
 1. Move to its own repository ([the steps](../DECENTRALIZATION.md#moving-a-component), D-264). The
-   files are ready; the first release there is 0.1.0. Nobody has created the repository yet.
+   files are ready; the first release there is 0.1.1, because 0.1.0 was made here. Nobody has created the repository yet.

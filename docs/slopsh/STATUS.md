@@ -59,5 +59,5 @@ Only verified facts, current state only: replace outdated text, do not add a log
 ## Next tasks
 
 1. Move to its own repository ([the steps](../DECENTRALIZATION.md#moving-a-component), D-249,
-   slopsh-001). The files are ready; the first release there is 0.1.0.
+   slopsh-001). The files are ready; the first release there is 0.1.1, because 0.1.0 was made here.
 2. Stage 7 (bugs and known issues, D-032).
