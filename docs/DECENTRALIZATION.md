@@ -97,11 +97,13 @@ pass their QEMU suites, and a missing package stops the build.
 No base package is published yet, so there is no lock in this repository. Until then every
 image is a development image, built from this tree. Only an owner signs, publishes and merges:
 
-1. **Owner:** decide who signs for `core`, and which repository the images use. All base
-   packages must be in that one repository, `slopfetch` too, which is planned for `dev`.
+1. **Owner:** decide who signs for `core`. All base packages, `slopfetch` too, must be in the
+   one repository that the images use (D-256). `core` is the one meant for that. Decide which
+   kernel the images have.
 2. **Owner:** sign and publish the packages that `make packages` writes
    ([LIVE-REPO.md](spam/LIVE-REPO.md#publishing)). First raise `VERSION` in
-   `slopfetch/main.c` as described there.
+   `slopfetch/main.c` as described there. Leave out a component that has moved: its package comes
+   from its own release ([step 8](#moving-a-component)). A version never has two archives.
 3. **Owner or agent:** on the system that will build the images, best the container and
    package snapshot of CI, write the locks. `HEX` is the fingerprint a client gives to
    `spam repo add`, and `FILE` the CA file for `https`.
@@ -269,7 +271,8 @@ build on its own.
 4. **Owner:** merge that pull request when its CI passes. From then on the component changes
    only in its own repository, and the copy here stays as it is.
 5. **Agent:** if the first version in the table is not the one in the files, a pull request
-   there that raises it. **Owner:** merge it.
+   there that raises it. If a package with that version was already published from here, take the
+   next one. **Owner:** merge it.
 6. **Owner:** tag the release there, `X.Y.Z` being the version. CI tests it and keeps the
    unsigned files as the artifact `release`. Check, sign and publish them to `dev`
    ([LIVE-REPO.md](spam/LIVE-REPO.md#publishing)). The recipes need the package `slopcc` in
@@ -281,7 +284,9 @@ build on its own.
    ```
 
 7. **Agent:** in QEMU, install the package from `dev` and build it from the recipe.
-8. Steps 5 to 7 again for a second release, then update to it and roll back.
+8. Steps 5 to 7 again for a second release, then update to it and roll back. **Owner:** for a
+   package of the images, then publish the same signed files in `core` too, which the images use
+   (D-256).
 9. **Agent**, after phase 2: a pull request here that takes the pinned package into the images
    and removes the files under `moves` in `split.toml`, except `docs/NAME/DECISIONS.md` if the
    index in [DECISIONS.md](DECISIONS.md) has entries of it. Files under `copies` stay. It also

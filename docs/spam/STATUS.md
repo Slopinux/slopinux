@@ -152,5 +152,6 @@ Stage 8 items #1 to #13 and the recipe work (#426 to #439) are merged. Start wit
    D-119 (alert wording, fix round 3), D-120 L–S, D-129, D-130, D-132 (twenty questions, the
    per-file limit first), D-133, D-134 (a)–(s) and seven review questions, D-135 (the two
    file formats first), D-136, D-138 and D-139.
-3. Measure `Targets::parse` and the repository commands on a 16,384-entry document
+3. Warn when an installed package hides a command of the system (the owners' decision, D-256).
+4. Measure `Targets::parse` and the repository commands on a 16,384-entry document
    (see *Known issues*).

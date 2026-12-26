@@ -274,6 +274,7 @@ one and mark the old one `Superseded by D-NNN`.
 | D-253 | slopcc's own suites move with it; the slopcc build of the components stays | project (this file) |
 | D-254 | A library is released as source, and its user pins the archive (amends D-242, D-249) | project (this file) |
 | D-255 | slopcc's repository: two packages in a release, and a pinned checkout for the system's sources | project (this file) |
+| D-256 | The owners' answers to the open questions of the split (amends D-243, D-250) | project (this file) |
 
 ---
 
@@ -3259,3 +3260,26 @@ one and mark the old one `Superseded by D-NNN`.
   all 22 QEMU suites with no kernel panic; targeted logs and temporary
   failure-injection images remain under ignored `build/`; full check results are
   recorded in STATUS.md. No dependency was added.
+
+## D-256 — The owners' answers to the open questions of the split (amends D-243, D-250)
+
+- **Date:** 2026-12-23 · **Status:** decided by the owners. The details of the kernel are open.
+- **Problem:** D-243 to D-255 left some questions to the owners.
+- **Choice:**
+  1. **A package that hides a system command** (D-243): SPAM will warn when it installs one, also
+     from other publishers. It does not refuse, because an owner of a system may want it. The
+     release script still refuses such a package of ours. The warning is not written yet.
+  2. **One signed SPAM channel for all base packages** of an image, `slopfetch` too. This is about
+     where packages are published: each program and package has its own Git repository
+     (Slopinux/slopinux#522).
+  3. **A newer package does not stop the build of an image** (D-250): the lock file decides.
+  4. **A change of `login-verify`** starts here, then `slopgfx` follows, and both packages come
+     into the images in one pull request ([its README](slopuser/README.md#changing-the-interface)).
+  5. **`Slopinux/sloplibc` becomes the canonical home of `sloplibc`**, with its own versioned SPAM
+     package. The SDK may include matching, pinned source and build artifacts for those who need
+     them, as the compiler does for its self-build (D-248).
+  6. **The kernel:** the images shall not depend on Arch's kernel. The owners want either a kernel
+     that the user brings or one from kernel.org. Which of the two, or both, is to be decided
+     before the first released image. Until then D-010 applies.
+- **Limits:** a build already takes any kernel with `KERNEL=FILE`, if the modules of its release
+  are installed. An installed system has no command to change its kernel.
