@@ -78,7 +78,7 @@ the one place where the source is changed, also if there is already a copy elsew
 | Repository | Holds | Today in | Edit it in | Together with | Used by | State |
 |---|---|---|---|---|---|---|
 | `slophello` | program | `slophello/` | its own repository | nothing | Stage 1 image, the Rust package's test image, SDK, compiler and SPAM tests | has its repository; switches to the SDK (3A) |
-| `slopfetch` | program, only a SPAM package (D-268) | its own repository | here | nothing | no image | moved: 0.1.3 is published in `dev`; no files here any more |
+| `slopfetch` | program, only a SPAM package (D-268) | its own repository | its own repository | nothing | no image | moved: 0.1.3 is published in `dev`; no files here any more |
 | `slopbox` | program; its commands are links to it | `slopbox/` | here | nothing | images, SDK | prepared |
 | `slopsh` | program | `slopsh/` | here | nothing | images, SDK | prepared |
 | `slopgfx` | program; `slopui` is a link to it | `slopgfx/` | here | nothing; starts `login-verify` | images | prepared |
@@ -109,9 +109,9 @@ gets its repository when it becomes a package.
 ### The order
 
 1. **The SDK, then the seven prepared components.** `slopfetch` was the first, as the pilot. Its
-   recipe builds with the `slopcc` 0.1.1 that is in `dev`. The recipes of all others, here and in
-   the items below, ask for 0.1.2 (D-277), so that has to be in `dev` before the first of them is
-   released. Their two releases and the images follow [the steps below](#moving-a-component).
+   recipe builds with the `slopcc` 0.1.1 that is in `dev`. The twelve recipes that D-277 names, of
+   programs here and in the items below, ask for 0.1.2, so that has to be in `dev` before the first
+   of them is released. Their two releases and the images follow [the steps below](#moving-a-component).
 2. **`sloplibc`, then `slopcrypto`.** After that the SDK is made from their pinned releases, not
    from files here. The work can be prepared side by side with item 1. Both are prepared, and
    neither needs a release of the other for a changed function of `slopcrypto` (D-263).
@@ -363,7 +363,7 @@ repository, and its second release edits nothing here except the pinned version.
 
 The steps are the same for every component; `NAME` is its name, and the table below has what
 differs. Everything that can be prepared here is done for the components in that table. `sdk-2` is
-published, and the base packages 0.1.0 were made here (D-275). No component has moved yet.
+published, and the base packages 0.1.0 were made here (D-275). `slopfetch` has moved, as the first.
 
 `NAME/repository/` holds what only the new repository needs and only this component has: the
 recipe, the README, `settings.mk` and the list of its files, `split.toml`. The Makefile, CI, agent
@@ -432,8 +432,8 @@ build on its own.
    Look at these changes and merge them there by hand.
 
    Before the next step, compare the moved files with those of `COMMIT`, and require a new CI run
-   with exactly the published SDK. `slophello`'s pull request still names `sdk-1`. The shared files
-   in the nine other component repositories are older than those here until this is done.
+   with exactly the published SDK. The shared files in a component's repository are older than those
+   here until this is done.
 4. **Owner:** merge that pull request when its CI passes. From then on the component changes only
    in its own repository, and the copy here stays as it is. Only the copy of a library follows
    its releases: until step 9 the SDK and the packages made here contain the copy, so each
@@ -447,8 +447,9 @@ build on its own.
 6. **Owner:** tag the release there, `X.Y.Z` being the version. CI tests it and keeps the
    unsigned files as the artifact `release`. Check, sign and publish them to `dev`
    ([LIVE-REPO.md](spam/LIVE-REPO.md#publishing)). The recipes need the package
-   `slopcc` in one of the channels that the user has added: any version for `slopfetch`, 0.1.2 for
-   the others (D-277). `dev` has only 0.1.1, so release `slopcc` before those.
+   `slopcc` in one of the channels that the user has added: any version for `slopfetch` and
+   `slophello`, 0.1.2 for the twelve that D-277 names. `dev` has only 0.1.1, so release `slopcc`
+   before those twelve.
 
    ```sh
    git tag vX.Y.Z RELEASE_COMMIT
