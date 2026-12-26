@@ -35,7 +35,7 @@ Their two programs: [stage10-firstboot](../stage10-firstboot/STATUS.md) and
 
 - **State:** SYSTEM-TESTED
 - **Implemented:** UEFI disk, installer ISO and first-boot accounts (D-228); these and Live also from a lock file (D-250), each with a report of its contents, the installer also with one of the disk in it (D-251)
-- **Missing:** stable release; real lock files, which need published packages
+- **Missing:** stable release; real lock files, which need the first release of our kernel (D-257)
 - **Builds:** `image`, `iso`; `image-locks`, `locked-images`
 - **Tests:** `locked-image-test`, `run-test-locked-media` PASS 2026-12-25 (KVM); `stage10-test` PASS 2026-12-25; `run-test-stage10` (seven boots) PASS 2026-12-25 (KVM) and 2026-12-23 (TCG)
 - **Known problems:** QEMU only, fixed empty virtio disk, private ttyS0 required; no Secure Boot or hardware validation

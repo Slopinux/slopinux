@@ -291,6 +291,7 @@ one and mark the old one `Superseded by D-NNN`.
 | D-270 | What `slopauth` holds and what its header shows (details of D-266) | project (this file) |
 | D-271 | The packages `slopinit` and `sloplog` are divided, `slopuser` is not (amends D-245, D-258, D-266) | project (this file) |
 | D-272 | A component's repository pins the header of another program (amends D-254, D-269) | project (this file) |
+| D-275 | ZBager signs the base packages for `core`; binaries first, recipes later (amends D-266) | project (this file) |
 
 ---
 
@@ -3926,3 +3927,23 @@ one and mark the old one `Superseded by D-NNN`.
   - The headers in the SDK would make every change of a protocol a new SDK (D-269).
 - **Limits:** a header that includes another file cannot be pinned this way. Neither of the two does
   (D-269).
+
+## D-275 — ZBager signs the base packages for `core`; binaries first, recipes later (amends D-266)
+
+- **Date:** 2026-12-26 · **Status:** decided by both owners, ZBager and Brzechuu.
+- **Problem:** D-266 left open who signs for `core`. It also wants a recipe beside the binary of each
+  package (item 8). The base packages have none as long as they are made here, because a recipe is
+  written by a component's own repository. Waiting for all of those would also hold back the images
+  made from packages.
+- **Choice:**
+  1. ZBager signs the twelve packages of `packages/base.toml` for `core`: the archives with the
+     publisher key `3a9dc2f8…`, and the channel's `targets`. Brzechuu's keys stay valid for `core`,
+     where one signature of two owners is enough.
+  2. They are published as binaries first. The recipes follow for the same versions: SPAM accepts a
+     recipe for a version whose binary is already in the channel.
+  3. *Proposed:* the recipe of a published version is made from the sources of that version's tag,
+     never from newer ones.
+- **Consequences:**
+  - `spam install NAME` and `--binary` work now, `--build` does not yet.
+  - The first release from a component's own repository is 0.1.1, because 0.1.0 is taken.
+- **Limits:** `spam` gets no recipe before the optional Rust package (D-266 item 10).
