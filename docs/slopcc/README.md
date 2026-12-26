@@ -7202,8 +7202,8 @@ paths in the script, as `spam/recipes/slophello/build.sh.in` does:
 
 The lower limit is the first release whose C library has what the recipe needs. The upper one is there
 because 0.2.0 will not have the library any more (D-261). The twelve recipes that D-277 names ask for
-exactly this. `slopfetch` and `slophello` still ask for any `slopcc` and get the upper limit in step
-3 of D-261.
+exactly this. `slopfetch` and `slophello` still ask for any `slopcc`, until step 3 of D-261 changes
+them.
 
 ### `make slopcc-packages`
 
