@@ -61,7 +61,8 @@ seen("start", suite.POLL_TIMEOUT)
     "sloplog-test": ("tests/sloplog/test_sloplog.py", "suite.run()\n"),
     "journal-chain-test": ("scripts/tests/journal-chain-test.py", """
 suite.query()
-seen("polls", inspect.signature(suite.wait_until).parameters["timeout"].default)
+for step in suite.wait_until, suite.running, suite.follow:
+    seen("polls", inspect.signature(step).parameters["timeout"].default)
 """),
     "slopsh-test": ("tests/slopsh/test_slopsh.py", """
 test = suite.SlopshTests()
@@ -192,7 +193,7 @@ def expected(suite, limits, state=""):
     if suite == "sloplog-test":
         return {f"timeout {limits[0]}": 1}
     if suite == "journal-chain-test":
-        return {f"timeout {limits[1]}": 1, f"polls {limits[0]}": 1}
+        return {f"timeout {limits[1]}": 1, f"polls {limits[0]}": 3}
     if suite == "slopsh-test":
         return {f"timeout {limits[0]}": 1}
     if suite == "slopsh-fuzz":
