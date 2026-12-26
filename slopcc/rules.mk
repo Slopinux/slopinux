@@ -159,7 +159,7 @@ slopcc-diff: $(BUILD)/.audit-slopcc
 slopcc-fuzz: $(BUILD)/.audit-slopcc-pp-fuzz $(BUILD)/.audit-slopcc
 	@mkdir -p $(BUILD)/test/slopcc/fuzz
 	@timeout $$($(PYTHON) tests/slopcc/limits.py slopcc-fuzz) $(SLOPCC_PP_FUZZ) $(SLOPCC_FUZZ_CASES) -w$(BUILD)/test/slopcc/fuzz \
-	    -x$(SLOPCC_TOOLS)/slopcc -Isloplibc/include -Isloplibc/arch/x86_64 -Islopinit -Isloplog \
+	    -x$(SLOPCC_TOOLS)/slopcc -Isloplibc/include -Isloplibc/arch/x86_64 -Islopinit -Isloplogd \
 	    $(SLOPCC_FUZZ_SOURCES)
 
 # The parser (14b): syntax-tree cases and malformed inputs with exact expected output,
@@ -191,7 +191,7 @@ slopcc-sema-fuzz: $(BUILD)/.audit-slopcc-sema-fuzz
 	@mkdir -p $(BUILD)/test/slopcc/sema-fuzz/gcc
 	@timeout 900 $(SLOPCC_SEMA_FUZZ) $(SLOPCC_SEMA_FUZZ_CASES) \
 	    -w$(BUILD)/test/slopcc/sema-fuzz -Isloplibc/include -Isloplibc/arch/x86_64 \
-	    -Islopinit -Isloplog $(filter %.c,$(SLOPCC_FUZZ_SOURCES))
+	    -Islopinit -Isloplogd $(filter %.c,$(SLOPCC_FUZZ_SOURCES))
 	@CC="$(CC)" $(PYTHON) tests/slopcc/sema_fuzz_gcc_check.py $(BUILD)/test/slopcc/sema-fuzz/gcc
 
 # slopcc code generation (14d, D-140; docs/slopcc/README.md §10 "Tests").
@@ -599,7 +599,7 @@ slopcc-parse-fuzz: $(BUILD)/.audit-slopcc-parse-fuzz
 	@mkdir -p $(BUILD)/test/slopcc/parse-fuzz/gcc
 	@timeout 900 $(SLOPCC_PARSE_FUZZ) $(SLOPCC_PARSE_FUZZ_CASES) \
 	    -w$(BUILD)/test/slopcc/parse-fuzz -Isloplibc/include -Isloplibc/arch/x86_64 \
-	    -Islopinit -Isloplog $(filter %.c,$(SLOPCC_FUZZ_SOURCES))
+	    -Islopinit -Isloplogd $(filter %.c,$(SLOPCC_FUZZ_SOURCES))
 	@CC="$(CC)" $(PYTHON) tests/slopcc/fuzz_gcc_check.py $(BUILD)/test/slopcc/parse-fuzz/gcc
 
 # slopas (14g, D-142): hand-written cases with exact expected bytes, objects,

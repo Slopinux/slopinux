@@ -1,15 +1,11 @@
 # Variables of slopinit. The top Makefile reads every vars.mk before any rules.mk.
 
-# Stage 3 components: PID 1 and its control client, plus the journal daemon and client.
 SLOPINIT_OBJS := $(OBJ)/slopinit/main.o $(OBJ)/slopinit/util.o \
                  $(OBJ)/slopinit/service.o $(OBJ)/slopinit/supervise.o \
                  $(OBJ)/slopinit/logfwd.o $(OBJ)/slopinit/control.o \
                  $(OBJ)/slopinit/reload.o $(OBJ)/slopinit/rescue.o
 SLOPINIT       := $(BIN)/slopinit
 SLOPINIT_AUDIT := $(BUILD)/.audit-slopinit
-SLOPCTL        := $(BIN)/slopctl
-SLOPCTL_OBJ    := $(OBJ)/slopinit/slopctl.o
-SLOPCTL_AUDIT  := $(BUILD)/.audit-slopctl
 SLOPINIT_TEST  := $(BIN)/slopinit-test
 SLOPINIT_TEST_OBJS := $(OBJ)/tests/slopinit/service-test.o \
                       $(OBJ)/slopinit/service.o $(OBJ)/slopinit/reload.o \
@@ -23,9 +19,6 @@ LOGFWD_TEST_AUDIT := $(BUILD)/.audit-logfwd-test
 SLOPINIT_UBSAN_OBJS := $(patsubst $(OBJ)/%,$(OBJ)/ubsan/%,$(SLOPINIT_OBJS))
 SLOPINIT_UBSAN := $(BIN)/slopinit-ubsan
 SLOPINIT_UBSAN_AUDIT := $(BUILD)/.audit-slopinit-ubsan
-SLOPCTL_UBSAN_OBJ := $(OBJ)/ubsan/slopinit/slopctl.o
-SLOPCTL_UBSAN := $(BIN)/slopctl-ubsan
-SLOPCTL_UBSAN_AUDIT := $(BUILD)/.audit-slopctl-ubsan
 
 SLOPINIT_SELFTEST  := $(BIN)/slopinit-selftest
 SLOPINIT_SELFTEST_OBJ := $(OBJ)/tests/slopinit/selftest.o

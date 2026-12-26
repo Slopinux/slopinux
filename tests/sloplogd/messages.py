@@ -1,4 +1,4 @@
-"""Messages of the journal protocol (sloplog/include/sloplogd.h), as they were sent on the day
+"""Messages of the journal protocol (sloplogd/include/sloplogd.h), as they were sent on the day
 they were added here. Every later sloplogd must accept the requests with the same effect, and every
 later sloplog must understand the replies (D-266).
 

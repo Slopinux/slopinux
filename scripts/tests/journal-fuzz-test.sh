@@ -37,7 +37,7 @@ fail() {
 
 rm -rf "$CORPUS" || exit 1
 # shellcheck disable=SC2086
-if ! $PYTHON -I tests/sloplog/gen/gen-journal-fuzz.py "$CORPUS" "$COUNT" "$SEED" \
+if ! $PYTHON -I tests/sloplogd/gen/gen-journal-fuzz.py "$CORPUS" "$COUNT" "$SEED" \
         >>"$log" 2>&1; then
     fail "corpus generation failed; log: $log"
 fi

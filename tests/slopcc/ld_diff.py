@@ -86,7 +86,7 @@ PAGE = 0x1000
 # print (AGENTS.md section 7): no init, mount, reboot, network or process control.
 SOURCES = ["slophello/slophello.c", "sloplibc/src/printf.c", "slopcc/sexpr.c",
            "slopcc/ldwrite.c", "slopsh/parse.c"]
-CC_INCLUDES = ["-Isloplibc/include", "-Isloplibc/arch/x86_64", "-Islopinit", "-Isloplog"]
+CC_INCLUDES = ["-Isloplibc/include", "-Isloplibc/arch/x86_64", "-Islopinit", "-Isloplogd"]
 # Output that legitimately differs between runs is normalised: slopcrypto-test prints
 # its throughput.
 NORMALISE = [(re.compile(rb"in \d+ us: [0-9.]+ MB/s"), b"in N us: N MB/s")]

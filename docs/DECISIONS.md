@@ -3821,13 +3821,13 @@ one and mark the old one `Superseded by D-NNN`.
   belongs into it, or what a program does whose repository is prepared before its owner's.
 - **Choice:**
   1. The header has the name of the program that listens and is alone in a directory `include/`, as
-     `slopcrypto.h` is: `slopinit/include/slopinit.h` and `sloplog/include/sloplogd.h`. Who uses it
+     `slopcrypto.h` is: `slopinit/include/slopinit.h` and `sloplogd/include/sloplogd.h`. Who uses it
      writes `#include "sloplogd.h"`, and only the option `-I` says where it is. It includes nothing.
   2. It has the format as text, paths, limits and the rule of D-266 item 4. Only the line `RECORD`,
      which three programs write, is also there as a format for `printf`.
   3. The readiness of a service (`READY=1`, D-052) is in `slopinit.h` too, because slopinit listens and
      any service may send it.
-  4. The kept messages are in the owner's tests, `tests/sloplog/messages.py` and
+  4. The kept messages are in the owner's tests, `tests/sloplogd/messages.py` and
      `tests/slopinit/control-messages.h`, for both directions, and are only ever added to.
   5. `stage6-journal-record` takes a copy of `sloplogd.h` along to its repository, in place of the format
      written out in its source (D-265 item 5). It is changed only here, and goes when `sloplogd` has a

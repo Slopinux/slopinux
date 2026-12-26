@@ -8,7 +8,7 @@ CHECK_TARGETS += stage6-journal-record-test
 $(OBJ)/stage6-journal-record/%.o: stage6-journal-record/%.c
 	@mkdir -p $(dir $@)
 	@$(BUILD_STEP) $(LOGS)/compile-stage6-journal-record-$(notdir $@).log \
-	    $(CC) $(CFLAGS) -Isloplog/include -c -o $@ $<
+	    $(CC) $(CFLAGS) -Isloplogd/include -c -o $@ $<
 
 $(STAGE6_JOURNAL_RECORD): $(STAGE6_JOURNAL_RECORD_OBJ) $(SLOPLIBC_START) $(SLOPLIBC_LIB)
 	@mkdir -p $(dir $@)
@@ -27,7 +27,7 @@ stage6-journal-record: $(STAGE6_JOURNAL_RECORD_AUDIT)
 $(OBJ)/tests/stage6-journal-record/%.o: tests/stage6-journal-record/%.c
 	@mkdir -p $(dir $@)
 	@$(BUILD_STEP) $(LOGS)/compile-stage6-journal-record-test-$(notdir $@).log \
-	    $(CC) $(CFLAGS) -Isloplog/include -c -o $@ $<
+	    $(CC) $(CFLAGS) -Isloplogd/include -c -o $@ $<
 
 $(STAGE6_JOURNAL_RECORD_AT_PATH): $(STAGE6_JOURNAL_RECORD_AT_PATH_OBJ) $(SLOPLIBC_START) $(SLOPLIBC_LIB)
 	@mkdir -p $(dir $@)

@@ -15,7 +15,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 BUILD = os.path.abspath(os.environ.get("BUILD", os.path.join(ROOT, "build")))
 T = os.path.join(BUILD, "test", "slopas", "rowgen")
 CFLAGS = ("-std=c17 -O2 -ffreestanding -fno-builtin -nostdinc -Isloplibc/include "
-          "-Isloplibc/arch/x86_64 -Islopinit -Isloplog -fno-stack-protector -fno-pie "
+          "-Isloplibc/arch/x86_64 -Islopinit -Isloplogd -fno-stack-protector -fno-pie "
           "-fno-asynchronous-unwind-tables -U_FORTIFY_SOURCE -Wall -Wextra").split()
 os.chdir(ROOT)
 sys.path.insert(0, os.path.join(ROOT, "tests", "slopcc"))

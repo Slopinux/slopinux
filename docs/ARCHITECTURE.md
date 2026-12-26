@@ -598,7 +598,7 @@ Common conventions every component follows. Expanded as components appear.
   and sends framed records to `sloplogd` over `/run/slop/log.sock`. Each record carries a
   timestamp, pid, service name and stream, and for a unit with a non-root resolved
   identity its uid and gid in optional `uid=`/`gid=` header fields (D-171).
-  `sloplog/include/sloplogd.h` describes the protocol and is what every writer and reader
+  `sloplogd/include/sloplogd.h` describes the protocol and is what every writer and reader
   includes (D-269). `sloplogd`
   attributes and, for a non-root uid, rate-limits those records through the same per-uid
   table as `/dev/log`, while root writers stay unlimited. `login` writes failed-attempt records to the
@@ -1166,7 +1166,7 @@ scripts/     build helpers: environment check, ELF audit, initramfs, QEMU runner
 <component>/vars.mk, rules.mk   the component's part of the build (§8)
 sloplibc/    C library + syscall layer (include/, src/, arch/x86_64/)
 slopcc-build/  rules for the other components as compiled by slopcc (D-253)
-slopinit/  slopsh/  slopbox/  spam/  slopcrypto/  slopnet/  sloplog/
+slopinit/  slopctl/  slopsh/  slopbox/  spam/  slopcrypto/  slopnet/  sloplogd/  sloplog/
 sloptls/     TLS library in Rust: X.509, chain validation, host names (D-115, docs/sloptls/README.md)
 slopauth/    library that the account programs share: passwords, attempts, account files (D-270)
 slopuser/    account tool, getty, login, login-verify and passwd (Stage 6)
