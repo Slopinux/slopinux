@@ -42,7 +42,7 @@ exit 1
     "hangs": "echo hanging\nsleep 1000\n",
 }
 SLOPBOX = "".join(f"$(eval $(call BOOT_TEST,{name},{name}.sl,slopbox))\n"
-                    for name in (*SCRIPTS, "absent")) + """
+                  for name in (*SCRIPTS, "absent")) + """
 define BASE_ONLY
 boot-test-base-only: $(BUILD)/.audit-slopbox
 	@mkdir -p $(BUILD)/boot

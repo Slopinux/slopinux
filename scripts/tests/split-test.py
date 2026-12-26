@@ -1082,7 +1082,8 @@ def test_full(work):
     check(status == 0, output)
     sources = sum(1 for top in (out / FULL, out / "tests" / FULL) for _ in top.rglob("*.c"))
     for line in (r"slopbox: audited", r"slopbox-test: PASS \((\d+) checks\).*",
-                 rf"analyze: PASS \({sources} C source.*", r"repro-check: PASS \(slopbox slopbox-ubsan\)"):
+                 rf"analyze: PASS \({sources} C source.*",
+                 r"repro-check: PASS \(slopbox slopbox-ubsan\)"):
         check(re.search(f"^{line}$", output, re.M), f"make check does not say '{line}':\n{output}")
 
 

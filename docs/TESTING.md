@@ -428,7 +428,7 @@ the file of the component it tests.
   `sloplibc` is built there without the SDK's own `sloplibc` (D-260): when every file of the SDK
   that is or contains it is replaced by a line that no tool accepts, `libc-test`, `libc-test-ubsan`
   and `rust-test` still have the ordinary bytes, and `make analyze` must name all C sources of the
-  library and its tests. `slopfetch` with a `sloplibc.lock` must not pass `sdk-parts-check` with a test part, must equal the ordinary one with the same source,
+  library and its tests. `slopbox` with a `sloplibc.lock` must not pass `sdk-parts-check` with a test part, must equal the ordinary one with the same source,
   differ with a changed one, and fail for a header that only the SDK has, for a `sloplibc/` without
   its lock, without the lock when the SDK is spoiled as above, and when `build/` was made with the
   other one of the two libraries. `slopas` is built with such a lock too, from exactly the files of
@@ -437,7 +437,7 @@ the file of the component it tests.
   the SDK's own `slopcrypto` is spoiled, and `sloptls-trace` with a `slopcrypto.lock` must link that
   library and RSA test entry, differ with a changed source, and fail for a declaration that only the
   SDK's crate has, for a `slopcrypto/` without its lock and for a `build/` made with the other one.
-  What is the same for every component is tested with `slopfetch` only: all of `make check`, a
+  What is the same for every component is tested with `slopbox` only: all of `make check`, a
   made-up history with merges and renames, one whose files had other paths before (`former`), one with the same change on two branches, a repository
   written again with `--published` after a copied file left the list (#531: both branches must
   contain the published ones and keep changes made only there; a change in the published `main` and

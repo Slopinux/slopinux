@@ -283,7 +283,7 @@ HIDDEN = {
          "slopnet/netlink.h"),
     "a command that names a file outside the directory":
         (*BOX, append("slopbox/rules.mk",
-                        f"$(SLOPBOX): LDFLAGS += -L{ROOT}/slopnet\n"),
+                      f"$(SLOPBOX): LDFLAGS += -L{ROOT}/slopnet\n"),
          "a command names"),
     "spam without sloptls":
         (["spam"], ["bin/spam"], None, "sloptls"),
@@ -295,7 +295,7 @@ HIDDEN = {
          "uses the source part"),
     "a private header of sloplibc included by its path in the SDK's source part":
         (*BOX, append("slopbox/main.c",
-                        '#include "../sdk/source/sloplibc/arch/x86_64/slop_syscall.h"\n'),
+                      '#include "../sdk/source/sloplibc/arch/x86_64/slop_syscall.h"\n'),
          "uses the source part"),
     **{f"an SDK without {part}":
         (["sloptls"], ["bin/sloptls-trace-ubsan"], without(part, "tests/sloptls"), f"{part}'")
