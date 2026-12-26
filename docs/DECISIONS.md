@@ -782,7 +782,7 @@ one and mark the old one `Superseded by D-NNN`.
     library, not in SPAM's sandbox and not with the published `slopcc` package.
   - The new repository's CI does not check the model credit in commits
     (`check-attribution.py`).
-  - `slopfetch-test-slopcc` stays here until 3C decides where it runs.
+  - `slopfetch-test-slopcc` stays here until 3C decides where it runs (it went with the files, D-268).
 
 ## D-245 — One file defines the packages of the base system
 
@@ -3806,7 +3806,8 @@ one and mark the old one `Superseded by D-NNN`.
      package must not have (D-243).
   2. Its only source is `Slopinux/slopfetch`. The files here are removed directly after its first
      release was installed from `dev` and built from its recipe. That release is 0.1.3; `VERSION`
-     is raised there.
+     is raised there. `slopfetch-test-slopcc`, which D-246 kept here, went with them: it cannot run
+     without the source.
   3. After `dev` the same signed files are published in `extra`, not in `core`: when two
      releases were tested, with an update and a rollback, as for every component.
 - **Alternatives:** keep it in Live as something to try there: then the images would wait for its
