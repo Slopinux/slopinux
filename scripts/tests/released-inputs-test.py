@@ -141,6 +141,10 @@ WORK.mkdir(parents=True)
 commit("slopinux", {"README.md": "before the first SDK\n"})
 stopped(run({"slopinit": "0.1.0"}, [record("slopinit", "0.1.0", "0" * 40, "slopinux")]),
         "the main branch of slopinux has no scripts/sdk-version")
+git("slopinux", "branch", "--move", "main", "other")
+stopped(run({"slopinit": "0.1.0"}, [record("slopinit", "0.1.0", "0" * 40, "slopinux")]),
+        "slopinux has no branch main")
+git("slopinux", "branch", "--move", "other", "main")
 
 # The first release: everything but slopfetch is made here, spam too (D-259).
 FAULTY = {"sloplibc/a.c": "faulty\n", "slopcrypto/b.c": "good\n", "sloptls/c.rs": "faulty\n",
@@ -395,6 +399,25 @@ BOX_HERE = [record("slopbox", "0.1.0", side, "slopinux")]
 both(f"commit {side} is not in the history of the main branch of slopinux")
 git("slopinux", "merge", "--quiet", "--no-ff", "--message", "test", "side")
 passed(run({"slopbox": "0.1.0"}, BOX_HERE))
+# Only `main` counts, whatever branch or commit is checked out in the repository. The other branch
+# has a tag that is not on main, lacks one that is, and has another SDK number.
+git("slopinux", "checkout", "--quiet", "-b", "candidate")
+ahead = here({"scripts/sdk-version": "6\n"}, {**NEXT, "slopbox": "0.1.2"}, "slopbox-v0.1.2")
+git("slopinux", "checkout", "--quiet", "main")
+behind = here({"README.md": "main goes on\n"}, {**NEXT, "slopbox": "0.1.3"}, "slopbox-v0.1.3")
+AHEAD = [record("slopbox", "0.1.2", ahead, "slopinux")]
+BEHIND = [record("slopbox", "0.1.3", behind, "slopinux")]
+NOT_MERGED = f"slopbox 0.1.2: commit {ahead} is not in the history of the main branch of slopinux"
+for checkout in (["main"], ["candidate"], ["--detach", "candidate"]):
+    git("slopinux", "checkout", "--quiet", *checkout)
+    refused(tagged("slopbox-v0.1.2"), NOT_MERGED)
+    refused(run({"slopbox": "0.1.2"}, AHEAD), NOT_MERGED)
+    passed(tagged("slopbox-v0.1.3"), f"  slopbox-v0.1.3 {behind}\n", "the libraries of sdk-5")
+    passed(run({"slopbox": "0.1.3"}, BEHIND), "the libraries of sdk-5")
+git("slopinux", "checkout", "--quiet", "main")
+git("slopinux", "tag", "--delete", "slopbox-v0.1.2", "slopbox-v0.1.3")
+git("slopinux", "branch", "--quiet", "--delete", "--force", "candidate")
+here({}, {**NEXT, "slopbox": "0.1.0"})
 # slopcc has its version in another file. Its package contains sloplibc.
 CC_HERE = record("slopcc", cc_version, made, "slopinux")
 refused(run({"slopbox": "0.1.0"}, [*BOX_HERE, CC_HERE]),
@@ -476,6 +499,11 @@ refused(run({"slopbox": "0.1.1", "slopfetch": "0.1.4"}, [box, FETCH]),
 refused(run(VERSIONS, GOOD, "--library", "slopssl=0.1.1"), "no package contains the library slopssl")
 git("sloptls", "tag", "--delete", "v0.1.9", "v0.1.10")
 refused(run(VERSIONS, GOOD), f"spam 0.1.5: built with {new_tls}, but sloptls has no release")
+# Nor is one that --library names, also for a spam made here. It passed, because the address in
+# sloptls.lock is the right one.
+for records in (GOOD, [FETCH, INIT, SPAM_HERE]):
+    stopped(run({key.split()[0]: key.split()[1] for key in records}, records,
+                "--library", "sloptls=0.1.10"), "sloptls has no tag v0.1.10")
 
 for lines, message in (([*GOOD, "slopnet 0.1.0"], "not NAME VERSION SHA256 REPOSITORY COMMIT"),
                        ([FETCH.replace(" slopfetch ", " ../slopfetch "), INIT, SPAM],

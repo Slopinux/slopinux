@@ -64,7 +64,7 @@ class Repository:
                 os.chown(item, uid, 0, follow_symlinks=False)
 
     def publish(self, *trees):
-        """Sign the prepared trees as an ordinary user and publish them."""
+        """Sign the prepared trees as an ordinary user and publish them; returns the archives."""
         shutil.rmtree(self.packing / "trees", ignore_errors=True)
         copies = [shutil.copytree(tree, self.packing / "trees" / str(n))
                   for n, tree in enumerate(trees)]
@@ -81,3 +81,4 @@ class Repository:
         for role in ROLES[1:]:
             command += ["--expires", f"{role}={self.expires}", "--signing-key", self.keys / role]
         self.spam(*command)
+        return archives

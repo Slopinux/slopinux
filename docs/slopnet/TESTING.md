@@ -28,6 +28,11 @@ STATUS.md for a result from before 2026-12-22 mean [STATUS-ARCHIVE.md](../STATUS
   seed-generated inputs to each of the netlink and DHCP parsers (the DHCP ones also to
   the client): mutated valid messages, random bytes, odd-aligned buffers and oversize
   inputs. Any trap or a 600-second timeout fails it.
+- `make slopnet-initramfs-test` (part of `make check`) — builds network images from a small base
+  with `scripts/make-slopnet-initramfs.py` and compares every file in them, with modules and with
+  an empty `load-order`, as for drivers in the kernel. An overlay outside the repository or with a
+  linked file or directory or a FIFO in it, and a `load-order` line that is not the plain name of
+  a module that is there, must be refused with their name, and the old archive must stay.
 - `make run-test-slopnet` — boots the SDK's test image with slopnet and its units
   (`scripts/make-slopnet-initramfs.py`, slopnet-001), a virtio card on
   QEMU user networking and a static configuration
@@ -65,8 +70,8 @@ STATUS.md for a result from before 2026-12-22 mean [STATUS-ARCHIVE.md](../STATUS
 
 ## In slopnet's own repository
 
-`make check` runs `slopnet-test`, `slopnet-unit`, `slopnet-fuzz`, GCC's analyzer for every C
-source, a second build of `slopnet` and `slopnet-parser-test`, and the check that
+`make check` runs `slopnet-test`, `slopnet-unit`, `slopnet-fuzz`, `slopnet-initramfs-test`, GCC's
+analyzer for every C source, a second build of `slopnet` and `slopnet-parser-test`, and the check that
 `slopnet-parser-test` has UBSan traps and links the UBSan library. `make run-tests` boots
 `run-test-slopnet`, `run-test-slopnet-dhcp` and `boot.sl`.
 
