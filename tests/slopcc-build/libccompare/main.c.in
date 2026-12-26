@@ -1,4 +1,4 @@
-/* A source of the comparison's negative test (tests/slopcc/libc_compare_test.py): the
+/* A source of the comparison's negative test (tests/slopcc-build/libc_compare_test.py): the
  * program, linked, never run. */
 int bc_two(int x);
 

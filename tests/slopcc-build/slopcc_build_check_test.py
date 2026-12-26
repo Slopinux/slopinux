@@ -2,7 +2,7 @@
 """Negative test of the slopcc build check (make slopcc-build-check-test; Stage 8 #14i,
 D-145, docs/slopcc/README.md §15).
 
-Each case of tests/slopcc/buildcheck/cases.mk is a small build made and checked by
+Each case of tests/slopcc-build/buildcheck/cases.mk is a small build made and checked by
 scripts/slopcc-build.py, the way `make slopcc-libc` makes sloplibc, with the test's own
 copies of slopcc's tools. The good cases must pass. Every other case is an attempt to get code from a
 tool other than slopcc, slopas, sloparc and slopld into the build, or into its directory,
@@ -40,7 +40,7 @@ WORK = os.path.join(BUILD, "test", "slopcc", "buildcheck")
 FOREIGN = os.path.join(WORK, "foreign")
 TOOLS = os.path.join(WORK, "tools")
 TREE = os.path.join(WORK, "tree")
-BC = "tests/slopcc/buildcheck"
+BC = "tests/slopcc-build/buildcheck"
 # tree path -> repository path; the makefiles as they are, the sources without .in.
 TREE_FILES = {"scripts/slopcc-build.py": "scripts/slopcc-build.py",
               "scripts/slopcc-record.sh": "scripts/slopcc-record.sh",
@@ -54,7 +54,7 @@ TREE_FILES = {"scripts/slopcc-build.py": "scripts/slopcc-build.py",
               BC + "/wd.c": BC + "/wd.c.in",
               BC + "/sys.S": BC + "/sys.S.in",
               BC + "/r.c": BC + "/r.c.in",
-              "tests/slopcc/bcout/out.h": BC + "/out.h.in"}
+              "tests/slopcc-build/bcout/out.h": BC + "/out.h.in"}
 SOURCES = ["%s/a.c" % BC, "%s/b.c" % BC, "%s/s.S" % BC]
 # The "wrap" cases' program; "wrap" runs it and it must exit with WRAP_STATUS.
 WRAP_SOURCES = ["%s/w.c" % BC, "%s/wd.c" % BC, "%s/sys.S" % BC]
@@ -185,7 +185,7 @@ CASES = [
      "slopcc -S without the two options writing below obj/ubsan/"),
     ("ignored-write", "pass", [], "../../.claude/worktrees/agent/build/x", False,
      "a write below a directory the build does not read"),
-    ("source-changed", "fail", ["the build changed tests/slopcc/buildcheck/c.c"], None,
+    ("source-changed", "fail", ["the build changed tests/slopcc-build/buildcheck/c.c"], None,
      False, "a source of the build changed during the build"),
     ("read-outside", "fail", [OUTSIDE], None, False,
      "a compile reads a header outside the source directories"),

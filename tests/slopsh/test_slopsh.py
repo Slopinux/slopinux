@@ -3232,7 +3232,7 @@ getopts a: o -a; printf '[%s|%s]' "$?" "$o" """, output=b"[0|?|unset][0|?]",
         self.assertEqual(session.child.wait(timeout=5), 0)
 
 # The three 1 MiB-stack tests D-149 leaves out of the unoptimised slopcc build
-# (SLOPSH_SLOPCC_LEFT_OUT in slopcc/rules.mk); no other test may be left out, and only on
+# (SLOPSH_SLOPCC_LEFT_OUT in slopcc-build/rules.mk); no other test may be left out, and only on
 # the plain and UBSan runs of that build (build/slop-run and build/slop-ubsan), not on
 # the GCC build or the -O1 slopcc build (build/slop-O1-*).
 SMALL_STACK_TESTS = frozenset({

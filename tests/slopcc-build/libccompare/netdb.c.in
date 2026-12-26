@@ -1,4 +1,4 @@
-/* A source of the comparison's negative test (tests/slopcc/libc_compare_test.py), compiled
+/* A source of the comparison's negative test (tests/slopcc-build/libc_compare_test.py), compiled
  * as sloplibc/src/netdb.o, the object for which libc_compare.py's GCC_CALLS allows one
  * call only GCC makes: GCC zeroes the array by calling a function, slopcc in place. That
  * function must not be named in this file, so MUT_CALL (slopcc's object calls it too)

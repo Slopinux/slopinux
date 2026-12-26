@@ -7,8 +7,9 @@ The jobs' list is written by hand and shared out between them, so a new suite of
 check`, or one dropped from the list or from the sharing, would be missing without a
 failure. From make's database (`make -pq`, which runs no recipe) this requires:
 1. every compiler suite of `make check` (a name that begins with slopcc-, slopas-, slopld-,
-   sloparc- or qemu-insn-, or a recipe that runs a script of tests/slopcc/) is in a job
-   or in LEFT_OUT below, with its reason, and not in both; LEFT_OUT names no other suite;
+   sloparc- or qemu-insn-, or a recipe that runs a script of tests/slopcc/ or
+   tests/slopcc-build/) is in a job or in LEFT_OUT below, with its reason, and not in both;
+   LEFT_OUT names no other suite;
 2. the jobs run each suite of the list on stage 2's tools and with their time limits
    (SLOPCC_LIMITS, slopcc-limits-test), every suite of
    slopcc-opt-suites again with SLOPCC_OPT=-O1, and each suite of the list without tools,
@@ -42,6 +43,7 @@ JOB = " and ".join(JOBS)
 TOOLS = ("slopcc", "slopas", "slopld", "sloparc", "cc")
 FORBIDDEN = tuple("bin/" + t for t in TOOLS)
 NAME_RE = re.compile(r"^(slopcc|slopas|slopld|sloparc|qemu-insn)-")
+SCRIPT_RE = re.compile(r"tests/slopcc(?:-build)?/\w+\.py")
 IN_PROCESS = "an in-process fuzzer: GCC-compiled code of the tools, none of the programs"
 SLOP_BUILD = ("runs on build/slop, which slopcc-libc-stage2 makes again with stage 2's "
               "tools and requires to be the same files")
@@ -56,6 +58,7 @@ LEFT_OUT = {
     "slopcc-libc-test": SLOP_BUILD,
     "slopcc-libc-compare": SLOP_BUILD,
     "slopcc-libc-repro": SLOP_BUILD,
+    "slopcc-pinned-test": "makes the slopcc build with the package's tools, which are stage 2's",
     "slopcc-opt-suites": "the suites again with -O1: the jobs' stage2-opt-NAME targets",
     "slopcc-opt-gain": "measures the two stage-2 builds; stage 1's tools only make the "
                        "reference output and size it compares them with",
@@ -145,7 +148,7 @@ def check(prereqs, recipes, workflow):
                 break
 
     suites = {p for p in prereqs.get("check", []) if NAME_RE.match(p) or
-              "tests/slopcc/" in recipe_text(p, recipes)}
+              SCRIPT_RE.search(recipe_text(p, recipes))}
     for name in sorted(suites - runs - set(LEFT_OUT)):
         problems.append(f"{name} is in make check but neither in {JOB} nor in LEFT_OUT")
     for name in sorted(runs - suites):
@@ -181,7 +184,7 @@ def check(prereqs, recipes, workflow):
         if re.search(r"\$\((SLOPCC|SLOPAS|SLOPLD|SLOPARC|CC_COMMAND)\)|"
                      r"(\$\(BIN\)|/bin)/(slopcc|slopas|slopld|sloparc|cc)(?![\w-])", text):
             problems.append(f"{name}: its recipe names the GCC build's tools; use SLOPCC_TOOLS")
-        for script in re.findall(r"tests/slopcc/\w+\.py", text):
+        for script in SCRIPT_RE.findall(text):
             problems += [f"{name}: {p}" for p in script_problems(ROOT / script)]
 
     for job in JOBS:

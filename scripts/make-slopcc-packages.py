@@ -4,7 +4,7 @@
 OUT/packages/NAME/{package.toml,payload/} is a prepared tree for `spam package`:
   slopcc-bootstrap  the four tools of stage 2, the starting package
   slopcc            the four tools and cc, libsloplibc.a, start.o and sloplibc's headers
-  slophello         the slopcc build's slophello
+  slophello         slophello built with those tools, as its recipe does it
 OUT/recipes/NAME/{package.toml,build.sh,sources/} is a recipe for `spam build`, for the
 last two; run-test-slopcc-package builds both inside Slopinux and requires the content of
 the trees above, byte for byte.
@@ -194,7 +194,7 @@ def main():
     parser.add_argument("--verify", action="store_true",
                         help="check an existing prepared tree instead of writing it")
     parser.add_argument("--stage2", type=Path, help="the stage-2 tree")
-    parser.add_argument("--slophello", type=Path, help="slophello of the slopcc build")
+    parser.add_argument("--slophello", type=Path, help="slophello built by stage 2")
     parser.add_argument("--sources", help="the sources and headers of stage 2")
     for name in ("sloplibc", *PROGRAMS):
         parser.add_argument(f"--{name}",

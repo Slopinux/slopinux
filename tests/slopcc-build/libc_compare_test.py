@@ -2,10 +2,10 @@
 """Negative test of the comparison of the slopcc build with the GCC build (make
 slopcc-libc-compare-test; Stage 8 #14i, D-145, docs/slopcc/README.md §15).
 
-Each case makes a small pair of builds in the layout tests/slopcc/libc_compare.py reads
+Each case makes a small pair of builds in the layout tests/slopcc-build/libc_compare.py reads
 (BUILD/obj, lib, bin from GCC, binutils' as and ar, and GNU ld through gcc; BUILD/slop
 from slopcc, slopas, sloparc and slopld): four objects (m1.c, m2.c, netdb.c, main.c: copies of
-tests/slopcc/libccompare/NAME.c.in, kept as .c.in because `make analyze` and
+tests/slopcc-build/libccompare/NAME.c.in, kept as .c.in because `make analyze` and
 `slopcc-diff` take every *.c in the tree as a project source), the two archives of m1.o and m2.o, the two programs. "good"
 must pass. Every other case puts one difference into the slopcc build (a MUT_ macro for
 slopcc, a changed archive, a changed link) or leaves out a GCC file, and the comparison
@@ -32,7 +32,7 @@ TOOLS_DIR = os.environ.get("SLOPCC_TOOLS") or os.path.join(BUILD, "bin")
 CC = os.environ.get("CC", "gcc")
 AR = os.environ.get("AR", "ar")
 WORK = os.path.join(BUILD, "test", "slopcc", "libc-compare-test")
-FIXTURES = os.path.join(ROOT, "tests", "slopcc", "libccompare")
+FIXTURES = os.path.join(ROOT, "tests", "slopcc-build", "libccompare")
 SRC = os.path.join(WORK, "src")
 CFLAGS = ["-std=c17", "-O2", "-ffreestanding", "-fno-builtin", "-nostdinc",
           "-fno-stack-protector", "-fno-pie", "-fno-asynchronous-unwind-tables"]

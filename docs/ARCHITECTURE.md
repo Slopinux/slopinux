@@ -735,6 +735,9 @@ and shared macros are in `scripts/toolchain.mk`. The top `Makefile` holds the wh
 rules (Stage 6, `make run`) and the build's own tests. It reads every `vars.mk` before any `rules.mk`, because make expands a rule's
 prerequisites when it reads the rule. So a variable that another component's rules use
 belongs in `vars.mk`. A new component is added to `COMPONENTS` in the top `Makefile`.
+`slopcc-build/` is in that list too, but is no component: it holds the rules for the other
+components as compiled by `slopcc`, which stay here when `slopcc/` moves (D-253). The compiler
+they use is the variable `SLOPB_TOOLS`.
 
 A component can also be built and tested without this repository (D-238, D-240). `make
 sdk-archive` writes `build/slopinux-sdk-N.tar.gz`. Unpacked as `sdk/` beside the component's
@@ -1131,6 +1134,7 @@ docs/        project documentation; docs/<component>/ holds one component's refe
 scripts/     build helpers: environment check, ELF audit, initramfs, QEMU runner
 <component>/vars.mk, rules.mk   the component's part of the build (§8)
 sloplibc/    C library + syscall layer (include/, src/, arch/x86_64/)
+slopcc-build/  rules for the other components as compiled by slopcc (D-253)
 slopinit/  slopsh/  slopbox/  spam/  slopcrypto/  slopnet/  sloplog/
 sloptls/     TLS library in Rust: X.509, chain validation, host names (D-115, docs/sloptls/README.md)
 slopuser/    account tool, getty, login, login-verify and passwd (Stage 6)

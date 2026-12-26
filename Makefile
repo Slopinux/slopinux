@@ -36,7 +36,7 @@ qemu_timeout = $(if $(filter file,$(origin TIMEOUT)),$(1),$(TIMEOUT))
 .DEFAULT_GOAL := all
 
 COMPONENTS := sloplibc slopcrypto slopuser slophello slopfetch slopinit sloplog slopbox \
-              slopgfx slopnet slopsh sloptls spam slopcc stage10 rust-port
+              slopgfx slopnet slopsh sloptls spam slopcc slopcc-build stage10 rust-port
 # Every file the build rules are read from; the slopcc builds depend on it.
 BUILD_FILES := Makefile scripts/toolchain.mk $(COMPONENTS:%=%/vars.mk) $(COMPONENTS:%=%/rules.mk)
 
