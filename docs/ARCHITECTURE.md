@@ -826,6 +826,7 @@ Targets, created as the stages need them:
 | `make slopsh-ubsan` / `slopsh-test-ubsan` / `slopsh-fuzz` | Build/audit the host-only UBSan trap shells; run the full host suite or the bounded lexer/parser corpus against them | 5 |
 | `make slopcrypto-test` / `slopcrypto-test-ubsan` / `slopcrypto-test-run` | Build/audit the slopcrypto vector suite (SHA-256/HMAC/PBKDF2; SHA-512/Ed25519, D-066; the TLS 1.3 primitives, D-094; P-256 ECDH, ECDSA and RSA verification, D-110) in normal and UBSan-trap builds; run it with the disassembly branch checks | 6 |
 | `make sloptls-test-run` / `sloptls-fuzz-run` | Build/audit the sloptls suite (normal, and over the UBSan-trap sloplibc and slopcrypto) and fuzz program; run them (D-115) | 8 |
+| `make slopauth` | Build the library of the account programs, normal and with UBSan traps; it is refused if it contains a test-only hook (D-083, D-270) | 6 |
 | `make slopuser` / `slopuser-test` / `slopuser-test-run` | Build/audit the account tool and its scratch-root test build; run the host suite | 6 |
 | `make getty` / `login` / `login-verify` / `passwd` / `slopuser-auth-test` | Build/audit the console prompt, session login, password check for the graphical login (D-239), setuid password tool and hash test binary | 6 |
 | `make passwd-test-run` / `slopuser-auth-test-run` | Run the scratch-root `passwd` suite and the D-045 hash/lock host tests | 6 |
@@ -1167,6 +1168,7 @@ sloplibc/    C library + syscall layer (include/, src/, arch/x86_64/)
 slopcc-build/  rules for the other components as compiled by slopcc (D-253)
 slopinit/  slopsh/  slopbox/  spam/  slopcrypto/  slopnet/  sloplog/
 sloptls/     TLS library in Rust: X.509, chain validation, host names (D-115, docs/sloptls/README.md)
+slopauth/    library that the account programs share: passwords, attempts, account files (D-270)
 slopuser/    account tool, getty, login, login-verify and passwd (Stage 6)
 stage10/     rules of the bootable media; stage10-firstboot/ and stage10-install/ are their two programs
 stage6-journal-record/  stage6-crash-writer/   test programs of the Stage 6 image (D-265)

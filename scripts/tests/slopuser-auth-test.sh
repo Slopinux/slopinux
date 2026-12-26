@@ -166,6 +166,9 @@ for suffix in $suffixes; do
             fail "$name contains a test-only hook (or is missing)"
         fi
     done
+    if ! scripts/check-no-test-hooks.sh "$BUILD/lib/libslopauth$suffix.a" >>"$log" 2>&1; then
+        fail "libslopauth$suffix.a contains a test-only hook (or is missing)"
+    fi
 done
 for suffix in $suffixes; do
     [ "$suffix" = regular ] && suffix=
@@ -174,6 +177,17 @@ for suffix in $suffixes; do
         status=$?
         if [ "$status" -ne 1 ]; then
             fail "the test-hook check did not find the hooks in $name (status $status)"
+        fi
+    done
+    # The objects that would bring a hook into the library: one for each kind of hook.
+    objects=$BUILD/obj
+    [ -n "$suffix" ] && objects=$BUILD/obj/ubsan
+    for name in slopuser-test/slopauth/db.o slopuser-test/slopauth/attempts.o \
+            passwd-test/slopauth/auth.o; do
+        scripts/check-no-test-hooks.sh "$objects/$name" >>"$log" 2>&1
+        status=$?
+        if [ "$status" -ne 1 ]; then
+            fail "the test-hook check did not find the hooks in $name$suffix (status $status)"
         fi
     done
 done
@@ -185,6 +199,7 @@ rm -rf "$hooks"
 mkdir -p "$hooks/bin" || exit 1
 printf 'plain\000binary\n' >"$hooks/clean"
 printf 'x\000SLOPUSER_TEST_KILL_AT\000--fail-drop\000' >"$hooks/hooked"
+printf 'x\000auth_drop_privileges\000auth_test_fail_drop\000' >"$hooks/hook-symbol"
 cp "$hooks/clean" "$hooks/-clean name" && cp "$hooks/hooked" "$hooks/-hooked name" || exit 1
 # A file named exactly "-", which grep reads as standard input even after "--".
 mkdir -p "$hooks/dash-clean" || exit 1
@@ -212,6 +227,7 @@ expect_hooks() {
 
 expect_hooks 0 "a clean file" "$hooks/clean"
 expect_hooks 1 "a file with hooks" "$hooks/hooked"
+expect_hooks 1 "a symbol table with only the hook of the privilege drop" "$hooks/hook-symbol"
 expect_hooks 0 "a clean file named with a leading dash and a space" "-clean name"
 expect_hooks 1 "a file with hooks named with a leading dash and a space" "-hooked name"
 expect_hooks 1 "a file with hooks named -" "-"
@@ -279,7 +295,7 @@ fi
     echo "test: password hash and lock convention (Stage 6 #5b)"
     echo "when: $stamp"
     echo "binary: $BIN"
-    echo "checks: fixed PBKDF2 vector, malformed hashes, lock prefixes, hash round trip, line reader, wiped output buffers, shared attempt-policy schedule/parallel/reset/expiry/tamper cases (D-194), slop_wipe calls in login/login-verify/passwd/slopuser (builds: $builds), the login-verify request, no test-only hooks in login/login-verify/passwd/slopuser and the hooks found in the test builds, the test-hook check failing closed when grep, sort or tr is missing or fails"
+    echo "checks: fixed PBKDF2 vector, malformed hashes, lock prefixes, hash round trip, line reader, wiped output buffers, shared attempt-policy schedule/parallel/reset/expiry/tamper cases (D-194), slop_wipe calls in login/login-verify/passwd/slopuser (builds: $builds), the login-verify request, no test-only hooks in login/login-verify/passwd/slopuser and libslopauth.a, and the hooks found in the test builds and their objects of the library, the test-hook check failing closed when grep, sort or tr is missing or fails"
     echo "result: $result"
     echo "skipped: $skips"
     echo "log: $log"

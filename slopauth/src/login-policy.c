@@ -8,31 +8,11 @@
 #include <string.h>
 #include <time.h>
 
-#include "login-policy.h"
+#include "auth.h"
 #include "slopcrypto.h"
 
 #define PASSWD_FILE "/etc/passwd"
 #define SHADOW_FILE "/etc/shadow"
-static int valid_name(const char *name)
-{
-    size_t i;
-    size_t length = strlen(name);
-
-    if (length == 0 || length > AUTH_NAME_MAX)
-        return 0;
-    if (name[0] == '-' || name[0] == '.')
-        return 0;
-    if (strcmp(name, ".") == 0 || strcmp(name, "..") == 0)
-        return 0;
-    for (i = 0; i < length; i++) {
-        unsigned char c = (unsigned char)name[i];
-
-        if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
-              (c >= '0' && c <= '9') || c == '.' || c == '_' || c == '-'))
-            return 0;
-    }
-    return 1;
-}
 
 void login_failure_delay(void)
 {
@@ -80,7 +60,7 @@ static int authenticate(const char *user, const char *password,
     int verified;
     int error;
 
-    if (!valid_name(user)) {
+    if (!auth_valid_name(user)) {
         auth_waste_time(password);
         *reason = "invalid user name";
         return 0;
@@ -164,6 +144,6 @@ int login_verify(const char *user, char password[static AUTH_PASSWORD_MAX+1],
              authenticate(user, password, account, &reason, change_required) == 1;
     slop_wipe(password, AUTH_PASSWORD_MAX+1);
     if (!ok)
-        (void)auth_journal_failure(valid_name(user) ? user : "(invalid)", reason);
+        (void)auth_journal_failure(auth_valid_name(user) ? user : "(invalid)", reason);
     return ok;
 }

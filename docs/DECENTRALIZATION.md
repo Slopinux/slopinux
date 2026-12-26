@@ -91,8 +91,8 @@ the one place where the source is changed, also if there is already a copy elsew
 | `slopctl` | program | `slopinit/` | here | `slopinit`: `slopinit.h` | images, SDK | not prepared |
 | `sloplogd` | program | `sloplog/` | here | nothing but its own header `sloplog/include/sloplogd.h`, which `slopinit`, `sloplog`, the account programs and `stage6-journal-record` use | images, SDK | not prepared |
 | `sloplog` | program | `sloplog/` | here | `sloplogd`: `sloplogd.h` | images | not prepared |
-| `slopauth` | library: checking passwords and changing accounts (D-266) | `slopuser/`: `auth.c`, `db.c`, `attempts.c`, `login-policy.c` | here | `sloplogd`: `sloplogd.h` | the five account programs | not written |
-| `getty`, `login`, `login-verify`, `passwd`, `slopuser` | one program each | `slopuser/` | here | each other: the files that become `slopauth`, of which `auth.c` uses `sloplogd.h` | images; `slopgfx` starts `login-verify` | not prepared |
+| `slopauth` | library: checking passwords and changing accounts (D-266) | `slopauth/` | here | `sloplogd`: `sloplogd.h` | the five account programs | library here (D-270); not prepared |
+| `getty`, `login`, `login-verify`, `passwd`, `slopuser` | one program each | `slopuser/` | here | nothing; link `slopauth` (`login-request.c` is only in `login-verify` and a test) | images; `slopgfx` starts `login-verify` | not prepared |
 | `stage10-firstboot` | program, `/init` of a fresh disk | `stage10-firstboot/` | here | nothing; starts `slopuser` and `passwd` | disk | prepared (D-264) |
 | `stage10-install` | program, `/init` of the installer | `stage10-install/` | here | nothing | installer | prepared (D-264) |
 | `stage6-journal-record` | test program; never published in an official channel | `stage6-journal-record/` | here | `sloplogd`: `sloplogd.h`, of which its repository has a copy until it can be pinned (D-269) | Stage 6 image, its tests | prepared (D-265) |
@@ -119,8 +119,9 @@ gets its repository when it becomes a package.
    (D-266, D-269), and `slop_write_all`, which they all use, is in `sloplibc`. Before the move the
    two directories have to be split, one for each program. How another repository pins a header is
    not written yet.
-5. **`slopauth`, then the account programs**, after their shared code is that library. They check
-   passwords, so each step needs a review of its own.
+5. **`slopauth`, then the account programs.** Their shared code is that library already (D-270).
+   They check passwords, so each step needs a review of its own. Before the move `slopuser/` has to
+   be split, one directory for each program.
 6. **`stage10-firstboot` and `stage10-install`, then `stage6-journal-record` and
    `stage6-crash-writer`.** None of the four has to wait for items 4 and 5: the only file of another
    program that they need is `sloplogd.h`, and `stage6-journal-record` takes a copy along. All four

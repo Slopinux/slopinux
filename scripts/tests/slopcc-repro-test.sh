@@ -3,12 +3,12 @@
 # builds of `make slopcc-libc slopcc-libc-initramfs` in build directories with different
 # names must give byte-identical start.o, libraries, programs and initramfs archives.
 # Since Stage 8 #14j (D-149 choice 13) the same build holds every other C component and
-# C test program: libslopcrypto.a, every program of slop/bin, which must be exactly those
-# of the Makefile's SLOPB_ALL_PROGRAMS since 14k (not the link maps, which name the build
+# C test program: libslopcrypto.a, libslopauth.a, every program of slop/bin, which must be
+# exactly those of the Makefile's SLOPB_ALL_PROGRAMS since 14k (not the link maps, which name the build
 # directory) and the five images made from them
 # (`slopcc-components-images`; the stage 6 root image needs fakeroot, like the default
 # build's in repro-check). Since Stage 8 #14k (D-150) also the UBSan builds: their start.o
-# and three archives, their programs (in slop/bin with the others) and the four UBSan
+# and four archives, their programs (in slop/bin with the others) and the four UBSan
 # images (`slopcc-components-ubsan-images`). Since Stage 8 #14n (D-219) also the prepared
 # packages and recipes of `slopcc-packages` (with stage 2 they are made from), by their
 # SHA256SUMS, which lists every file of theirs.
@@ -75,9 +75,10 @@ for f in slop/obj/sloplibc/arch/x86_64/start.o slop/lib/libsloplibc.a \
          slopcc-libc-test-initramfs.cpio slopcc-libc-test-debug-initramfs.cpio; do
     compare_pair "$f" "$B1/$f" "$B2/$f"
 done
-for f in slop/lib/libslopcrypto.a slop/obj/ubsan/sloplibc/arch/x86_64/start.o \
+for f in slop/lib/libslopcrypto.a slop/lib/libslopauth.a \
+         slop/obj/ubsan/sloplibc/arch/x86_64/start.o \
          slop/lib/libsloplibc-ubsan.a slop/lib/libsloplibc-ubsan-debug.a \
-         slop/lib/libslopcrypto-ubsan.a; do
+         slop/lib/libslopcrypto-ubsan.a slop/lib/libslopauth-ubsan.a; do
     compare_pair "$f" "$B1/$f" "$B2/$f"
 done
 # SLOPCC_REPRO_PROGRAMS (from the Makefile's SLOPB_ALL_PROGRAMS) names the programs of
@@ -122,7 +123,7 @@ fi
     echo "test: reproducibility of the slopcc build of sloplibc"
     echo "when: $stamp"
     echo "builds: $B1, $B2"
-    echo "checks: slop/ start.o, libsloplibc.a, libsloplibc-debug.a, libc-test, libc-test-debug and the two slopcc-libc-test initramfs archives; since 14j libslopcrypto.a, the $slop_programs component programs of slop/bin and the five slopcc component images; since 14k the UBSan start.o, the three UBSan archives and the four UBSan images; since 14n the SHA256SUMS of slopcc-packages are byte-identical"
+    echo "checks: slop/ start.o, libsloplibc.a, libsloplibc-debug.a, libc-test, libc-test-debug and the two slopcc-libc-test initramfs archives; since 14j libslopcrypto.a, libslopauth.a, the $slop_programs component programs of slop/bin and the five slopcc component images; since 14k the UBSan start.o, the four UBSan archives and the four UBSan images; since 14n the SHA256SUMS of slopcc-packages are byte-identical"
     echo "result: $result"
     if [ -s "$NOTES" ]; then
         sed 's/^/failure: /' "$NOTES"

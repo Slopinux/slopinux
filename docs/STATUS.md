@@ -49,6 +49,7 @@ Edit a row only when a component's state changes.
 | sloptls | UNIT-TESTED | [sloptls](sloptls/STATUS.md) |
 | slopnet | SYSTEM-TESTED | [slopnet](slopnet/STATUS.md) |
 | slopcc | UNIT-TESTED | [slopcc](slopcc/STATUS.md) |
+| slopauth | SYSTEM-TESTED | [slopauth](slopauth/STATUS.md) |
 | slopuser | SYSTEM-TESTED | [slopuser](slopuser/STATUS.md) |
 | getty/login | SYSTEM-TESTED | [slopuser](slopuser/STATUS.md) |
 | passwd | SYSTEM-TESTED | [slopuser](slopuser/STATUS.md) |

@@ -83,7 +83,13 @@ exit 0
     for name in ("slopuser-test", "passwd-test",
                  "slopuser-test-ubsan", "passwd-test-ubsan"):
         write_exec(build / "bin" / name, "#!/bin/sh\n# SLOPUSER_TEST_KILL_AT\n")
-    for name in CRYPTO_ARCHIVES:
+    for objects in (build / "obj", build / "obj" / "ubsan"):
+        for name in ("slopuser-test/slopauth/db.o", "slopuser-test/slopauth/attempts.o",
+                     "passwd-test/slopauth/auth.o"):
+            path = objects / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("SLOPUSER_TEST_KILL_AT\n")
+    for name in CRYPTO_ARCHIVES + ["libslopauth.a", "libslopauth-ubsan.a"]:
         path = build / "lib" / name
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text("!<arch>\n")

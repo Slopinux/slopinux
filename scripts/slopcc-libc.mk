@@ -14,9 +14,10 @@
 # SLOPB_LIBC_TEST_DEBUG_OBJS (the objects, under SLOPB/obj); for 14j SLOPB_PROGRAMS
 # (the components' programs, by name), SLOPB_LINK_NAME for each (its link inputs, NAME
 # with - as _), SLOPB_WRAP_NAME (the symbols its link wraps, if any) and
-# SLOPB_CRYPTO_OBJS (the members of libslopcrypto.a); for 14k SLOPB_UBSAN_FLAGS (the
-# project's UBSAN_FLAGS) and SLOPB_LIBC_UBSAN_OBJS, SLOPB_LIBC_UBSAN_DEBUG_OBJS and
-# SLOPB_CRYPTO_UBSAN_OBJS (the members of the UBSan archives), the UBSan programs being
+# SLOPB_CRYPTO_OBJS and SLOPB_AUTH_OBJS (the members of libslopcrypto.a and
+# libslopauth.a); for 14k SLOPB_UBSAN_FLAGS (the project's UBSAN_FLAGS) and
+# SLOPB_LIBC_UBSAN_OBJS, SLOPB_LIBC_UBSAN_DEBUG_OBJS, SLOPB_CRYPTO_UBSAN_OBJS and
+# SLOPB_AUTH_UBSAN_OBJS (the members of the UBSan archives), the UBSan programs being
 # in SLOPB_PROGRAMS. Each C file is compiled by `slopcc -S` and assembled by slopas; a
 # .S file is preprocessed by `slopcc -E -P` first.
 O     := $(SLOPB)/obj
@@ -79,17 +80,26 @@ $(O)/tests/slopcrypto/%.o: tests/slopcrypto/%.c
 $(O)/tests/slopcrypto/rsa-test-entry.o: slopcrypto/src/rsa.c
 	$(call COMPILE,-S,-DSLOPCRYPTO_RSA_TEST_ENTRY -Islopcrypto/include -Isloplibc/arch/x86_64)
 
+$(O)/slopauth/%.o: slopauth/%.c
+	$(call COMPILE,-S,-Islopauth/include -Islopcrypto/include -Isloplog/include)
+
 $(O)/slopuser/%.o: slopuser/%.c
-	$(call COMPILE,-S,-Islopuser -Islopcrypto/include -Isloplog/include)
+	$(call COMPILE,-S,-Islopuser -Islopauth/include -Islopcrypto/include -Isloplog/include)
+
+$(O)/slopuser-test/slopauth/%.o: slopauth/src/%.c
+	$(call COMPILE,-S,-DSLOPUSER_TEST=1 -Islopauth/include -Islopcrypto/include -Isloplog/include)
 
 $(O)/slopuser-test/%.o: slopuser/%.c
-	$(call COMPILE,-S,-DSLOPUSER_TEST=1 -Islopuser -Islopcrypto/include -Isloplog/include)
+	$(call COMPILE,-S,-DSLOPUSER_TEST=1 -Islopuser -Islopauth/include -Islopcrypto/include -Isloplog/include)
+
+$(O)/passwd-test/slopauth/%.o: slopauth/src/%.c
+	$(call COMPILE,-S,-DSLOPPASSWD_TEST=1 -Islopauth/include -Islopcrypto/include -Isloplog/include)
 
 $(O)/passwd-test/%.o: slopuser/%.c
-	$(call COMPILE,-S,-DSLOPPASSWD_TEST=1 -Islopuser -Islopcrypto/include -Isloplog/include -Isloplibc/src)
+	$(call COMPILE,-S,-DSLOPPASSWD_TEST=1 -Islopuser -Islopauth/include -Islopauth/src -Islopcrypto/include -Isloplog/include -Isloplibc/src)
 
 $(O)/tests/slopuser/%.o: tests/slopuser/%.c
-	$(call COMPILE,-S,-Islopuser)
+	$(call COMPILE,-S,-Islopuser -Islopauth/include -Islopauth/src)
 
 $(O)/tests/login/%.o: tests/login/%.c
 	$(call COMPILE,-S,)
@@ -160,6 +170,10 @@ $(O)/tests/slopsh/%.o: tests/slopsh/%.c
 $(SLOPB)/lib/libslopcrypto.a: $(SLOPB_CRYPTO_OBJS)
 	@mkdir -p $(@D)
 	@sloparc rcs $@ $(SLOPB_CRYPTO_OBJS)
+
+$(SLOPB)/lib/libslopauth.a: $(SLOPB_AUTH_OBJS)
+	@mkdir -p $(@D)
+	@sloparc rcs $@ $(SLOPB_AUTH_OBJS)
 
 # $(call PROGRAM,NAME): NAME linked from SLOPB_LINK_NAME, the GCC build's link inputs in
 # its order, mapped to this build's, with --wrap=SYM for each SYM of SLOPB_WRAP_NAME (the
@@ -235,14 +249,23 @@ $(UB)/sloplog/%.o: sloplog/%.c
 $(UB)/slopbox/%.o: slopbox/%.c
 	$(call COMPILE,$(UBS),-Islopbox)
 
+$(UB)/slopauth/%.o: slopauth/%.c
+	$(call COMPILE,$(UBS),-Islopauth/include -Islopcrypto/include -Isloplog/include)
+
 $(UB)/slopuser/%.o: slopuser/%.c
-	$(call COMPILE,$(UBS),-Islopuser -Islopcrypto/include -Isloplog/include)
+	$(call COMPILE,$(UBS),-Islopuser -Islopauth/include -Islopcrypto/include -Isloplog/include)
+
+$(UB)/slopuser-test/slopauth/%.o: slopauth/src/%.c
+	$(call COMPILE,$(UBS),-DSLOPUSER_TEST=1 -Islopauth/include -Islopcrypto/include -Isloplog/include)
 
 $(UB)/slopuser-test/%.o: slopuser/%.c
-	$(call COMPILE,$(UBS),-DSLOPUSER_TEST=1 -Islopuser -Islopcrypto/include -Isloplog/include)
+	$(call COMPILE,$(UBS),-DSLOPUSER_TEST=1 -Islopuser -Islopauth/include -Islopcrypto/include -Isloplog/include)
+
+$(UB)/passwd-test/slopauth/%.o: slopauth/src/%.c
+	$(call COMPILE,$(UBS),-DSLOPPASSWD_TEST=1 -Islopauth/include -Islopcrypto/include -Isloplog/include)
 
 $(UB)/passwd-test/%.o: slopuser/%.c
-	$(call COMPILE,$(UBS),-DSLOPPASSWD_TEST=1 -Islopuser -Islopcrypto/include -Isloplog/include -Isloplibc/src)
+	$(call COMPILE,$(UBS),-DSLOPPASSWD_TEST=1 -Islopuser -Islopauth/include -Islopauth/src -Islopcrypto/include -Isloplog/include -Isloplibc/src)
 
 $(SLOPB)/lib/libsloplibc-ubsan.a: $(SLOPB_LIBC_UBSAN_OBJS)
 	@mkdir -p $(@D)
@@ -255,3 +278,7 @@ $(SLOPB)/lib/libsloplibc-ubsan-debug.a: $(SLOPB_LIBC_UBSAN_DEBUG_OBJS)
 $(SLOPB)/lib/libslopcrypto-ubsan.a: $(SLOPB_CRYPTO_UBSAN_OBJS)
 	@mkdir -p $(@D)
 	@sloparc rcs $@ $(SLOPB_CRYPTO_UBSAN_OBJS)
+
+$(SLOPB)/lib/libslopauth-ubsan.a: $(SLOPB_AUTH_UBSAN_OBJS)
+	@mkdir -p $(@D)
+	@sloparc rcs $@ $(SLOPB_AUTH_UBSAN_OBJS)

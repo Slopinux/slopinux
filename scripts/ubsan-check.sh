@@ -58,6 +58,9 @@ check_program() {
     if grep -qE '^LOAD .*/libslopcrypto\.a$' "$1.map"; then
         fail "$1 was linked against an uninstrumented slopcrypto"
     fi
+    if grep -qE '^LOAD .*/libslopauth\.a$' "$1.map"; then
+        fail "$1 was linked against an uninstrumented slopauth"
+    fi
 }
 
 for file; do

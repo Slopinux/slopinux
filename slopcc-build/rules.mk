@@ -163,7 +163,7 @@ $(SLOPB_STAMP): $(SLOPB_TOOLS_READY) $(SLOPB_TOOLS_RECORD) \
                 scripts/slopcc-libc.mk scripts/slopcc-build.py scripts/slopcc-record.sh
 	@$(PYTHON) scripts/slopcc-build.py build $(SLOPB) scripts/slopcc-libc.mk all \
 	    --name slopcc-libc --sources "$(SLOPB_SRCS)" --source-dirs "$(SLOPB_SOURCE_DIRS)" \
-	    --outputs "$(SLOPB_START) $(SLOPB_LIB) $(SLOPB_DEBUG_LIB) $(SLOPB_LIBC_TEST) $(SLOPB_LIBC_TEST_DEBUG) $(SLOPB_CRYPTO_LIB) $(SLOPB_UBSAN_START) $(SLOPB_UBSAN_LIBS) $(addprefix $(SLOPB)/bin/,$(SLOPB_ALL_PROGRAMS))" \
+	    --outputs "$(SLOPB_START) $(SLOPB_LIB) $(SLOPB_DEBUG_LIB) $(SLOPB_LIBC_TEST) $(SLOPB_LIBC_TEST_DEBUG) $(SLOPB_CRYPTO_LIB) $(SLOPB_AUTH_LIB) $(SLOPB_UBSAN_START) $(SLOPB_UBSAN_LIBS) $(addprefix $(SLOPB)/bin/,$(SLOPB_ALL_PROGRAMS))" \
 	    $(foreach t,slopcc slopas sloparc slopld,--tool $(t)=$(SLOPB_TOOLS)/$(t)) \
 	    SLOPB=$(SLOPB) SLOPB_OPT=$(SLOPB_OPT) \
 	    SLOPB_CPPFLAGS="$(SLOPB_CPPFLAGS)" SLOPB_LIBC_OBJS="$(SLOPB_LIBC_OBJS)" \
@@ -192,14 +192,16 @@ $(filter-out $(SLOPB_ACCOUNT_AUDITS),$(SLOPB_AUDITS)): $(BUILD)/.audit-slopb$(SL
 	@echo "slopcc-libc: $*: audited"
 
 # The account tools that go into images (14j): the audit and, as in the GCC build, no
-# test-only hook (D-083); both outside the restricted build (they compile nothing).
+# test-only hook in them and in the libslopauth.a they link (D-083); both outside the restricted
+# build (they compile nothing).
 $(SLOPB_ACCOUNT_AUDITS): $(BUILD)/.audit-slopb$(SLOPB_OPT)-%: $(SLOPB_STAMP) $(ELF_AUDIT) \
                          scripts/check-no-test-hooks.sh
 	@$(SLOPB_VERIFY)
 	@$(BUILD_STEP) $(LOGS)/audit-slopb$(SLOPB_OPT)-$*.log \
 	    $(PYTHON) $(ELF_AUDIT) --map $(SLOPB)/bin/$*.map $(SLOPB)/bin/$*
 	@$(BUILD_STEP) $(LOGS)/test-hooks-slopb$(SLOPB_OPT)-$*.log \
-	    scripts/check-no-test-hooks.sh $(SLOPB)/bin/$*
+	    scripts/check-no-test-hooks.sh $(SLOPB)/bin/$* \
+	    $(SLOPB)/lib/libslopauth$(if $(filter %-ubsan,$*),-ubsan).a
 	@touch $@
 	@echo "slopcc-libc: $*: audited, no test hooks"
 
@@ -218,9 +220,9 @@ slopcc-libc-test: $(SLOPB_AUDITS)
 # on the same assembly, symbols and data against GCC's objects, the archives' members,
 # the programs' linked members and global symbols.
 slopcc-libc-compare: $(SLOPB_AUDITS) $(SLOPLIBC_START) $(SLOPLIBC_LIB) $(SLOPLIBC_DEBUG_LIB) \
-                     $(LIBC_TEST_AUDIT) $(LIBC_TEST_DEBUG_AUDIT) $(SLOPCRYPTO_LIB) \
+                     $(LIBC_TEST_AUDIT) $(LIBC_TEST_DEBUG_AUDIT) $(SLOPCRYPTO_LIB) $(SLOPAUTH_LIB) \
                      $(SLOPLIBC_UBSAN_START) $(SLOPLIBC_UBSAN_LIB) $(SLOPLIBC_UBSAN_DEBUG_LIB) \
-                     $(SLOPCRYPTO_UBSAN_LIB) \
+                     $(SLOPCRYPTO_UBSAN_LIB) $(SLOPAUTH_UBSAN_LIB) \
                      $(addprefix $(BUILD)/.audit-,$(filter-out thread-fault,$(SLOPB_ALL_PROGRAMS))) \
                      $(THREAD_FAULT)
 	@$(SLOPB_VERIFY)

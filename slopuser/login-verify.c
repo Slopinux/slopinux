@@ -16,7 +16,7 @@
 #include <string.h>
 #include <unistd.h>
 
-#include "login-policy.h"
+#include "login-request.h"
 #include "slopcrypto.h"
 
 int main(int argc, char **argv)

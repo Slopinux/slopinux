@@ -288,6 +288,7 @@ one and mark the old one `Superseded by D-NNN`.
 | D-267 | A package made in this repository has a tag of its own (amends D-259) | project (this file) |
 | D-268 | `slopfetch` is only a SPAM package, in no image (amends D-245, D-246, D-256) | project (this file) |
 | D-269 | Where the header of a protocol is and what it holds (amends D-265) | project (this file) |
+| D-270 | What `slopauth` holds and what its header shows (details of D-266) | project (this file) |
 
 ---
 
@@ -3703,7 +3704,8 @@ one and mark the old one `Superseded by D-NNN`.
 
 - **Date:** 2026-12-25 · **Status:** decided by the owners. What is marked *proposed* is the agent's
   and is for review. Items 2, 3 and 4 are implemented so far, item 2 not yet in the programs that
-  are only tests. D-269 has the details of items 3 and 4.
+  are only tests. D-269 has the details of items 3 and 4. Of item 5 the library exists here
+  (D-270), its repository and its package do not yet.
 - **Problem:** D-258 left open who owns the code that several programs compile in, and D-261 which
   compiler makes the package of a library and what the package of `sloptls` holds.
 - **Choice, shared code:**
@@ -3834,3 +3836,28 @@ one and mark the old one `Superseded by D-NNN`.
   differ in how they wait and what they do after an error. The headers in the SDK would make
   every change of a protocol a new SDK.
 - **Limits:** how a program in its own repository pins the header is not written yet.
+
+## D-270 — What `slopauth` holds and what its header shows (details of D-266)
+
+- **Date:** 2026-12-25 · **Status:** proposed for review.
+- **Problem:** D-266 item 5 makes the shared code of the account programs a library. It does not say
+  which code that is, what the programs may see of it, or how the test builds of `slopuser` and
+  `passwd` get their hooks when the installed programs link a library without any.
+- **Choice:**
+  1. The library has the files that at least two programs used: `auth.c`, `login-policy.c`,
+     `attempts.c` and `db.c`. The request of `login-verify` and the terminal reset of `getty` have
+     one user each and stay in `slopuser/`.
+  2. One public header, `slopauth/include/slopauth.h`, has only what the programs call. The headers
+     in `slopauth/src/` are for the library and its tests. The names of the functions stay.
+  3. The test builds compile the sources again with their hooks and do not link the library. The rule
+     that makes the library runs `check-no-test-hooks.sh` on it and deletes it if there is a hook.
+  4. `auth_valid_name` is the rule for an account name. It replaces four copies, which accepted the
+     same names. It refuses NULL, as one of them did.
+- **Alternatives:** a library with hooks for the tests would put a second `libslopauth` beside the
+  installed one, and one wrong name in a link would ship it. A header for each source file would
+  show the programs what they do not need.
+- **Limits:**
+  - `sloplibc/src/userdb.c` has the rule for a name a fifth time, because sloplibc cannot use a library
+    that is built on it. A public function of `<slopuserdb.h>` could be the one place. That changes the
+    interface of sloplibc, so it is left to the owners.
+  - `login_failure_delay` and the delay in `passwd` are similar but not the same, and are not joined.

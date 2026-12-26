@@ -17,7 +17,7 @@
 #include <time.h>
 #include <unistd.h>
 
-#include "login-policy.h"
+#include "slopauth.h"
 #include "slopcrypto.h"
 
 #define DEFAULT_SHELL "/bin/slopsh"
