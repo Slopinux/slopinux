@@ -411,9 +411,10 @@ the file of the component it tests.
   The recipe's commands, run on this host with `slopsh` and `slopcc`, must install the files of
   the package with their modes and no others, so that a recipe cannot hide a command of the
   system either (D-243), and its programs must pass the suite `recipe-suite` there, also with a
-  source file more. The two programs of Stage 10 may not run on the host, and `stage6-journal-record`
-  needs `sloplogd`, so they have no such suite (D-264, D-265): there the recipe's program is only
-  built. A release must have the file `TEST-ONLY` exactly if `packages/base.toml` says `test-only`.
+  source file more. That suite must fail with a broken program in the place of the recipe's, or it
+  tests something else. The two programs of Stage 10 and `slopinit` may not run on the host,
+  `stage6-journal-record` needs `sloplogd` and `slopctl` needs PID 1, so they have no such suite
+  (D-264, D-265, D-274): there the recipe's program is only built. A release must have the file `TEST-ONLY` exactly if `packages/base.toml` says `test-only`.
   A library has no recipe; its `make release` builds it from the released archive (D-254).
   `spam` has none either, and gets the source of `sloptls` as such an archive, made here. That
   archive must be refused when it is changed, and the unpacked source when its lock is newer or

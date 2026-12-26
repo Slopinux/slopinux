@@ -112,7 +112,8 @@ def main():
     server.settimeout(60)
 
     for arguments, request in REQUESTS:
-        found = ask(server, arguments, [b"OK\n"])
+        ended = arguments[0].lower() in ("list", "status", "reload")
+        found = ask(server, arguments, [b"OK\nEND\n" if ended else b"OK\n"])
         check(found == (request, (0, b"", b"")), f"{arguments}: {found}")
     for arguments, answer, *expected in KEPT_ANSWERS:
         _, found = ask(server, arguments, [answer])

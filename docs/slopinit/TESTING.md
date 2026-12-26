@@ -4,6 +4,8 @@ Shared rules, deadlines and quality gates: [TESTING.md](../TESTING.md). Statemen
 STATUS.md for a result from before 2026-12-22 mean [STATUS-ARCHIVE.md](../STATUS-ARCHIVE.md).
 
 `slopinit-test-run`, `logfwd-test-run` and `slopinit-control-test` test only the sources in `slopinit/`.
+None of them runs `slopinit` itself, which is PID 1. So the program that the recipe builds is only
+built by the tests of the repository, not run (D-274).
 The program of the QEMU suites below, `tests/slopinit-selftest/selftest.c`, runs slopinit with `slopctl`,
 `sloplogd`, `sloplog` and others. They stay in `Slopinux/slopinux` (see the end).
 

@@ -10,7 +10,9 @@ from contextlib import contextmanager
 import os
 from pathlib import Path
 import re
+import select
 import shutil
+import signal
 import socket
 import subprocess
 import sys
@@ -73,20 +75,51 @@ def wait_until(condition, timeout=POLL_TIMEOUT):
 
 
 @contextmanager
+def running(command, timeout=POLL_TIMEOUT):
+    """A program that ends with this block, with SIGKILL if SIGTERM is not enough."""
+    with subprocess.Popen(command, env=environment(), stdout=subprocess.PIPE,
+                          stderr=subprocess.STDOUT) as process:
+        try:
+            yield process
+        finally:
+            process.terminate()
+            try:
+                process.wait(timeout)
+            except subprocess.TimeoutExpired:
+                process.kill()
+
+
+@contextmanager
 def journal():
     """A sloplogd with an empty journal."""
     shutil.rmtree(WORK, ignore_errors=True)
     WORK.mkdir(parents=True)
-    with subprocess.Popen([LOGD], env=environment(), stdout=subprocess.PIPE,
-                          stderr=subprocess.STDOUT) as process:
-        try:
-            if not wait_until(lambda: query().returncode == 0):
-                process.kill()
-                raise RuntimeError(f"sloplogd does not answer: {process.communicate()[0]!r}")
-            yield
-        finally:
-            process.terminate()
-            process.communicate(timeout=POLL_TIMEOUT)
+    with running([LOGD]) as process:
+        if not wait_until(lambda: query().returncode == 0):
+            process.kill()
+            raise RuntimeError(f"sloplogd does not answer: {process.communicate()[0]!r}")
+        yield
+    check("sloplogd ends", process.returncode != -signal.SIGKILL, "it needed SIGKILL")
+
+
+def follow(command, first, send, then, timeout=POLL_TIMEOUT):
+    """FIRST lines of a program that does not end by itself, the result of send(), THEN more lines
+    and the program's status. Each part has fewer lines if they do not come in time."""
+    with running(command, timeout) as process:
+        rest = b""
+
+        def read(count):
+            nonlocal rest
+            deadline = time.monotonic() + timeout
+            while rest.count(b"\n") < count and (left := deadline - time.monotonic()) > 0 \
+                    and select.select([process.stdout], [], [], left)[0] \
+                    and (data := os.read(process.stdout.fileno(), 65536)):
+                rest += data
+            *whole, rest = rest.split(b"\n", count)
+            return [line.decode(errors="replace") for line in whole]
+
+        before, sent, after = read(first), send(), read(then)
+    return before, sent, after, process.returncode
 
 
 def forward(mode):
@@ -117,14 +150,12 @@ def reading():
         check("an ident is no service", lines("-u", "sensor") == [], repr(lines("-u", "sensor")))
         check("the order", lines() == [unit, own, *devlog], repr(lines()))
 
-        with subprocess.Popen([LOG, "-f"], env=environment(), stdout=subprocess.PIPE) as follower:
-            found = [follower.stdout.readline() for _ in range(4)]
-            check("sloplog -f begins with what is there", b"FORGED" in found[-1], repr(found))
-            forward("identity")
-            found = [re.sub(f"^{STAMP}", "", follower.stdout.readline().decode()).strip()
-                     for _ in range(2)]
-            check("sloplog -f prints new records", found == [unit, own], repr(found))
-            follower.terminate()
+        before, sent, after, status = follow([LOG, "-f"], 4, lambda: forward("identity"), 2)
+        plain = [[re.sub(f"^{STAMP}", "", line) for line in part] for part in (before, after)]
+        check("sloplog -f begins with what is there", plain[0] == [unit, own, *devlog], repr(before))
+        check("sloplog -f prints new records", sent.returncode == 0 and plain[1] == [unit, own],
+              repr((sent, after)))
+        check("sloplog -f ends with SIGTERM", status == -signal.SIGTERM, repr(status))
 
         # Four writers fit; a fifth is refused, which sloplog reports.
         writers = [socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) for _ in range(5)]
@@ -135,6 +166,19 @@ def reading():
               b"because all slots were in use\n", repr(query().stderr))
         for writer in writers:
             writer.close()
+
+
+def silence():
+    """A follower that lives but does not print enough makes the suite fail soon, not wait, and is
+    gone afterwards even if it ignores SIGTERM."""
+    for text, first, then in (("", [], []), ("1\\n2\\n3\\nno end", ["1", "2", "3"], []),
+                              ("1\\n2\\n3\\n4\\n5\\nno end", ["1", "2", "3", "4"], ["5"])):
+        start = time.monotonic()
+        found = follow(["sh", "-c", f"trap '' TERM; printf '{text}'; exec sleep 60"], 4,
+                       lambda: None, 2, timeout=1)
+        check(f"a silent follower after {len(first + then)} lines",
+              found == (first, None, then, -signal.SIGKILL) and time.monotonic() - start < 30,
+              f"{found} after {time.monotonic() - start:.1f} s")
 
 
 def losses():
@@ -174,6 +218,7 @@ def bursts():
 def main():
     os.chdir(ROOT)
     reading()
+    silence()
     losses()
     bursts()
     result = query()

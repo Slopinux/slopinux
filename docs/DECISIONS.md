@@ -3913,7 +3913,11 @@ one and mark the old one `Superseded by D-NNN`.
   2. The Makefile that every component's repository has fetches the header to `NAME/include/NAME.h` before
      it builds anything. That is where it is in this repository, so the rules and the recipe
      do not differ. Git ignores `NAME/`. make refuses the directory if it holds anything but exactly
-     that file, as it refuses a library that was edited (D-254).
+     that file, as it refuses a library that was edited (D-254). `split-component.py` writes the names
+     of all pins into the Makefile, `sdk.lock` and those of libraries too, so a missing one is refused
+     even if what it names is still there. Another digest compiles again whatever includes the
+     header, even if the new header is older than the objects: `build/headers` has the pins of the last
+     build, or `unknown` after a header had to be fetched.
   3. `headers = ["NAME"]` in `split.toml` and `--header URL SHA256` of `split-component.py` write it. The
      source archive of a release contains the header, so the recipe needs no network.
   4. `stage6-journal-record` pins `sloplogd.h` from the beginning and gets no copy. This replaces item 5
@@ -3986,6 +3990,10 @@ one and mark the old one `Superseded by D-NNN`.
     only for a test.
 - **Limits:** `slopinit`'s repository tests less in a boot than the images here do: not the accounts of
   services, the terminals, the journal or the rescue shell. A release is pinned here only when those pass.
+  `split.toml` of `slopinit` and `slopctl` has no `recipe-suite`: their host suites run test programs with
+  the same source, so the program that the recipe builds with `slopcc` is only built, not run. Here
+  `run-test-slopinit-slopcc` boots both as `slopcc` compiles them, and an agent tries the recipe's
+  programs in QEMU in step 7 of the move.
 
 ## D-277 — Which `slopcc` the recipes of the components ask for (amends D-261)
 
@@ -4000,8 +4008,9 @@ one and mark the old one `Superseded by D-NNN`.
   1. The package made here is `slopcc` 0.1.2. `slopcc-bootstrap` stays 0.1.0: it was never
      published, and it has only the four tools, without the C library.
   2. Twelve recipes that take the C library from `slopcc`'s package ask for `slopcc@>=0.1.2,<0.2.0`:
-     those ten, `stage10-firstboot` and `stage10-install`. That is the first release with what they use, and none without the
-     library (D-261 step 4). SPAM then refuses 0.1.1 before it fetches or runs anything.
+     those ten, `stage10-firstboot` and `stage10-install`. That is the first release with what they
+     use, and none without the library (D-261 step 4). SPAM then refuses 0.1.1 before it fetches or
+     runs anything.
   3. The two programs of Stage 10 build with 0.1.1 today and ask for the same all the same. The tests
      build recipes only with this tree's compiler, and one rule is easier to keep than a list
      of who uses which function.

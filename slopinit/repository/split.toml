@@ -35,5 +35,6 @@ stays = [
     "tests/slopinit-selftest",
 ]
 headers = ["sloplogd"]
-suites = ["logfwd-test-run"]
-recipe-suite = "slopinit-test-run"
+# There is no recipe-suite: slopinit is PID 1 and may not run on the host, and these suites run test
+# programs with its source (D-274).
+suites = ["logfwd-test-run", "slopinit-test-run"]
