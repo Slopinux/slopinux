@@ -8,13 +8,23 @@
 
 [slopinit]
 version = "0.1.0"
-description = "Init system and service manager, with slopctl to control it"
-programs = ["bin/slopinit", "bin/slopctl"]
+description = "Init system and service manager"
+programs = ["bin/slopinit"]
+
+[slopctl]
+version = "0.1.0"
+description = "Controls the services of slopinit"
+programs = ["bin/slopctl"]
+
+[sloplogd]
+version = "0.1.0"
+description = "Log daemon that writes the journal"
+programs = ["bin/sloplogd"]
 
 [sloplog]
 version = "0.1.0"
-description = "Log daemon and the reader of its journal"
-programs = ["bin/sloplogd", "bin/sloplog"]
+description = "Reader of the journal of sloplogd"
+programs = ["bin/sloplog"]
 
 [slopbox]
 version = "0.1.0"

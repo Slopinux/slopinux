@@ -65,8 +65,10 @@ ROLES = ("root", "targets", "snapshot", "timestamp")
 # hide the system's. None: in bin/ of no package. passwd needs the set-user-ID bit, which a
 # package cannot hold, so it goes to libexec/; the other two are parts of the Live image.
 BASE_COMMANDS = {command: package for package, commands in (
-    ("slopinit", "slopinit slopctl"),
-    ("sloplog", "sloplogd sloplog"),
+    ("slopinit", "slopinit"),
+    ("slopctl", "slopctl"),
+    ("sloplogd", "sloplogd"),
+    ("sloplog", "sloplog"),
     ("slopbox", "slopbox base64 cat chmod chown cp cut date df dmesg echo env find grep head "
                 "hexdump id kill ln ls mkdir mount mv printf ps pwd readlink rm rmdir seq "
                 "sleep sort stat strings tail tee touch umount uname uniq wc whoami xxd"),
