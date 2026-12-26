@@ -292,6 +292,7 @@ one and mark the old one `Superseded by D-NNN`.
 | D-271 | The packages `slopinit` and `sloplog` are divided, `slopuser` is not (amends D-245, D-258, D-266) | project (this file) |
 | D-272 | A component's repository pins the header of another program (amends D-254, D-269) | project (this file) |
 | D-273 | The journal's tests divide by program, and a chain test stays here (amends D-269, D-271) | project (this file) |
+| D-275 | ZBager signs the base packages for `core`; binaries first, recipes later (amends D-266) | project (this file) |
 
 ---
 
@@ -3912,7 +3913,8 @@ one and mark the old one `Superseded by D-NNN`.
      that file, as it refuses a library that was edited (D-254). `split-component.py` writes the names
      of all pins into the Makefile, `sdk.lock` and those of libraries too, so a missing one is refused
      even if what it names is still there. Another digest compiles again whatever includes the
-     header, even if the new header is older than the objects.
+     header, even if the new header is older than the objects: `build/headers` has the pins of the last
+     build, or `unknown` after a header had to be fetched.
   3. `headers = ["NAME"]` in `split.toml` and `--header URL SHA256` of `split-component.py` write it. The
      source archive of a release contains the header, so the recipe needs no network.
   4. `stage6-journal-record` pins `sloplogd.h` from the beginning and gets no copy. This replaces item 5
@@ -3958,3 +3960,23 @@ one and mark the old one `Superseded by D-NNN`.
   - The debug library in SDK 2: that changes an SDK which nine repositories are about to use.
 - **Limits:** a stand-in is only as good as the answers it was given. That the two real programs
   understand each other is shown by the chain test and by the boot tests, not by the client's suite.
+
+## D-275 — ZBager signs the base packages for `core`; binaries first, recipes later (amends D-266)
+
+- **Date:** 2026-12-26 · **Status:** decided by both owners, ZBager and Brzechuu.
+- **Problem:** D-266 left open who signs for `core`. It also wants a recipe beside the binary of each
+  package (item 8). The base packages have none as long as they are made here, because a recipe is
+  written by a component's own repository. Waiting for all of those would also hold back the images
+  made from packages.
+- **Choice:**
+  1. ZBager signs the twelve packages of `packages/base.toml` for `core`: the archives with the
+     publisher key `3a9dc2f8…`, and the channel's `targets`. Brzechuu's keys stay valid for `core`,
+     where one signature of two owners is enough.
+  2. They are published as binaries first. The recipes follow for the same versions: SPAM accepts a
+     recipe for a version whose binary is already in the channel.
+  3. *Proposed:* the recipe of a published version is made from the sources of that version's tag,
+     never from newer ones.
+- **Consequences:**
+  - `spam install NAME` and `--binary` work now, `--build` does not yet.
+  - The first release from a component's own repository is 0.1.1, because 0.1.0 is taken.
+- **Limits:** `spam` gets no recipe before the optional Rust package (D-266 item 10).
