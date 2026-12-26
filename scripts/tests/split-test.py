@@ -1164,25 +1164,62 @@ def test_header(work, component):
         check(status == 0 and there.read_text() == text
               and ordinary(out / "build/bin", [component]), output)
         pin.write_text(pinned)
-        # make sees only times, and a candidate may be older than what was compiled before.
-        program, fresh = out / "build/bin" / component, out / "build/test/fresh"
-        before = program.read_bytes()
-        marked = text + 'static const char candidate[] __attribute__((used)) = "candidate";\n'
-        for candidate in (marked, text):
-            there.write_text(candidate)
+        test_changing_header(out, component, path, served, audit)
+
+
+def test_changing_header(out, component, path, served, audit):
+    """make sees only times, and a header may be older than what was compiled before. Whatever was
+    done before, the program must be the one that an empty directory gives with the same pin."""
+    name, there, pin = path.stem, out / path.relative_to(ROOT), out / f"{path.stem}.header"
+    text, pinned = path.read_text(), pin.read_text()
+    program, fresh = out / "build/bin" / component, out / "build/test/fresh"
+    marked = text + 'static const char candidate[] __attribute__((used)) = "candidate";\n'
+    pins, expected = {}, {}
+
+    def change(header, way):
+        """Pin the header and put it there with an old time, or let make fetch it or fail to."""
+        pin.write_text(pins[header])
+        shutil.rmtree(out / name, ignore_errors=True)
+        if way == "old":
+            there.parent.mkdir(parents=True)
+            there.write_text(header)
             os.utime(there, (1, 1))
-            pin.write_text(pinned.replace(digest(path), digest(there)))
-            status, output = make(out, audit)
-            check(status == 0, output)
-            status, output = make(out, f"BUILD={fresh}", f"{fresh}/.audit-{component}")
-            check(status == 0, output)
-            built = program.read_bytes()
-            check(built == (fresh / "bin" / component).read_bytes()
-                  and (built == before) == (candidate == text),
-                  f"{component} was not made again for an older {path.name}")
-            shutil.rmtree(fresh)
-        status, output = make(out, "-q", audit)
-        check(status == 0, f"a build in another directory makes {component} again: {output}")
+            give(out / name)
+        served.write_text(header if way == "fetched" else "another file")
+        return make(out, audit)
+
+    for header in (marked, text):
+        served.write_text(header)
+        pins[header] = pinned.replace(digest(path), digest(served))
+        status, output = change(header, "old")
+        check(status == 0, output)
+        status, output = make(out, f"BUILD={fresh}", f"{fresh}/.audit-{component}")
+        check(status == 0, output)
+        expected[header] = (fresh / "bin" / component).read_bytes()
+        shutil.rmtree(fresh)
+    check(expected[marked] != expected[text], f"{component} does not depend on {path.name}")
+    status, output = make(out, "-q", audit)
+    check(status == 0, f"a build in another directory makes {component} again: {output}")
+
+    # For one small program a walk with every step after every two others. The Makefile is the same
+    # for all, so the others only do each step once.
+    steps = [(header, way) for header in (text, marked) for way in ("old", "fetched", "broken")]
+    walk = steps
+    if component == "stage6-journal-record":
+        walk = steps[:1] * 2
+        while new := [step for step in reversed(steps)
+                      if (*walk[-2:], step) not in zip(walk, walk[1:], walk[2:])]:
+            walk.append(new[0])
+        check(len(walk) == len(steps) ** 3 + 2, f"a walk of {len(walk)} steps")
+    for number, (header, way) in enumerate(walk):
+        status, output = change(header, way)
+        done = [("the marked" if step[0] == marked else "the first", step[1])
+                for step in walk[max(number - 2, 0):number + 1]]
+        check(status != 0 if way == "broken" else
+              status == 0 and program.read_bytes() == expected[header],
+              f"{component} is not the one for the last header after {done}: {output}")
+    status, output = change(text, "fetched")
+    check(status == 0 and program.read_bytes() == expected[text], output)
 
 
 def test_pins(work):
