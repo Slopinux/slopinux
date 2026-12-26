@@ -79,7 +79,8 @@ linked with `-nostdlib` against sloplibc and has no `PT_INTERP` or `DT_NEEDED`.
 As of 2026-12-22, none of the [current SPAM channels](../spam/LIVE-REPO.md)
 (`core`, `extra`, `community`, `dev`) lists `slopfetch`. To build it from this
 tree, see [Build and tests](#build-and-tests). The next release is 0.1.3, from slopfetch's own
-repository.
+repository, first in `dev` and later in `extra`. It is only a SPAM package: no Slopinux image
+contains it (D-268).
 
 ### Historical package on `main`
 

@@ -28,7 +28,7 @@ STATUS.md for a result from before 2026-12-22 mean [STATUS-ARCHIVE.md](../STATUS
   suites boot, and the reports must be what these images hold (D-251). When one of the three is
   refused, or the last replacement fails, the images and locks of before must all stay, and a
   place outside the allowed ones must be refused before anything there is changed. A second pair of
-  valid locks gives the installer another version of `slopfetch` than the disk beside it:
+  valid locks gives the installer another version of `slopnet` than the disk beside it:
   `slopinux.iso.disk.report` must describe the disk in the installer, and `image_contents.py` must
   refuse the installer without that report, with that of `slopinux.img` in its place and with a
   changed one. It boots the disk built from its lock to the first question of the setup. What

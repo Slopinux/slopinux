@@ -110,8 +110,8 @@ spam package build/packages/slopnet --sign-key KEY --output OUT
 ```
 
 Then continue with step 3. When all of them are published, the images can be locked to them
-([DECENTRALIZATION.md](../DECENTRALIZATION.md#the-first-released-images)). For `slopfetch`, first raise `VERSION` in `slopfetch/main.c` to the
-version in `packages/base.toml`.
+([DECENTRALIZATION.md](../DECENTRALIZATION.md#the-first-released-images)). `slopfetch` is not one
+of them (D-268): its package comes from its own repository.
 
 ## Historical `main` repository (retired)
 

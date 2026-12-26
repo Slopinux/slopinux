@@ -286,6 +286,7 @@ one and mark the old one `Superseded by D-NNN`.
 | D-265 | The two test programs of Stage 6 get a repository each (amends D-241, D-245, D-249) | project (this file) |
 | D-266 | Shared code has one place, packages come as source and binary, the compiler is one package (amends D-219, D-258, D-261) | project (this file) |
 | D-267 | A package made in this repository has a tag of its own (amends D-259) | project (this file) |
+| D-268 | `slopfetch` is only a SPAM package, in no image (amends D-245, D-246, D-256) | project (this file) |
 
 ---
 
@@ -3780,3 +3781,30 @@ one and mark the old one `Superseded by D-NNN`.
   - `slopcc-bootstrap` made here gets no tag and its record is refused, as before: it is no
     package any more (D-266).
   - `slopcc` 0.1.1, published in `dev` before this, has neither a tag nor a record.
+
+## D-268 — `slopfetch` is only a SPAM package, in no image (amends D-245, D-246, D-256)
+
+- **Date:** 2026-12-25 · **Status:** decided by the owner ZBager; the details are proposed for
+  review.
+- **Problem:** `slopfetch` was in the installed system and in Live, so its move had to wait for
+  `core` and for images made from packages. No part of the system needs it.
+- **Choice:**
+  1. No image contains it. Users install it with `spam install slopfetch`. It is no base package,
+     so it needs no place in `core`, and `slopfetch` is no command of the system that another
+     package must not have (D-243).
+  2. Its only source is `Slopinux/slopfetch`. The files here are removed directly after its first
+     release was installed from `dev` and built from its recipe. That release is 0.1.3; `VERSION`
+     is raised there.
+  3. After `dev` the same signed files are published in `extra`, not in `core`: when two
+     releases were tested, with an update and a rollback, as for every component.
+- **Alternatives:** keep it in Live as something to try there: then the images would wait for its
+  releases, for a program that only shows information.
+- **Limits:**
+  - Until the first release nobody can install it: no channel has it now, and the images of the
+    next build do not either.
+  - Live has no network set up, so there it can only be installed after that was done by hand.
+  - Before the files are removed, some shared tests need another component as their example
+    ([step 9](DECENTRALIZATION.md#moving-a-component)).
+  - `extra` is empty today. The binary package needs nothing else. To build it from its recipe,
+    `slopcc` must be in one of the channels that the user has added, and only `dev` has it. So
+    `slopcc` has to be in `extra` before `slopfetch`.

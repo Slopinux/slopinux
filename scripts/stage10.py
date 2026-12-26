@@ -84,14 +84,14 @@ STAGE6 = Image(
     modes={"bin/passwd": 0o4755, "home/alice": 0o700, "home/alice/userdemo.fifo": 0o600})
 DISK = Image(
     init="stage10-firstboot",  # replaced by slopinit when the accounts are made
-    programs="slopinit " + BASE_PROGRAMS + " slopnet slopfetch spam",
+    programs="slopinit " + BASE_PROGRAMS + " slopnet spam",
     units=("services-stage6/available/logger.conf", "services-stage6/available/getty.conf"),
     text=ROOT_ACCOUNT,
     modes={"bin/passwd": 0o4755})
 LIVE = Image(
     init="slopinit",
     # `slopgfx login` starts login-verify (D-239).
-    programs=BASE_PROGRAMS + " slopnet slopfetch spam slopgfx login-verify",
+    programs=BASE_PROGRAMS + " slopnet spam slopgfx login-verify",
     units=("services-vga/available/logger.conf", "services-vga/available/shell.conf",
            "live/welcome.conf"),
     files={"etc/motd": "live/motd", "bin/live-session": "live/live-session",
