@@ -11,9 +11,9 @@
 #
 # or, for a library, instead of RELEASE_PROGRAMS (D-254):
 #
-#   RELEASE_LIBRARY   its file in build/lib. A release is one archive of the RELEASE_SOURCES,
-#                     from which a user builds the library with the component's vars.mk and
-#                     library.mk
+#   RELEASE_LIBRARY   its file or files in build/lib. A release is one archive of the
+#                     RELEASE_SOURCES, from which a user builds the library with the
+#                     component's vars.mk and library.mk
 #
 # or neither, if its release is of another kind: then settings.mk has the target `release`,
 # which writes build/release and tries it (D-255).
@@ -22,7 +22,8 @@
 #
 # A component that links a library with its own repository has a NAME.lock, which pins the
 # source of the library NAME as sdk.lock pins the SDK (D-254). The Makefile unpacks it to NAME/,
-# and the library's variables and rule are read before the component's rules.
+# and the library's variables and rule are read before the component's rules. With a sloplibc.lock
+# the component links that sloplibc and nothing of the SDK's (D-260).
 
 .PHONY: all check run-tests release analyze clippy repro-check ubsan-check \
     sdk-parts-check
@@ -39,6 +40,23 @@ ifneq ($(filter release,$(MAKECMDGOALS)),)
 ifneq ($(abspath $(BUILD)),$(CURDIR)/build)
 $(error make release works only with $(CURDIR)/build, not with BUILD=$(BUILD))
 endif
+endif
+# Without its lock an unpacked sloplibc/ would still replace the SDK's, but nothing would build it.
+ifneq ($(SLOPLIBC_CANDIDATE),)
+ifeq ($(filter sloplibc,$(COMPONENT) $(LIBRARIES)),)
+$(error sloplibc/ is here without sloplibc.lock: delete it and build/)
+endif
+endif
+# An object depends only on the headers that it was compiled with. So build/ may not have been made
+# with the other one of the SDK's sloplibc and sloplibc/. Nor in another directory: the lists of
+# headers have the full path of each object, so after a move nothing would be compiled again for
+# another sloplibc/.
+SLOPLIBC_ORIGIN := $(CURDIR)/$(if $(filter sloplibc,$(COMPONENT) $(LIBRARIES)),sloplibc,$(SDK))
+SLOPLIBC_BUILT  := $(shell mkdir -p $(BUILD); cd $(BUILD); [ -e sloplibc-origin ] || \
+                       echo $(SLOPLIBC_ORIGIN) >sloplibc-origin; cat sloplibc-origin)
+ifneq ($(SLOPLIBC_BUILT),$(SLOPLIBC_ORIGIN))
+$(error $(BUILD) was built with the sloplibc of $(SLOPLIBC_BUILT), not of $(SLOPLIBC_ORIGIN): \
+    delete everything in it but an archive that a lock needs)
 endif
 include $(LIBRARIES:%=%/vars.mk) $(COMPONENT)/vars.mk
 include $(LIBRARIES:%=%/library.mk)
@@ -83,15 +101,17 @@ ubsan-check: $(UBSAN_PROGRAMS:%=$(BUILD)/.audit-%)
 	    $(UBSAN_PROGRAMS:%=$(BIN)/%))
 	@echo "ubsan-check: PASS ($(UBSAN_PROGRAMS))"
 
-# No released program may use the SDK's test/ or source/ (D-248). Its linker map names the first,
-# and the second is in the dependency files, which are beside its objects or come from rustc.
+# No released program may use the SDK's test/ or source/ (D-248), or the same test parts of a
+# library that takes the place of the SDK's own (D-260). Its linker map names all but source/, and
+# that is in the dependency files, which are beside its objects or come from rustc.
 sdk-parts-check: $(RELEASE_PROGRAMS:%=$(BUILD)/.audit-%)
 	@for program in $(RELEASE_PROGRAMS); do \
 	    map=$(BIN)/$$program.map; \
 	    if cat $$map $$(sed -n 's/^LOAD \(.*\)\.o$$/\1.d/p' $$map) \
 	            $(RUST_DEPS)/$$program.d 2>/dev/null | \
-	            sed 's|$(CURDIR)/||g' | grep 'sdk/\(test\|source\)/' >&2; then \
-	        echo "sdk-parts-check: $$program uses a part of the SDK that is not for it" >&2; \
+	            sed 's|$(CURDIR)/||g' | \
+	            grep -E 'sdk/(test|source)/|^LOAD .*(lib/[^/]*-ubsan\.a|obj/(ubsan|tests)/)' >&2; then \
+	        echo "sdk-parts-check: $$program uses a part that no released program may use" >&2; \
 	        exit 1; \
 	    fi; \
 	done
@@ -105,21 +125,23 @@ define CHECK_VERSION
 endef
 
 ifdef RELEASE_LIBRARY
-# The archive alone, with the SDK, must give the same library.
+# The archive alone, with the SDK and the libraries of the lock files, must give the same library.
 TRIAL := $(BUILD)/test/release
-release: $(LIBDIR)/$(RELEASE_LIBRARY)
+release: $(RELEASE_LIBRARY:%=$(LIBDIR)/%)
 	$(CHECK_VERSION)
 	@$(PYTHON) $(SDK)/release.py source $(COMPONENT) $(VERSION) build/release \
 	    --sources $(sort $(RELEASE_SOURCES))
 	@rm -rf $(TRIAL)
 	@mkdir -p $(TRIAL)
-	@cp -R $(SDK) $(TRIAL)/sdk
+	@cp -R $(SDK) $(LIBRARIES) $(TRIAL)/
 	@tar -xzmf build/release/$(COMPONENT)-$(VERSION).tar.gz -C $(TRIAL)
-	@printf 'include %s\n' sdk/sdk.mk $(COMPONENT)/vars.mk $(COMPONENT)/library.mk \
-	    >$(TRIAL)/Makefile
+	@printf 'include %s\n' sdk/sdk.mk $(foreach part,vars library,\
+	    $(patsubst %,%/$(part).mk,$(LIBRARIES) $(COMPONENT))) >$(TRIAL)/Makefile
 	@$(MAKE) --no-print-directory -C $(TRIAL) BUILD=$(TRIAL)/build \
-	    $(TRIAL)/build/lib/$(RELEASE_LIBRARY)
-	@cmp $(LIBDIR)/$(RELEASE_LIBRARY) $(TRIAL)/build/lib/$(RELEASE_LIBRARY)
+	    $(RELEASE_LIBRARY:%=$(TRIAL)/build/lib/%)
+	@for file in $(RELEASE_LIBRARY); do \
+	    cmp $(LIBDIR)/$$file $(TRIAL)/build/lib/$$file || exit 1; \
+	done
 	@echo "release: the archive gives the same $(RELEASE_LIBRARY)"
 else
 ifdef RELEASE_PROGRAMS

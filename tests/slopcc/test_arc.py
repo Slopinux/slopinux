@@ -133,7 +133,10 @@ def build_archives():
                 cmds.append(words[i:])
                 break
     rules = 0
-    for path in [os.path.join(ROOT, "Makefile")] + glob.glob(os.path.join(ROOT, "*", "rules.mk")):
+    # A library whose repository is its own has the rules of the library itself in library.mk.
+    for path in [os.path.join(ROOT, "Makefile")] + [
+            path for name in ("rules.mk", "library.mk")
+            for path in glob.glob(os.path.join(ROOT, "*", name))]:
         with open(path, encoding="utf-8") as f:
             rules += f.read().count("$(AR) rcs ")
     if rules != len(LIBS):

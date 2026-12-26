@@ -23,26 +23,26 @@ endif
 SCRIPTS    := $(SDK)
 BUILD_STEP := $(CURDIR)/$(SDK)/build-step.sh
 ELF_AUDIT  := $(SDK)/elf-audit.py
-SLOPLIBC_INCLUDE := $(SDK)/include
-INCLUDES   := -I$(SLOPLIBC_INCLUDE)
+SLOPCRYPTO_INCLUDE := $(SDK)/slopcrypto/include
+# The source of a sloplibc beside the SDK, a file library.mk in sloplibc/, takes the place of the
+# SDK's own completely: its vars.mk and library.mk, which the Makefile includes after this file,
+# then name and build the library (D-260). So it is in sloplibc's own repository, and in that of a
+# component with a sloplibc.lock.
+SLOPLIBC_CANDIDATE := $(wildcard sloplibc/library.mk)
+SLOPLIBC_INCLUDE   := $(if $(SLOPLIBC_CANDIDATE),sloplibc/include,$(SDK)/include)
+INCLUDES   := -I$(SLOPLIBC_INCLUDE) -I$(SLOPCRYPTO_INCLUDE)
 include $(SDK)/toolchain.mk
 
 # The names the rules of the components use. The audit accepts only linker inputs below
 # build/, so the objects and archives are copied there.
 SDK_LIB        := $(BUILD)/sdk
-SLOPLIBC_START := $(SDK_LIB)/start.o
-SLOPLIBC_LIB   := $(SDK_LIB)/libsloplibc.a
 SLOPCRYPTO_LIB := $(SDK_LIB)/libslopcrypto.a
-SLOPLIBC_RLIB  := $(LIBDIR)/libsloplibc.rlib
 
 $(SDK_LIB)/%: $(SDK)/lib/%
 	@mkdir -p $(dir $@)
 	@cp $< $@
 
-# The test part (D-248): only for test programs, so it has its own directory. The UBSan
-# builds use the normal start.o, which is assembly and has nothing to instrument.
-SLOPLIBC_UBSAN_START      := $(SLOPLIBC_START)
-SLOPLIBC_UBSAN_LIB        := $(SDK_LIB)/test/libsloplibc-ubsan.a
+# The test part (D-248): only for test programs, so it has its own directory.
 SLOPCRYPTO_UBSAN_LIB      := $(SDK_LIB)/test/libslopcrypto-ubsan.a
 SLOPCRYPTO_RSA_TEST_ENTRY := $(SDK_LIB)/test/rsa-test-entry.o
 
@@ -57,6 +57,14 @@ $(BUILD)/.audit-%-ubsan: $(BIN)/%-ubsan $(ELF_AUDIT)
 	@touch $@
 	@echo "$*-ubsan: audited"
 
+ifeq ($(SLOPLIBC_CANDIDATE),)
+# The UBSan builds use the normal start.o, which is assembly and has nothing to instrument.
+SLOPLIBC_START       := $(SDK_LIB)/start.o
+SLOPLIBC_LIB         := $(SDK_LIB)/libsloplibc.a
+SLOPLIBC_UBSAN_START := $(SLOPLIBC_START)
+SLOPLIBC_UBSAN_LIB   := $(SDK_LIB)/test/libsloplibc-ubsan.a
+SLOPLIBC_RLIB        := $(LIBDIR)/libsloplibc.rlib
+
 # The Rust interface comes as source, because an rlib works only with the rustc that made
 # it. rustc runs in sdk/ and takes it as `.`: a library records the names of its source
 # files, and these are then the same as in the Slopinux repository.
@@ -66,6 +74,7 @@ $(SLOPLIBC_RLIB): $(wildcard $(SDK)/sloplibc/rust/*.rs)
 	    $(RUSTC) $(RUSTFLAGS) --remap-path-prefix=$(CURDIR)/$(SDK)=. \
 	    --crate-type rlib --crate-name sloplibc --out-dir $(dir $@) \
 	    --emit=link,dep-info=$(RUST_DEPS)/sloplibc.d sloplibc/rust/lib.rs
+endif
 
 # Boot tests in QEMU (D-240). KERNEL is the host's kernel image (D-010) and TIMEOUT the
 # seconds a boot may take (default 60); run-qemu.sh describes QEMU_MEM and the like.

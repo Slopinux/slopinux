@@ -39,14 +39,14 @@ run-test-libc-slopcc: $(SLOPCC_LIBC_TEST_INITRAMFS)
 	    INITRAMFS="$(SLOPCC_LIBC_TEST_INITRAMFS)" TIMEOUT="$(call qemu_timeout,90)" \
 	    QEMU_SMP=2 \
 	    LABEL="QEMU boot (libc-test, slopcc build)" BANNER="libc-test: PASS" \
-	    scripts/run-qemu.sh test
+	    $(SCRIPTS)/run-qemu.sh test
 
 run-test-libc-slopcc-debug: $(SLOPCC_LIBC_TEST_DEBUG_INITRAMFS)
 	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" PYTHON="$(PYTHON)" \
 	    INITRAMFS="$(SLOPCC_LIBC_TEST_DEBUG_INITRAMFS)" \
 	    TIMEOUT="$(call qemu_timeout,870)" QEMU_SMP=2 \
 	    LABEL="QEMU boot (libc-test-debug, slopcc build)" BANNER="libc-test: PASS" \
-	    scripts/run-qemu.sh test
+	    $(SCRIPTS)/run-qemu.sh test
 
 # 14j (D-149): the GCC suites' QEMU boots on images of the slopcc build (README §17).
 run-test-slopcc: $(SLOPCC_INITRAMFS)
@@ -104,7 +104,7 @@ run-test-libc-ubsan-slopcc: $(SLOPCC_LIBC_TEST_UBSAN_INITRAMFS)
 	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" PYTHON="$(PYTHON)" \
 	    INITRAMFS="$(SLOPCC_LIBC_TEST_UBSAN_INITRAMFS)" TIMEOUT="$(call qemu_timeout,90)" QEMU_SMP=2 \
 	    LABEL="QEMU boot (libc-test-ubsan, slopcc build)" BANNER="libc-test: PASS" \
-	    scripts/run-qemu.sh test
+	    $(SCRIPTS)/run-qemu.sh test
 
 run-test-slopinit-ubsan-slopcc: $(SLOPCC_SLOPINIT_UBSAN_INITRAMFS)
 	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" PYTHON="$(PYTHON)" \
@@ -464,7 +464,7 @@ resolv-unit-slopcc: $(SLOPB_AUDITS)
 
 resolv-fuzz-slopcc: $(SLOPB_AUDITS)
 	@$(SLOPB_RUN_SETUP)
-	@scripts/tests/suite-time.sh $@ timeout 600 $(SLOPB_RUN)/bin/resolv-test fuzz $(SLOPNET_FUZZ_CASES)
+	@scripts/tests/suite-time.sh $@ timeout 600 $(SLOPB_RUN)/bin/resolv-test fuzz $(RESOLV_FUZZ_CASES)
 
 resolv-host-test-slopcc: $(SLOPB_AUDITS)
 	@$(SLOPB_RUN_SETUP)
@@ -478,7 +478,8 @@ slopgfx-test-slopcc: $(SLOPB_AUDITS)
 # The UBSan suites (SLOPCC_UBSAN_HOST_SUITES above).
 ubsan-trap-slopcc: $(SLOPB_AUDITS)
 	@$(SLOPB_RUN_SETUP)
-	@BUILD="$(SLOPB_RUN)" scripts/tests/suite-time.sh $@ scripts/tests/ubsan-trap-test.sh
+	@BUILD="$(SLOPB_RUN)" scripts/tests/suite-time.sh $@ scripts/tests/ubsan-trap-test.sh \
+	    $(SLOPB_RUN)/bin/slopnet-parser-test $(SLOPB_RUN)/lib/libslopcrypto-ubsan.a
 
 libc-test-ubsan-slopcc: $(SLOPB_AUDITS)
 	@$(SLOPB_RUN_SETUP)

@@ -106,9 +106,12 @@ $(BUILD)/include:
 	@mkdir -p $(dir $@)
 	@ln -sfn $(abspath $(SLOPLIBC_INCLUDE)) $@
 
+# Where sloplibc's own rules are read, they have this one (sloplibc/library.mk).
+ifeq ($(wildcard sloplibc/library.mk),)
 $(LIBDIR)/start.o: $(SLOPLIBC_START)
 	@mkdir -p $(dir $@)
 	@cp $< $@
+endif
 
 $(SLOPLD_FUZZ): $(SLOPLD_FUZZ_OBJS) $(SLOPLIBC_UBSAN_START) $(SLOPLIBC_UBSAN_LIB)
 	@mkdir -p $(dir $@)

@@ -14,11 +14,16 @@ own: its Makefile fetches the SDK that sdk.lock pins from a curl that serves the
   - if the release has a recipe, the target `recipe-suite` with the program that the recipe
     gives, built with slopcc on this host
 
+After the first of these, git must find nothing to add in the repository.
+
 A library has no recipe: `make release` builds it from the released archive alone (D-254).
 A component that links one gets its source as such an archive, made here from the library's
 files, and curl serves that too. spam's suites must refuse a sloptls without the files for tests.
 slopcc's release has two packages, which must be those of `make slopcc-packages`, and the
 recipe's result must be the package itself (D-255).
+sloplibc must be built and tested without the SDK's own sloplibc: its test programs have the same
+bytes when everything in the SDK that is or contains it is spoiled. slopfetch and slopcc with a
+sloplibc.lock must link that sloplibc, and may not find the SDK's headers (D-260).
 
 What is the same for every component is tested with FULL only: all of `make check`, a made-up
 history with merges and renames, one with the same change on two branches, that `make clean` spares
@@ -30,6 +35,7 @@ sdk-boot-test.py boots the programs in such repositories and uses write() of thi
 Environment: that of sdk-test.py.
 """
 import importlib.util
+import io
 import json
 import os
 from pathlib import Path
@@ -96,24 +102,26 @@ def snapshot(directory):
         env=IDENTITY)
 
 
+def source_archive(component, name):
+    """The source archive that this tree would release of the library name, for component."""
+    settings = f"{name}/repository/settings.mk"
+    rules = f"include {settings}\nall:\n\t@echo $(RELEASE_VERSION) $(sort $(RELEASE_SOURCES))\n"
+    listed = subprocess.run(
+        [os.environ["MAKE"], "--no-print-directory", "-f", "-"], cwd=ROOT, input=rules,
+        text=True, capture_output=True, check=True, env=sdk_test.environment()).stdout.split()
+    out = BUILD / "test/split/libraries" / component / name
+    shutil.rmtree(out, ignore_errors=True)
+    subprocess.run([sys.executable, "-B", ROOT / "scripts/release.py", "source", name,
+                    listed[0], out, "--sources", *listed[1:]], cwd=ROOT, check=True,
+                   stdout=subprocess.DEVNULL)
+    return out / f"{name}-{listed[0]}.tar.gz"
+
+
 def libraries(component):
-    """The source archive that this tree would release of each library the component links."""
-    result = []
+    """The archive of each library that the component links."""
     text = (ROOT / component / "repository/split.toml").read_text()
-    for name in split.tomllib.loads(text).get("libraries", []):
-        settings = f"{name}/repository/settings.mk"
-        rules = f"include {settings}\nall:\n\t@echo $(RELEASE_VERSION) $(sort $(RELEASE_SOURCES))\n"
-        listed = subprocess.run(
-            [os.environ["MAKE"], "--no-print-directory", "-f", "-"], cwd=ROOT, input=rules,
-            text=True, capture_output=True, check=True,
-            env=sdk_test.environment()).stdout.split()
-        out = BUILD / "test/split/libraries" / component / name
-        shutil.rmtree(out, ignore_errors=True)
-        subprocess.run([sys.executable, "-B", ROOT / "scripts/release.py", "source", name,
-                        listed[0], out, "--sources", *listed[1:]], cwd=ROOT, check=True,
-                       stdout=subprocess.DEVNULL)
-        result.append(out / f"{name}-{listed[0]}.tar.gz")
-    return result
+    return [source_archive(component, name)
+            for name in split.tomllib.loads(text).get("libraries", [])]
 
 
 def digest(path):
@@ -386,6 +394,13 @@ def make(out, *args):
     return sdk_test.make(out, *(() if rust else ("RUSTC=/no/rustc",)), *args, **USER)
 
 
+def give(work):
+    """Let make's user write to work."""
+    if USER:
+        for path in (work, *work.rglob("*")):
+            os.chown(path, 65534, 0, follow_symlinks=False)
+
+
 def serve(work):
     """Put a curl into the PATH that serves work/served, and let make's user write to work."""
     curl = work / "bin/curl"
@@ -397,9 +412,7 @@ def serve(work):
     (work / "served").mkdir()
     for path in (ARCHIVE, *LIBRARIES):
         shutil.copy(path, work / "served")
-    if USER:
-        for path in (work, *work.rglob("*")):
-            os.chown(path, 65534, 0, follow_symlinks=False)
+    give(work)
 
 
 def ordinary(directory, programs):
@@ -419,13 +432,19 @@ def test_use(work, component, lists):
     for name in results:
         check((out / "build" / name).read_bytes() == (BUILD / name).read_bytes(),
               f"{name} differs from the ordinary build's")
-    status, output = make(out, "--eval=listed: ; @echo $(UBSAN_PROGRAMS)", "listed")
-    missing = {name for name in sdk_test.TESTS.get(component, ((), ()))[1]
-               if name.endswith("-ubsan")} - set(output.split())
-    check(status == 0 and not missing, f"UBSAN_PROGRAMS lacks {missing}: {output}")
+    # What make knows: the audit of every UBSan program, and the list of those to check.
+    status, output = make(out, "-pq", "--eval=nothing: ;", "nothing")
+    listed = re.search(r"^UBSAN_PROGRAMS :=(.*)$", output, re.M)
+    audited = set(re.findall(r"^\S*/\.audit-([^%\s]+-ubsan):", output, re.M))
+    check(listed and audited >= {name for name in sdk_test.TESTS.get(component, ((), ()))[1]
+                                 if name.endswith("-ubsan")}, f"no list of audits: {output}")
+    check(audited <= set(listed[1].split()),
+          f"UBSAN_PROGRAMS lacks {audited - set(listed[1].split())}")
 
     status, output = make(out, "release")
     check(status == 0, output)
+    left = git(out, "status", "--porcelain")
+    check(not left, f"git would add what the suites and the release left: {left}")
     if any(name.startswith("lib/") for name in results):
         check("release: the archive gives the same" in output
               and len(list((out / "build/release").glob(f"{component}-*.tar.gz"))) == 1, output)
@@ -500,6 +519,185 @@ def test_slopcc_copy(work):
     status, output = make(out, "clean")
     check(status == 0 and not any((out / name).exists() for name in ("build", "sdk", "sloplibc")),
           f"make clean left something: {output}")
+
+    # With a sloplibc.lock that sloplibc is compiled and linked instead.
+    archive = source_archive("slopcc", "sloplibc")
+    candidate(out, archive)
+    status, output = make(out, "sloplibc-copy-test")  # without -j the order is always the same
+    with tarfile.open(archive) as tar:
+        listed = {member.name for member in tar if member.isfile()}
+    found = {path.relative_to(out).as_posix() for path in (out / "sloplibc").rglob("*")
+             if path.is_file()} - {"sloplibc/.unpacked"}
+    check(status == 0 and found == listed, f"sloplibc/ is not the candidate: {output}")
+    status, output = make(out, "-j2", "sloplibc-copy-test", f"{out}/build/.audit-slopas")
+    check(status == 0 and "sloplibc-copy-test: PASS" not in output
+          and (out / "sloplibc/library.mk").exists() and ordinary(out / "build/bin", ["slopas"]),
+          f"slopcc with a sloplibc.lock: {output}")
+    links_candidate(out, "slopas")
+
+
+def candidate(out, archive, change=None):
+    """Pin archive in out/sloplibc.lock, as one tries a library before its release: the archive
+    lies in build/. change(name, content) gives the new content of a file, or None to leave
+    it out."""
+    path = out / "build" / archive.name
+    shutil.rmtree(out / "sloplibc", ignore_errors=True)
+    path.parent.mkdir(exist_ok=True)
+    with tarfile.open(archive) as old, tarfile.open(path, "w:gz") as new:
+        for member in old:
+            content = old.extractfile(member).read() if member.isfile() else b""
+            if change and member.isfile():
+                content = change(member.name, content)
+            if content is not None:
+                member.size = len(content)
+                new.addfile(member, io.BytesIO(content))
+    (out / "sloplibc.lock").write_text(f"{digest(path)} {SITE}/{path.name}\n")
+    if USER:
+        os.chown(path.parent, 65534, 0)
+
+
+def links_candidate(out, program):
+    """The linker map of program names the library built from sloplibc/, not the SDK's."""
+    linked = re.findall(r"^LOAD (.+)$", (out / f"build/bin/{program}.map").read_text(), re.M)
+    check(f"{out}/build/lib/libsloplibc.a" in linked
+          and not any("/build/sdk/" in name for name in linked), f"{program} links {linked}")
+
+
+def spoil_sloplibc(sdk):
+    """Make everything in the SDK that is or contains sloplibc useless. The sums are right."""
+    lines = (sdk / "SHA256SUMS").read_text().splitlines()
+    for number, line in enumerate(lines):
+        name = line.split("  ", 1)[1]
+        if name.split("/")[0] in ("bin", "image", "include", "lib", "sloplibc", "source", "test"):
+            (sdk / name).write_text("#error the sloplibc of the SDK\n")
+            lines[number] = f"{digest(sdk / name)}  {name}"
+    (sdk / "SHA256SUMS").write_text("".join(f"{line}\n" for line in lines))
+
+
+def test_sloplibc_alone(work):
+    """The tests link the library that is built there, whatever the SDK has, and it needs no
+    sloplibc to be built. All of its sources are analysed."""
+    out, programs = work / "repository", ["libc-test", "libc-test-ubsan", "rust-test"]
+    (out / "sdk").rename(work / "sdk")
+    shutil.copytree(work / "sdk", out / "sdk")
+    spoil_sloplibc(out / "sdk")
+    alone = out / "build/alone"
+    status, output = make(out, "-j2", "-Otarget", f"BUILD={alone}",
+                          *(f"{alone}/.audit-{name}" for name in programs))
+    check(status == 0, output)
+    check(ordinary(alone / "bin", programs), "without the SDK's sloplibc the programs differ")
+    shutil.rmtree(out / "sdk")
+    (work / "sdk").rename(out / "sdk")
+
+    # What an editor or a merge leaves behind is not released.
+    release, = (out / "build/release").glob("sloplibc-*.tar.gz")
+    old, strays = digest(release), [out / "sloplibc" / name for name in (
+        "src/notes.orig", "include/stdio.h.orig", "rust/lib.rs.rej")]
+    for path in strays:
+        path.write_text("not a source file\n")
+    for name in ("release", "previous"):
+        shutil.rmtree(out / "build" / name, ignore_errors=True)
+    status, output = make(out, "-j2", "release")
+    check(status == 0 and digest(release) == old, f"a stray file is in the release: {output}")
+    for path in strays:
+        path.unlink()
+
+    status, output = make(out, "analyze", "CC=true")  # only which files, not the analysis
+    for path in (*(out / "sloplibc").rglob("*.c"), *(out / "tests/sloplibc").rglob("*.c")):
+        check(status == 0 and f"analyze: PASS {path.relative_to(out)}\n" in output,
+              f"{path} is not analysed: {output}")
+
+
+def test_library_release(work):
+    """The trial of a library's release uses the sloplibc.lock too. The Rust crate of this
+    candidate differs, and so does every library compiled with it."""
+    out = work / "repository"
+    built = (out / "build/lib/libsloptls.rlib").read_bytes()
+    shutil.rmtree(out / "build")
+    candidate(out, source_archive("sloptls", "sloplibc"), lambda name, content:
+              content + b"\npub const CANDIDATE: u32 = 1;\n" * (name == "sloplibc/rust/lib.rs"))
+    status, output = make(out, "-j2", "release")
+    check(status == 0 and "release: the archive gives the same" in output, output)
+    check((out / "build/lib/libsloptls.rlib").read_bytes() != built,
+          "sloptls was not built with its sloplibc.lock")
+
+
+def test_consumer(work):
+    """slopfetch's repository with a sloplibc.lock."""
+    release, = (work / "repository/build/release").glob("sloplibc-*.tar.gz")
+    (work / "consumer").mkdir()
+    out = write(work / "consumer", "slopfetch")
+    give(work / "consumer")
+    audit = f"{out}/build/.audit-slopfetch"
+
+    # Objects compiled with the SDK's headers must not be linked with a candidate.
+    status, output = make(out, "-j2", audit)
+    check(status == 0, output)
+    candidate(out, release)
+    status, output = make(out, "-j2", audit)
+    check(status != 0 and f"the sloplibc of {out}/sdk, not of {out}/sloplibc: delete" in output,
+          f"a build has the SDK's headers and another library: {output}")
+    for path in (out / "build").glob("*"):  # as rm does, which leaves the names with a dot
+        shutil.rmtree(path) if path.is_dir() else path.unlink()
+
+    candidate(out, release)
+    status, output = make(out, "-j2", audit)
+    check(status == 0 and ordinary(out / "build/bin", ["slopfetch"]),
+          f"slopfetch with this sloplibc differs: {output}")
+    links_candidate(out, "slopfetch")
+
+    # Its UBSan build and the objects of tests are not in sdk/test/, and are for no release either.
+    lines = (out / "slopfetch/vars.mk").read_text()
+    for line, part in (("SLOPLIBC_LIB := $(SLOPLIBC_UBSAN_LIB)\n", "lib/libsloplibc-ubsan.a"),
+                       ("SLOPFETCH_OBJS += $(OBJ)/tests/extra.o\n$(OBJ)/tests/extra.o:\n"
+                        "\t@mkdir -p $(@D) && $(CC) $(CFLAGS) -x c -c -o $@ /dev/null\n",
+                        "obj/tests/")):
+        (out / "slopfetch/vars.mk").write_text(lines + line)
+        (out / "build/bin/slopfetch").unlink(missing_ok=True)
+        status, output = make(out, "-j2", "sdk-parts-check")
+        check(status != 0 and "slopfetch uses a part that no" in output and part in output,
+              f"a released program may link {part}: {output}")
+    (out / "slopfetch/vars.mk").write_text(lines)
+
+    source = "sloplibc/src/startup.c"
+    candidate(out, release, lambda name, content:
+              content + b"\nconst int candidate = 1;\n" * (name == source))
+    status, output = make(out, "-j2", audit)
+    check(status == 0 and not ordinary(out / "build/bin", ["slopfetch"]),
+          f"slopfetch does not link the changed sloplibc: {output}")
+    links_candidate(out, "slopfetch")
+    # In a moved checkout make would not notice the headers of another candidate.
+    moved = out.with_name("moved")
+    out.rename(moved)
+    status, output = make(moved, f"{moved}/build/.audit-slopfetch")
+    check(status != 0 and f"of {out}/sloplibc, not of {moved}/sloplibc: delete" in output,
+          f"a build of another directory was used: {output}")
+    moved.rename(out)
+
+    header = "include/stdio.h"
+    candidate(out, release, lambda name, content:
+              None if name == f"sloplibc/{header}" else content)
+    status, output = make(out, f"{out}/build/obj/slopfetch/main.o")
+    check(status != 0 and "stdio.h: No such file" in output and (out / "sdk" / header).exists(),
+          f"slopfetch found a header that its sloplibc does not have: {output}")
+
+    (out / "sloplibc.lock").unlink()
+    status, output = make(out, audit)
+    check(status != 0 and "without sloplibc.lock" in output,
+          f"a sloplibc without its lock was used: {output}")
+    shutil.rmtree(out / "sloplibc")
+    status, output = make(out, audit)
+    check(status != 0 and f"the sloplibc of {out}/sloplibc, not of {out}/sdk: delete" in output,
+          f"a build has the headers of a candidate and the SDK's library: {output}")
+    shutil.rmtree(out / "build")
+    status, output = make(out, audit)
+    check(status == 0 and ordinary(out / "build/bin", ["slopfetch"]),
+          f"without the lock slopfetch does not link the SDK's sloplibc: {output}")
+    # And what test_sloplibc_alone does to the SDK is noticed by a program that uses it.
+    spoil_sloplibc(out / "sdk")
+    status, output = make(out, audit)
+    check(status != 0 and "#error the sloplibc of the SDK" in output,
+          f"the SDK's sloplibc was not spoiled: {output}")
 
 
 def run_recipe(work, source, added=None):
@@ -763,7 +961,7 @@ def test_missed(work):
         for target in ("check", "release"):
             (out / "build/bin/slopfetch").unlink(missing_ok=True)
             status, output = make(out, target)
-            check(status != 0 and "slopfetch uses a part of the SDK" in output and part in output,
+            check(status != 0 and "slopfetch uses a part that no" in output and part in output,
                   f"make {target} accepts a program with {part}: {output}")
         (out / name).write_text(text)
     status, output = make(out, "VERSION=9.9.9", "release")
@@ -841,6 +1039,11 @@ def main():
     if component == "slopcc":
         test_slopcc_rules(work)
         test_slopcc_copy(work)
+    if component == "sloptls":
+        test_library_release(work)
+    if component == "sloplibc":
+        test_sloplibc_alone(work)
+        test_consumer(work)
     if component == FULL:
         test_clean(work)
         test_missed(work)

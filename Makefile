@@ -16,6 +16,7 @@ SCRIPTS    := scripts
 BUILD_STEP := $(CURDIR)/scripts/build-step.sh
 ELF_AUDIT  := scripts/elf-audit.py
 SLOPLIBC_INCLUDE := sloplibc/include
+SLOPCRYPTO_INCLUDE := slopcrypto/include
 INCLUDES   := -I$(SLOPLIBC_INCLUDE) -Isloplibc/arch/x86_64 -Islopinit -Isloplog
 include scripts/toolchain.mk
 
@@ -28,7 +29,7 @@ COMPONENTS := sloplibc slopcrypto slopuser slophello slopfetch slopinit sloplog 
               slopgfx slopnet slopsh sloptls spam slopcc slopcc-build stage10 rust-port
 # Every file the build rules are read from; the slopcc builds depend on it.
 BUILD_FILES := Makefile scripts/toolchain.mk $(COMPONENTS:%=%/vars.mk) $(COMPONENTS:%=%/rules.mk) \
-               sloplibc/objects.mk sloptls/library.mk
+               sloplibc/objects.mk sloplibc/library.mk sloptls/library.mk
 
 # What the main targets run. Each rules.mk adds its component's own: ALL_TARGETS for
 # all, CHECK_TARGETS for check, QEMU_SUITES and SLOPCC_QEMU_SUITES (the suites of the
@@ -479,7 +480,8 @@ $(SDK_IMAGE): $(SDK_IMAGE_PROGRAMS:%=$(BUILD)/.audit-%) scripts/make-sdk-image.p
 	    $(PYTHON) scripts/make-sdk-image.py $(BIN) $@ $(SDK_IMAGE_PROGRAMS)
 
 # The ordinary build of the components that build with the SDK.
-SDK_TEST_COMPONENTS := $(SLOPHELLO_AUDIT) $(SLOPFETCH_AUDIT) $(SLOPBOX_AUDIT) $(SLOPSH_AUDIT) \
+SDK_TEST_COMPONENTS := $(LIBDIR)/start.o $(SLOPLIBC_LIB) $(SLOPLIBC_UBSAN_LIB) $(SLOPLIBC_RLIB) \
+    $(SLOPHELLO_AUDIT) $(SLOPFETCH_AUDIT) $(SLOPBOX_AUDIT) $(SLOPSH_AUDIT) \
     $(SLOPGFX_AUDIT) $(BUILD)/.audit-slopcc $(BUILD)/.audit-slopas $(BUILD)/.audit-slopld \
     $(BUILD)/.audit-sloparc $(BUILD)/.audit-cc $(SLOPTLS_RLIB) $(BUILD)/.audit-spam
 
@@ -507,6 +509,9 @@ release-test: $(SLOPHELLO_AUDIT) $(BUILD)/.audit-spam
 $(SPLIT_TESTS): split-test-%: sdk-archive $(SDK_TEST_COMPONENTS)
 	@BUILD="$(BUILD)" ARCHIVE="$(SDK_ARCHIVE)" MAKE="$(MAKE_COMMAND)" CC="$(CC)" LD="$(LD)" \
 	    PYTHON="$(PYTHON)" RUSTC="$(RUSTC)" $(PYTHON) -B scripts/tests/split-test.py $*
+
+# Its test programs are compared too, linked with the library that is built there (D-260).
+split-test-sloplibc: $(LIBC_TEST_AUDIT) $(LIBC_TEST_UBSAN_AUDIT) $(RUST_TEST_AUDIT)
 
 # Its release is compared with the packages that are made here (D-255).
 split-test-slopcc: $(SLOPCC_PACKAGES)/SHA256SUMS
@@ -690,6 +695,13 @@ run-test-vga-shell: $(VGA_INITRAMFS)
 
 # ---------------------------------------------------------------------------
 # Tests of the build system and of shared tools
+
+# The other components' UBSan builds, which ubsan-trap-run checks beside sloplibc's own: every
+# *-ubsan program in build/bin, and these files.
+ubsan-trap-run: $(SLOPCRYPTO_TEST_UBSAN_AUDIT) $(SLOPSH_UBSAN_AUDITS) $(UBSAN_COMPONENT_AUDITS) \
+                $(BUILD)/.audit-sloptls-test-ubsan $(BUILD)/.audit-sloptls-trace-ubsan \
+                $(BUILD)/.audit-spam-https-test-ubsan $(SLOPNET_PARSER_TEST_AUDIT)
+UBSAN_TRAP_FILES := $(SLOPNET_PARSER_TEST) $(SLOPCRYPTO_UBSAN_LIB)
 
 # The programs of other components that slopsh's host suites run.
 slopsh-test-tools: $(SLOPBOX_AUDIT) $(BUILD)/.audit-spam

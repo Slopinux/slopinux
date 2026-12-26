@@ -105,23 +105,27 @@ fi
 # regression then wipes only the scratch tree's build/, never the real one.
 guard_tree=$TMP/guard-tree
 rm -rf "$guard_tree"
-mkdir -p "$guard_tree/scripts" "$guard_tree/build/sub" || exit 1
+mkdir -p "$guard_tree/scripts" "$guard_tree/sdk" "$guard_tree/build/sub" || exit 1
 cp scripts/make-initramfs.sh "$guard_tree/scripts/" || exit 1
-for unsafe in build build/ build/. build/sub/.. "$guard_tree/build"; do
-    : >"$guard_tree/build/marker"
-    rm -f "$unsafe_archive"
-    if "$guard_tree/scripts/make-initramfs.sh" "$BUILD/bin/slophello" "$unsafe_archive" \
-            "$unsafe" >"$TMP/unsafe-build.log" 2>&1; then
-        fail "make-initramfs accepted the build directory itself as rootfs: '$unsafe'"
-    elif ! grep -q 'rootfs must be under' "$TMP/unsafe-build.log"; then
-        fail "make-initramfs refused '$unsafe' for the wrong reason: $(head -n 1 "$TMP/unsafe-build.log")"
-    fi
-    if [ ! -e "$guard_tree/build/marker" ]; then
-        fail "make-initramfs removed the build directory for rootfs '$unsafe'"
-    fi
-    if [ -e "$unsafe_archive" ]; then
-        fail "make-initramfs wrote an archive for rootfs '$unsafe'"
-    fi
+# In a component's repository the script is in sdk/ (D-260).
+cp scripts/make-initramfs.sh "$guard_tree/sdk/" || exit 1
+for place in scripts sdk; do
+    for unsafe in build build/ build/. build/sub/.. "$guard_tree/build" ../outside; do
+        : >"$guard_tree/build/marker"
+        rm -f "$unsafe_archive"
+        if "$guard_tree/$place/make-initramfs.sh" "$BUILD/bin/slophello" "$unsafe_archive" \
+                "$unsafe" >"$TMP/unsafe-build.log" 2>&1; then
+            fail "make-initramfs accepted the build directory itself as rootfs: '$unsafe'"
+        elif ! grep -q 'rootfs must be under' "$TMP/unsafe-build.log"; then
+            fail "make-initramfs refused '$unsafe' for the wrong reason: $(head -n 1 "$TMP/unsafe-build.log")"
+        fi
+        if [ ! -e "$guard_tree/build/marker" ]; then
+            fail "make-initramfs removed the build directory for rootfs '$unsafe'"
+        fi
+        if [ -e "$unsafe_archive" ]; then
+            fail "make-initramfs wrote an archive for rootfs '$unsafe'"
+        fi
+    done
 done
 rm -rf "$guard_tree"
 

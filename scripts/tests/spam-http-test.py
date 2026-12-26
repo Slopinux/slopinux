@@ -21,8 +21,9 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tests" / "spam"))
-sys.path.insert(0, str(ROOT / "tests" / "sloplibc"))
-import dnsserver  # noqa: E402  (tests/sloplibc/dnsserver.py)
+# In spam's own repository the shared scripts are in sdk/.
+sys.path += [str(ROOT / "sdk"), str(ROOT / "scripts")]
+import dnsserver  # noqa: E402  (scripts/dnsserver.py)
 import httpfixture  # noqa: E402  (tests/spam/httpfixture.py)
 from httpfixture import body  # noqa: E402
 
