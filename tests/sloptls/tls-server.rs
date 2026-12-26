@@ -27,9 +27,9 @@ use sloptls::{Client, Config, ServerName, TrustAnchors, UnixTime};
 
 use crate::support::unhex;
 
-#[path = "tls-certs.rs"]
+#[path = "../../sloptls/testing/tls-certs.rs"]
 pub mod certs;
-#[path = "tls-proto.rs"]
+#[path = "../../sloptls/testing/tls-proto.rs"]
 pub mod proto;
 
 use proto::{content, kind, Keys};

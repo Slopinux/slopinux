@@ -260,7 +260,8 @@ the file of the component it tests.
   errors and `clippy::undocumented_unsafe_blocks`; `analyze.sh` fails if a crate root
   (`#![no_std]`) exists that no Clippy target covers. `make analyze-test` also
   checks that Rust-only search errors and unreadable `.rs` files fail discovery
-  with a diagnostic (the permissions case requires a non-root runner).
+  with a diagnostic (the permissions case requires a non-root runner), and that a tree
+  without C sources passes only if Clippy covers its Rust crates (D-254).
 - `make elf-audit-test` (part of `make check`) — the audit's self-tests, including the
   Rust cases, check 7 and rejection of inputs under `build/rust-port/` and
   `build/rust-native-toolchain/`, including the distinction between old R6
@@ -375,7 +376,7 @@ the file of the component it tests.
   and modes, contain the files and modes the test lists and the ordinary build's `spam`, and
   nowhere name this repository's path. `repro-check` compares the archives of its two builds.
 - `make split-test` (part of `check`) — writes the own repository of each component that has a
-  `repository/split.toml`, now `slopfetch` and `slopbox`, with `scripts/split-component.py`
+  `repository/split.toml`, now `slopfetch`, `slopbox` and `sloptls`, with `scripts/split-component.py`
   from the files as they are, committed or not, and works in it (D-246, D-249).
   `make split-test-NAME` does it for one. The history must have the commits, authors, dates,
   messages and files it has here, and writing it again must give the same commit IDs. In the
@@ -384,14 +385,15 @@ the file of the component it tests.
   suites that `suites` in `split.toml` names must pass. The recipe's commands, run on this host
   with `slopsh` and `slopcc`, must give programs that pass the suite `recipe-suite` there, also
   with a source file more.
+  A library has no recipe; its `make release` builds it from the released archive (D-254).
   What is the same for every component is tested with `slopfetch` only: all of `make check`, a
   made-up history with merges and renames, one with the same change on two branches, and what
   must fail: each path left out of the list or in two, a UBSan program that `settings.mk` does not
   name, a release with the SDK's test or source part or with another `BUILD`, a shallow clone, a
   broken download, a changed archive, and a wrong SDK, version, commit or output directory. As root it
   runs make as user 65534, because `spam package` refuses root. CI checks out one commit, so
-  there only the made-up history has more than one. `slopfetch` takes about 4 s and `slopbox` 5
-  s, side by side with `make -j`. The whole `make check` of a new repository, with the static
+  there only the made-up history has more than one. `slopfetch` takes about 4 s, `slopbox` 5 s
+  and `sloptls` 11 s, side by side with `make -j`. The whole `make check` of a new repository, with the static
   analysis, a second build and every UBSan suite, runs there and not here.
 - `make run-test-sdk` (part of `run-tests`) — boots components without this repository, in
   `build/test/sdk-boot/` (D-240). `make run-tests` must pass in the own repository of each
@@ -408,8 +410,9 @@ the file of the component it tests.
   container image and package snapshot of `ci.yml`, can only read and uses no secret, and
   `sdk-release.yml` publishes the archive that `ci.yml` keeps (D-242). Both workflows must
   try up to five times to install their tools, because the package archive is slow at times
-  (#496); the test runs that function with a `pacman` that fails. Twelve changes to copies of
-  the three files must be noticed. The workflows themselves run only on GitHub.
+  (#496); the test runs that function with a `pacman` that fails. The Rust of the SDK's
+  `toolchain.mk` must be installed as in `ci.yml`, and only for a repository with Rust sources
+  (D-254). Seventeen changes to copies of the three files must be noticed. The workflows themselves run only on GitHub.
 - `make release-test` (part of `check`) — `scripts/release.py` in copies of a repository of
   `slophello`, with the recipe files in `tests/release/slophello/` (D-241). The inputs made
   in two directories, with other modes, times and umask, must be the same and have exactly
@@ -419,7 +422,8 @@ the file of the component it tests.
   left, also after SIGTERM. The test requires a clear refusal of wrong versions,
   placeholders, manifests, sources, programs, names and output directories, of changed
   inputs, and when SPAM signs differently the second time, fails to publish, returns another
-  recipe, does not update, or installs other files or modes. About 15 s. As root it
+  recipe, does not update, or installs other files or modes. The source archive of a library
+  must unpack to one directory and have the same bytes when it is made again (D-254). About 15 s. As root it
   runs `release.py` as user 65534, because `spam package` refuses root. It does not build
   the recipe: `run-test-slopcc-package` builds `slophello` with `slopcc` in the sandbox,
   from the recipe in `spam/recipes/`.

@@ -83,8 +83,10 @@ BOOTS = [
 def make(repository, *args):
     settings = [f"{n}={os.environ[n]}" for n in ("KERNEL", "TIMEOUT", "QEMU_ACCEL")
                 if os.environ.get(n)]
-    # Both components are C, so neither the build nor the SDK's spam may need Rust.
-    return sdk_test.make(WORK / repository, "RUSTC=/no/rustc", *settings, *args)
+    # A component in C, the SDK's spam included, may not need Rust.
+    rust = any(path.suffix == ".rs" for path in (WORK / repository).glob("*/src/*"))
+    return sdk_test.make(WORK / repository, *(() if rust else ("RUSTC=/no/rustc",)), *settings,
+                         *args)
 
 
 def boot(repository, target, args, passes, line, message):

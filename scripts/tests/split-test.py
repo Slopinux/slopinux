@@ -10,8 +10,10 @@ own: its Makefile fetches the SDK that sdk.lock pins from a curl that serves the
 `make sdk-archive`. There these must pass, with the ordinary build's programs:
 
   - the targets that `suites` in split.toml names, and `make release`
-  - the target `recipe-suite` with the program that the release's recipe gives, built with
-    slopcc on this host
+  - if the release has a recipe, the target `recipe-suite` with the program that the recipe
+    gives, built with slopcc on this host
+
+A library has no recipe: `make release` builds it from the released archive alone (D-254).
 
 What is the same for every component is tested with FULL only: all of `make check`, a made-up
 history with merges and renames, one with the same change on two branches, and what must fail: a
@@ -316,7 +318,9 @@ def test_refusals(work, lists):
 
 
 def make(out, *args):
-    return sdk_test.make(out, "RUSTC=/no/rustc", *args, **USER)
+    """A component without Rust sources must not need rustc."""
+    rust = any((out / out.parent.name).rglob("*.rs"))
+    return sdk_test.make(out, *(() if rust else ("RUSTC=/no/rustc",)), *args, **USER)
 
 
 def serve(work):
@@ -350,7 +354,12 @@ def test_use(work, component, lists):
               f"{name} differs from the ordinary build's")
 
     status, output = make(out, "release")
-    check(status == 0 and "updated from 0.0.0 and rolled back" in output, output)
+    check(status == 0, output)
+    if any(name.startswith("lib/") for name in results):
+        check("release: the archive gives the same" in output
+              and len(list((out / "build/release").glob(f"{component}-*.tar.gz"))) == 1, output)
+        return
+    check("updated from 0.0.0 and rolled back" in output, output)
     payload = out / "build/release/tree/payload"
     programs = [path.name for path in payload.glob("bin/*")]
     check(ordinary(payload / "bin", programs), f"the release has other programs: {programs}")

@@ -2,9 +2,9 @@
 //! (Stage 8 #13 part 5, D-119). Test code only.
 //!
 //! It is built from the sloptls test server's independent pieces only:
-//! `tests/sloptls/tls-proto.rs` (every protocol constant, the key schedule and the
+//! `sloptls/testing/tls-proto.rs` (every protocol constant, the key schedule and the
 //! record protection written from RFC 8446, not sloptls's own modules) and the Ed25519
-//! test chain of `tests/sloptls/tls-certs.rs` (DNS test.example and IP 192.0.2.1,
+//! test chain of `sloptls/testing/tls-certs.rs` (DNS test.example and IP 192.0.2.1,
 //! issued by CA). The client under test is the production sloptls `Client` with the
 //! kernel's random bytes, so the server reads the real ClientHello and answers its
 //! X25519 share. The server's behaviour after the handshake comes from a [`Script`]:
@@ -24,9 +24,9 @@ use sloptls::codec::{Reader, Writer};
 use sloptls::crypto::{self, Secret, Sha256};
 use sloptls::suite::CipherSuite;
 
-#[path = "../sloptls/tls-certs.rs"]
+#[path = "../../sloptls/testing/tls-certs.rs"]
 pub mod certs;
-#[path = "../sloptls/tls-proto.rs"]
+#[path = "../../sloptls/testing/tls-proto.rs"]
 pub mod proto;
 
 use proto::{content, kind, Keys};

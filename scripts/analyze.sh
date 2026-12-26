@@ -77,15 +77,9 @@ else
 fi
 rm -f "$find_out" "$find_err"
 
-if [ -z "$sources" ]; then
-    echo "analyze: FAIL: no C sources found under: $search_desc" >&2
-    {
-        echo "test: GCC -fanalyzer static analysis"
-        echo "when: $stamp"
-        echo "result: FAIL"
-        echo "reason: no C sources found under: $search_desc"
-    } >"$report"
-    exit 1
+# A component may be Rust only: then the search below must find its crates.
+if [ -z "$sources" ] && { [ -n "${ANALYZE_ROOTS:-}" ] || [ -z "${CLIPPY_ROOTS:-}" ]; }; then
+    discovery_failed "no C sources found under: $search_desc"
 fi
 
 for src in $sources; do
@@ -133,6 +127,9 @@ if [ -z "${ANALYZE_ROOTS:-}" ]; then
         esac
     done <"$find_out.sorted"
     rm -f "$find_out" "$find_err" "$find_out.sorted"
+    if [ "$checked" -eq 0 ] && [ "$rust_crates" -eq 0 ]; then
+        discovery_failed "no C sources and no Rust crates found under: $search_desc"
+    fi
 fi
 
 # The debug allocator branches are compiled out of the default build.

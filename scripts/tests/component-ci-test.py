@@ -6,7 +6,8 @@ component is built with the tools that built its SDK; read only, and use no secr
 archive that sdk-release.yml publishes must be the one that a successful run of ci.yml on main
 kept for the tagged commit; that workflow never runs in a pull request. ci.yml and component.yml
 must try again when the package archive does not answer (#496): their function is run here
-with a pacman that fails. The test then breaks each rule itself and must notice it.
+with a pacman that fails. component.yml must install Rust as ci.yml does, in the version of the
+SDK's toolchain.mk, and only for a repository with Rust sources (D-254). The test then breaks each rule itself and must notice it.
 
 Usage: component-ci-test.py
 """
@@ -14,9 +15,11 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+import tempfile
 import textwrap
 
 WORKFLOWS = Path(__file__).resolve().parents[2] / ".github" / "workflows"
+TOOLCHAIN = Path(__file__).resolve().parents[1] / "toolchain.mk"
 # The steps of sdk-release.yml, however its lines are broken: which run's archive it takes,
 # what stops it and what it publishes. Change it here too, after a review.
 RELEASE = """
@@ -67,8 +70,44 @@ echo $status $tries"""
     return problems
 
 
+def commands(text, step):
+    """The commands of a workflow's step, without comments, or None."""
+    found = re.search(rf"^      - name: {re.escape(step)}\n(?:        \S.*\n|          .*\n)*?"
+                      r"        run: \|\n((?:          .*\n|\n)+)", text, re.M)
+    return found and re.sub(r"^#.*\n", "", textwrap.dedent(found[1]).strip() + "\n", flags=re.M)
+
+
+def rust_problems(ci, component):
+    """Run the step that reads the Rust version in directories with and without Rust."""
+    ours, theirs = commands(ci, "Install Rust"), commands(component, "Install Rust")
+    problems = [] if ours and ours == theirs else ["component.yml installs Rust in another way"]
+    if component.count("        if: steps.rust.outputs.version\n") != 2:
+        problems.append("component.yml installs Rust for every component")
+    read = commands(component, "Read the Rust version of the SDK")
+    version = re.search(r"^RUST_VERSION := (\S+)$", TOOLCHAIN.read_text(), re.M)[1]
+    for source, toolchain, expected in (
+            ("main.c", TOOLCHAIN.read_text(), (0, "")),
+            ("main.rs", TOOLCHAIN.read_text(), (0, f"version={version}\n")),
+            ("main.rs", "RUST_VERSION := new\n", (1, ""))):
+        with tempfile.TemporaryDirectory() as directory:
+            top = Path(directory)
+            (top / "sdk").mkdir()
+            (top / "sdk/toolchain.mk").write_text(toolchain)
+            (top / source).touch()
+            (top / "output").touch()
+            result = subprocess.run(["bash", "-c", f"runuser() {{ :; }}\n{read}"], cwd=top,
+                                    env={"PATH": "/usr/bin:/bin", "GITHUB_OUTPUT": "output"},
+                                    capture_output=True, text=True)
+            found = result.returncode, (top / "output").read_text()
+            if found != expected:
+                problems.append(f"the Rust version for {source} is {found}, not {expected}: "
+                                f"{result.stderr}")
+    return problems
+
+
 def check(ci, component, release):
-    problems = retry_problems("ci.yml", ci) + retry_problems("component.yml", component)
+    problems = retry_problems("ci.yml", ci) + retry_problems("component.yml", component) \
+        + rust_problems(ci, component)
     for key in ("image", "ARCH_SNAPSHOT"):
         ours, theirs = values(ci, key), values(component, key)
         if len(ours) != 1 or ours != theirs:
@@ -112,6 +151,11 @@ def main():
         (1, "install -Suu", "pacman --noconfirm -Suu", "without install()"),
         (1, "pacman -Q gcc", "pacman -Q gcc && /usr/bin/pacman \\\n -S gcc", "without install()"),
         (1, "&& return\n", "|| return\n", "install() with"),
+        (0, "--component clippy", "--component rustfmt", "Rust in another way"),
+        (1, "--component clippy", "--component rustfmt", "Rust in another way"),
+        (1, "        if: steps.rust.outputs.version\n", "", "Rust for every component"),
+        (1, "sdk/toolchain.mk)", "sdk/sdk.mk)", "the Rust version for main.rs"),
+        (1, "-name '*.rs'", "-name '*.c'", "the Rust version for main.c"),
         (0, "github.event_name == 'push' && matrix.target", "matrix.target", "does not publish"),
         (0, "== 'check-rest' && matrix.user != 'root'", "== 'check-rest'", "does not publish"),
         (2, "--workflow ci.yml ", "", "not the reviewed ones"),

@@ -5,7 +5,8 @@
 #   make run-tests   boot it in Slopinux in QEMU (KERNEL=... for another kernel)
 #   make release     write the unsigned release to build/release and try it with throwaway
 #                    keys, also as an update from version 0.0.0; VERSION=X.Y.Z must be the
-#                    version that settings.mk names, which is the default
+#                    version that settings.mk names, which is the default. A library's
+#                    release is its source archive, which must give the same library
 #   make clean       remove build/ and sdk/; needed before another release or SDK
 #
 # The targets are in sdk/component.mk, and what only @COMPONENT@ needs is in settings.mk.

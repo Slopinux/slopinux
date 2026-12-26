@@ -12,7 +12,7 @@ slopcc's second stage from the source of sloplibc in the SDK. At last the test a
 dependencies and must notice each.
 
 spam links the library sloptls, which will have its own repository too, so its directory
-gets a copy of sloptls/ as well, and its HTTPS test one of tests/sloptls/.
+gets a copy of sloptls/ as well.
 
 sdk-boot-test.py uses repository() and make() of this file.
 
@@ -68,7 +68,7 @@ TESTS = {
                                   "slopld-fuzz"]),
     "sloptls": (["tests/sloptls"], ["sloptls-test-ubsan", "sloptls-trace-ubsan",
                                     "sloptls-trace"]),
-    "spam": (["tests/spam", "tests/sloptls"], ["spam-https-test-ubsan", "sandbox-probe"]),
+    "spam": (["tests/spam"], ["spam-https-test-ubsan", "sandbox-probe"]),
 }
 
 

@@ -18,6 +18,9 @@
 #   release    write the unsigned files of a release to build/release and try the release
 #              with throwaway keys; VERSION is the version without the v
 #
+# A repository with Rust sources also gets the oldest Rust version that the SDK supports, as
+# this repository's CI does (D-254).
+#
 # This workflow reads no secret, holds no key and publishes nothing. For a tag it keeps
 # build/release in the artifact "release", as release.tar, for an owner to check and sign.
 
@@ -70,9 +73,10 @@ jobs:
           install -Syy archlinux-keyring
           install -Suu \
               gcc binutils make python git curl diffutils grep sed gawk findutils \
-              coreutils qemu-system-x86 qemu-system-x86-firmware linux-zen
+              coreutils qemu-system-x86 qemu-system-x86-firmware linux-zen \
+              rustup openssl
           test -f /boot/vmlinuz-linux-zen
-          pacman -Q gcc binutils make python qemu-system-x86 linux-zen
+          pacman -Q gcc binutils make python qemu-system-x86 linux-zen rustup openssl
 
       # The whole history, to see whether a tag is on main.
       - uses: actions/checkout@v7
@@ -100,6 +104,39 @@ jobs:
               { echo "$GITHUB_REF_NAME is not vMAJOR.MINOR.PATCH" >&2; exit 1; }
           git merge-base --is-ancestor HEAD origin/main ||
               { echo "$GITHUB_REF_NAME is not on main" >&2; exit 1; }
+
+      # make fetches the SDK first, whatever it is asked to make.
+      - name: Read the Rust version of the SDK
+        id: rust
+        working-directory: /home/slop/component
+        run: |
+          set -euo pipefail
+          if [[ -z "$(find . -name '*.rs' -print -quit)" ]]; then echo "no Rust sources"; exit; fi
+          runuser -u slop -- env HOME=/home/slop make sdk/component.mk
+          version=$(sed -n 's/^RUST_VERSION := *//p' sdk/toolchain.mk)
+          if ! [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+              echo "cannot read RUST_VERSION from sdk/toolchain.mk (got '$version')" >&2
+              exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - name: Restore the Rust toolchain
+        if: steps.rust.outputs.version
+        uses: actions/cache@v6
+        with:
+          path: /opt/rustup
+          key: rustup-${{ steps.rust.outputs.version }}-v1
+
+      - name: Install Rust
+        if: steps.rust.outputs.version
+        env:
+          RUST_VERSION: ${{ steps.rust.outputs.version }}
+        run: |
+          set -euo pipefail
+          export RUSTUP_HOME=/opt/rustup CARGO_HOME=/opt/cargo
+          rustup toolchain install "$RUST_VERSION" --profile minimal --component clippy
+          echo "/opt/rustup/toolchains/${RUST_VERSION}-x86_64-unknown-linux-gnu/bin" \
+              >> "$GITHUB_PATH"
 
       - name: make check
         working-directory: /home/slop/component
