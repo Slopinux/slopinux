@@ -173,15 +173,17 @@ int main(int argc, char **argv)
         return 1;
     }
     {
+        /* Lines, and every answer to these three commands, end with END (slopinit.h). */
+        int lines = strcmp(command, "LIST") == 0 || strcmp(command, "STATUS") == 0 ||
+                    strcmp(command, "RELOAD") == 0;
         char *body = response + 3;
-        char *end;
+        char *end = strstr(response + 2, "\nEND\n");
 
-        if (strcmp(body, "END\n") == 0) {
-            body[0] = '\0';
-        } else {
-            end = strstr(body, "\nEND\n");
-            if (end != NULL)
-                end[1] = '\0';
+        if (end != NULL) {
+            end[1] = '\0';
+        } else if (lines || body[0] != '\0') {
+            (void)fprintf(stderr, "slopctl: incomplete response\n");
+            return 1;
         }
         if (slop_write_all(1, body, strlen(body)) != 0) {
             (void)fprintf(stderr, "slopctl: cannot write the output: errno %d\n",
