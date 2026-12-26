@@ -240,12 +240,11 @@ its top-level source directory.
 | `docs/<component>/STATUS.md` | Real state of one component, claims, known issues, next tasks |
 | `docs/STATUS-ARCHIVE.md` | Frozen evidence log up to 2026-12-22; read it only to look something up |
 | `docs/DECISIONS.md` | Project-wide decision records (date, problem, options, choice, why) and the index of every `D-NNN` |
-| `docs/<component>/DECISIONS.md` | Decisions that apply to one component only (sloplibc, slopinit (also for slopctl), sloplogd, slopbox, slopsh, slopuser (also for slopauth), slopcrypto, slopnet, spam, slopfetch, slopcc) |
+| `docs/<component>/DECISIONS.md` | Decisions that apply to one component only (sloplibc, slopinit (also for slopctl), sloplogd, slopbox, slopsh, slopuser (also for slopauth), slopcrypto, slopnet, spam, slopcc). `docs/slopfetch/DECISIONS.md` is only history: new decisions about slopfetch are made in `Slopinux/slopfetch` |
 | `docs/DEPENDENCIES.md` | Every build/test/runtime dependency and whether it is permitted |
 | `docs/slopsh/README.md` | slopsh language reference and per-phase implementation reports |
 | `docs/slopnet/README.md` | slopnet commands, output formats, configuration files and limits |
 | `docs/slopuser/README.md` | what other packages rely on in slopuser: the `login-verify` interface and who may change it |
-| `docs/slopfetch/README.md` | slopfetch user reference: flags, fields, sources, limits and the published package |
 | `docs/slopcc/README.md` | slopcc C compiler: owner decisions, plan and sub-items, design, supported language, tests, handoff |
 | `docs/spam/README.md` | SPAM package manager: the owners' specification and the implementation notes |
 | `docs/sloptls/README.md` | sloptls TLS library: API for the handshake and `spam`, limits, accepted algorithms, the RFC 5280 path-validation table, host names, trust-anchor files |
