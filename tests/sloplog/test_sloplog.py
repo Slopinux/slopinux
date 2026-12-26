@@ -179,7 +179,10 @@ def follow(server):
         except TimeoutError:
             check("sloplog -f goes on asking", False, "no question came")
         process.send_signal(signal.SIGTERM)
-        output, errors = process.communicate(timeout=QUERY_TIMEOUT)
+        try:
+            output, errors = process.communicate(timeout=QUERY_TIMEOUT)
+        finally:
+            process.kill()  # or the end of the block would wait for a follower that goes on
     prefix = STAMP + b"alpha[42]: "
     check("sloplog -f prints each record once",
           output == b"".join(prefix + text for text in (b"one\n", b"two\n", b"three\n")),

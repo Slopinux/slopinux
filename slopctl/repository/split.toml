@@ -5,5 +5,6 @@ copies = ["LICENSE"]
 stays = []
 headers = ["slopinit"]
 former = ["slopinit/slopctl.c"]
-suites = ["slopctl-test-ubsan"]
-recipe-suite = "slopctl-test"
+# There is no recipe-suite: slopctl always uses the socket of PID 1, so these suites run its source
+# with another one (D-274).
+suites = ["slopctl-test", "slopctl-test-ubsan"]

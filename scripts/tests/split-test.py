@@ -12,7 +12,8 @@ own: its Makefile fetches the SDK that sdk.lock pins from a curl that serves the
   - `make all`, unless split.toml says all = false, the targets that `suites` in it names, and
     `make release`
   - if the release has a recipe, the target `recipe-suite` with the program that the recipe
-    gives, built with slopcc on this host. Without that key the program is only built
+    gives, built with slopcc on this host. The suite must fail with a broken program in its
+    place. Without that key the program is only built
 
 After the first of these, git must find nothing to add in the repository.
 
@@ -1035,15 +1036,19 @@ def test_recipe(work, programs, suite):
     # makes again nor compares with anything.
     built = out / "build/bin"
     names = {Path(place).name: recipe / "build" / place for place in programs}
+    audited = [f"--old-file={out}/build/.audit-{name}" for name in names]
     for name, compiled in names.items():
         shutil.copy2(built / name, recipe / name)
         shutil.copyfile(compiled, built / name)
-    status, output = make(out, *(f"--old-file={out}/build/.audit-{name}" for name in names),
-                          suite)
+    status, output = make(out, *audited, suite)
     check(status == 0, f"the recipe's programs fail: {output}")
     for name, compiled in names.items():
         check((built / name).read_bytes() == compiled.read_bytes(),
               f"the suite ran with another {name} than the recipe's")
+        # A suite that runs something else, such as a test program with the same source, says
+        # nothing about the recipe's program (review of #556).
+        (built / name).write_text("#!/bin/sh\nexit 99\n")
+        check(make(out, *audited, suite)[0] != 0, f"{suite} passes without {name}")
         shutil.copyfile(recipe / name, built / name)
         shutil.copystat(recipe / name, built / name)
 
@@ -1159,6 +1164,84 @@ def test_header(work, component):
         check(status == 0 and there.read_text() == text
               and ordinary(out / "build/bin", [component]), output)
         pin.write_text(pinned)
+        test_changing_header(out, component, path, served, audit)
+
+
+def test_changing_header(out, component, path, served, audit):
+    """make sees only times, and a header may be older than what was compiled before. Whatever was
+    done before, the program must be the one that an empty directory gives with the same pin."""
+    name, there, pin = path.stem, out / path.relative_to(ROOT), out / f"{path.stem}.header"
+    text, pinned = path.read_text(), pin.read_text()
+    program, fresh = out / "build/bin" / component, out / "build/test/fresh"
+    marked = text + 'static const char candidate[] __attribute__((used)) = "candidate";\n'
+    pins, expected = {}, {}
+
+    def change(header, way):
+        """Pin the header and put it there with an old time, or let make fetch it or fail to."""
+        pin.write_text(pins[header])
+        shutil.rmtree(out / name, ignore_errors=True)
+        if way == "old":
+            there.parent.mkdir(parents=True)
+            there.write_text(header)
+            os.utime(there, (1, 1))
+            give(out / name)
+        served.write_text(header if way == "fetched" else "another file")
+        return make(out, audit)
+
+    for header in (marked, text):
+        served.write_text(header)
+        pins[header] = pinned.replace(digest(path), digest(served))
+        status, output = change(header, "old")
+        check(status == 0, output)
+        status, output = make(out, f"BUILD={fresh}", f"{fresh}/.audit-{component}")
+        check(status == 0, output)
+        expected[header] = (fresh / "bin" / component).read_bytes()
+        shutil.rmtree(fresh)
+    check(expected[marked] != expected[text], f"{component} does not depend on {path.name}")
+    status, output = make(out, "-q", audit)
+    check(status == 0, f"a build in another directory makes {component} again: {output}")
+
+    # For one small program a walk with every step after every two others. The Makefile is the same
+    # for all, so the others only do each step once.
+    steps = [(header, way) for header in (text, marked) for way in ("old", "fetched", "broken")]
+    walk = steps
+    if component == "stage6-journal-record":
+        walk = steps[:1] * 2
+        while new := [step for step in reversed(steps)
+                      if (*walk[-2:], step) not in zip(walk, walk[1:], walk[2:])]:
+            walk.append(new[0])
+        check(len(walk) == len(steps) ** 3 + 2, f"a walk of {len(walk)} steps")
+    for number, (header, way) in enumerate(walk):
+        status, output = change(header, way)
+        done = [("the marked" if step[0] == marked else "the first", step[1])
+                for step in walk[max(number - 2, 0):number + 1]]
+        check(status != 0 if way == "broken" else
+              status == 0 and program.read_bytes() == expected[header],
+              f"{component} is not the one for the last header after {done}: {output}")
+    status, output = change(text, "fetched")
+    check(status == 0 and program.read_bytes() == expected[text], output)
+
+
+def test_pins(work):
+    """A pin that is missing is refused although what it names is still there, and a header's pin
+    that the Makefile does not know is refused too."""
+    out = work / "repository"
+    pins = ["sdk.lock", *(f"{path.name.partition('-')[0]}.lock" for path in LIBRARIES),
+            *(f"{path.stem}.header" for path in HEADERS)]
+    for name in pins:
+        pin, away = out / name, work / name
+        check(pin.exists(), f"no {name}")
+        pin.rename(away)
+        for goal in ("all", "release"):
+            status, output = make(out, goal)
+            check(status != 0 and f"{name} is missing" in output,
+                  f"make {goal} without {name}: {output}")
+        away.rename(pin)
+    other = out / "other.header"
+    other.touch()
+    status, output = make(out, "all")
+    check(status != 0 and "other.header is not in PINS" in output, output)
+    other.unlink()
 
 
 def leave_protected(build):
@@ -1365,6 +1448,7 @@ def main():
     test_use(work, component, lists)
     test_library(work)
     test_header(work, component)
+    test_pins(work)
     if component == "spam":
         test_candidate(work, lists["suites"][0])
     if component == "slopcc":
