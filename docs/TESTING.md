@@ -306,6 +306,20 @@ the file of the component it tests.
   versions, also if it is taken back at once. A valid package with another program must reach the
   image, so the test fails if the build reads `build/bin`.
   As root it packs as user 65534, because `spam package` refuses root.
+- `make released-inputs-test` (part of `check`) — `scripts/released_inputs.py` (D-259) with small
+  repositories made by the test, about 10 s. After a fix in a library it must name each package
+  whose release is older, although every `sdk.lock` on `main` is new, and `spam` when only its
+  `sloptls.lock` is old or missing. `slopcc`, which is in no image, must be named too, and a fix that the
+  SDK or the copy of a library here did not get. An SDK that changes nothing in a package must
+  pass with it, also if only `slopcrypto` changed and the package does not link it. The command
+  without arguments must accept a first release that is made here. It must also refuse a missing
+  or wrong record, repository, tag, commit, version or library, a `slopcc-bootstrap` recorded with
+  any commit but that of the lowest `slopcc` release with its version, an SDK that is not
+  published, and a release named with `--library` that has no tag, and say so if Git fails for
+  another reason.
+- `make released-records-check` (part of `check`) — every package in a `packages/*.lock` has a
+  line in `packages/released.txt` (D-259). It needs no network and passes without a lock. What
+  the packages contain is not checked there: somebody has to run `scripts/released_inputs.py`.
 - `make locked-image-test` (part of `check`) — publishes all packages with keys made for the
   run, writes a lock of the Stage 6 image and builds the image from it, which must equal the
   normal one (D-250). A newer package must change nothing until the lock is written again,

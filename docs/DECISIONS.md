@@ -277,6 +277,7 @@ one and mark the old one `Superseded by D-NNN`.
 | D-256 | The owners' answers to the open questions of the split (amends D-243, D-250) | project (this file) |
 | D-257 | The images get Linux 7.4 from kernel.org (completes D-256) | project (this file) |
 | D-258 | One repository and one package for every program and library (amends D-254, D-256) | project (this file) |
+| D-259 | The released packages are checked for the libraries they contain (amends D-252) | project (this file) |
 
 ---
 
@@ -3332,3 +3333,68 @@ one and mark the old one `Superseded by D-NNN`.
 - **Limits:** only the plan and the agent rules change here. Which repositories are prepared is in
   [DECENTRALIZATION.md](DECENTRALIZATION.md#the-repository-of-each-program). `release.py` cannot
   write a package of a library yet.
+
+## D-259 — The released packages are checked for the libraries they contain (amends D-252)
+
+- **Date:** 2026-12-23 · **Status:** asked for in the review of #502
+  ([#522](https://github.com/Slopinux/slopinux/issues/522)); the details are proposed for review.
+- **Problem:** D-252 looks for a forgotten component by reading `sdk.lock` on every `main`. That
+  shows what would be built today. If the lock was changed but no release followed, everything
+  looks right and the image still has the faulty code. `spam` can also pin an old `sloptls`
+  while its SDK is new.
+- **Choice:**
+  1. `packages/released.txt` has one line for each published archive, also of a package that is
+     in no image: name, version, SHA-256, repository and commit. The repository is the package's
+     own or `slopinux`; `slopcc-bootstrap` comes from `slopcc`.
+  2. `scripts/released_inputs.py` takes the archives from the image locks and the newest recorded
+     release of each package. It reads `sdk.lock` and every other `NAME.lock` at the recorded
+     commit, not on `main`. The commit must be the one of the release's tag, and a library pinned
+     with its own lock must be the newest release. `slopcc-bootstrap` has a version of its own, but
+     no tag: its commit must be that of the lowest release tag `vX.Y.Z` of `slopcc` with this
+     version in its manifest. A commit without a release does not count, nor does a later release
+     with the same version, because the starting package is signed only when its version is new.
+     `spam` must have a `sloptls.lock`: without it nobody could tell which `sloptls` is in the
+     release.
+  3. Of the SDK it compares what gets into a program, not the number: `sloplibc/`,
+     `scripts/toolchain.mk` without comments and the kernel for QEMU, and `slopcrypto/` for the
+     packages that link it. They must be those of the SDK in `scripts/sdk-version` on `main`, and
+     that SDK must have those of `main`. So a new SDK alone asks for no new release, and a fix
+     without a higher number is noticed.
+  4. A package made in this repository has no `sdk.lock` and no tag. `packages/base.toml` at its
+     commit must have its version, and the same directories are compared at that commit. For
+     `spam`, `sloptls/` must be that of the newest release, or of `main` before the first one.
+  5. As long as this repository has a copy of `sloplibc` that was released on its own, the copy in
+     the SDK must be that of the newest release.
+  6. It only reads, and it is one program for all components. `make check` requires only a record
+     for each package in a committed lock. An agent runs the rest, which needs the network, before
+     new image locks are merged.
+- **Alternatives:** the package could name its SDK itself, which would need no records. But a
+  package built from the recipe on Slopinux is linked with the library of the `slopcc` package,
+  not with the SDK, so the same field would mean two things.
+- **Limits:**
+  - The record connects an archive and a commit, and an owner has to compare it. The archive
+    contains a signature, so nobody else can make it again from the commit. A tag shows that the
+    commit was released, not that the archive was made from it.
+  - A package made in this repository has no tag. If its record names another commit here with the
+    same version in `packages/base.toml` and newer libraries, that is not noticed.
+  - If the starting package was not signed with the lowest release of `slopcc` that has its version,
+    but with a later one, it is refused and needs a new version.
+  - A package in no image that was never recorded is not noticed. The `PASS` line lists what was
+    checked.
+  - Which program uses the faulty function is not known, so all of them are reported.
+  - Another compiler option in the SDK's own files, `sdk.mk`, `component.mk` or `slopcc-build.py`,
+    is not noticed. If every program has to be built again for it, name the packages by hand.
+  - Any change in the library directories here counts, also one of a comment. One in `sloptls/`
+    asks for a new `spam` made here.
+  - A newer release of a library asks for new packages, unless `--library` names the older one.
+    The release that it names must have its tag, like every other one here.
+  - The packages that do not link `slopcrypto` are a list in the program. A name that is missing
+    there is compared. When `slopcrypto` gets a repository, its copy here has to be compared with
+    its releases too.
+  - The packages `sloplibc` and `slopcrypto` are not compared with the SDK, which is made from
+    them. They must be the newest release.
+  - After a fix in `sloplibc` a recorded `slopcc-bootstrap` needs a new version too.
+  - A recorded `slopcc` made in this repository is refused, because it is not in
+    `packages/base.toml`. Only releases of its own repository can be recorded.
+  - It has run only with the test's repositories, and once with `slophello` 1.0.1, which it
+    refused because that release is older than the SDK. No base package is published yet.

@@ -205,13 +205,15 @@ image is a development image, built from this tree. Only an owner signs, publish
    pinned by its SHA-256, and raises `VERSION` in `slopfetch/main.c` to the version in
    `packages/base.toml`. Neither is written yet, and without the first the locks would name
    Arch's kernel. **Owner:** merge it.
-2. **Owner:** on the merged commit, sign and publish the packages that `make packages` writes
+2. **Owner:** publish the SDK of the merged commit if its number has no release yet ([step
+   2](#moving-a-component)), because step 4 compares with its libraries. On the same commit, sign
+   and publish in `core` the packages that `make packages` writes
    ([LIVE-REPO.md](spam/LIVE-REPO.md#publishing)). Leave out a component that has moved: its
    package comes from its own release ([step 8](#moving-a-component)). A version never has two
    archives.
 3. **Owner or agent:** on the system that will build the images, best the container and
-   package snapshot of CI, write the locks. `HEX` is the fingerprint a client gives to
-   `spam repo add`, and `FILE` the CA file for `https`.
+   package snapshot of CI, write the locks. `HEX` is the fingerprint of `core` that a client gives
+   to `spam repo add`, and `FILE` the CA file for `https`.
 
    ```sh
    make image-locks SPAM_REPO=https://spam.piwo.ovh/core SPAM_REPO_NAME=core \
@@ -219,8 +221,19 @@ image is a development image, built from this tree. Only an owner signs, publish
    git add -N packages/*.lock && git diff packages/
    ```
 
-4. **Owner:** compare the versions and sums of the three files with what was published, and
-   merge them in a pull request of their own.
+4. **Agent:** add a line to `packages/released.txt` for each new archive, with the commit that it
+   was made from; for `slopcc-bootstrap` that is the lowest release of `slopcc` with its version.
+   Add one also for each new release, made with the SDK in its own repository, of a package that
+   is in no image (`slopcc`, `slopcc-bootstrap`, `slophello`, `sloplibc`). Then check what the
+   packages contain (D-259):
+
+   ```sh
+   python3 scripts/released_inputs.py
+   ```
+
+   It prints the SDK and the libraries that it compared with. **Owner:** compare the three locks,
+   the new lines and these sums with what was published, and merge the locks and lines in a pull
+   request of their own.
 5. **Owner or agent:** build the images from the locks, on the merged commit and the same
    system. They are written to `build/locked/`, each with its report, and with
    `slopinux.iso.disk.report` for the disk that the installer installs. Any difference stops
@@ -424,7 +437,8 @@ step 6 an owner checks the archive in CI's artifact and adds it to the tag's rel
 GitHub. `make release` builds the library from the archive. A SPAM package of a library is
 decided (D-258) but not prepared yet, so steps 7 and 8 wait for it. Before `sloptls.lock` in
 `spam` advances, `spam`'s own suites have to pass with exactly that archive: they need the files
-in `sloptls/testing/`, which the build of the library does not.
+in `sloptls/testing/`, which the build of the library does not. A candidate can be tried before its
+release: put the archive into `build/` there and its SHA-256 into `sloptls.lock`.
 
 `spam` moves directly after `sloptls`, because until step 9 each release of the library has to
 be copied here for it. What differs:
@@ -508,11 +522,8 @@ where again only an owner merges, tags, signs and publishes:
    new pin of what was fixed: `sdk.lock`, or for `sloptls` the `sloptls.lock` of `spam`. `slopcc`
    comes first, because the recipes of the others build with it; `slopcc-bootstrap` gets a higher
    version too. **Owner:** merge, tag, sign and publish each.
-4. **Agent:** look for a component that was forgotten. The loop shows only what would be built
-   today: a released package can be older than the locks on `main`. So also compare, for every
-   package in the image locks, the SDK and the library pins of the commit that it was released
-   from. A shared check for that is planned
-   ([#522](https://github.com/Slopinux/slopinux/issues/522)) and not written yet.
+4. **Agent:** look for a component that was forgotten. This shows only what would be built
+   today; whether it was also released is checked in step 5. Each line must name the new release:
 
    ```sh
    for name in slophello slopfetch slopcc spam slopbox slopsh slopgfx; do
@@ -522,12 +533,15 @@ where again only an owner merges, tags, signs and publishes:
    ```
 
 5. **Owner or agent:** new locks and images ([above](#the-first-released-images), steps 3 to
-   7). The fixed images have to be out before the next two steps, which tell users to take them.
-6. **Owner:** withdraw the faulty versions in every channel that has them, so that `spam check`
-   warns whoever installed one ([README](spam/README.md)). `admin.py` and `publisher.py` are
-   those of [spam-tools](https://github.com/Slopinux/spam-tools), `PIN` is the fingerprint of the
-   channel and `KEY` your `targets` key for it. Each request withdraws one version and needs a new
-   copy:
+   7). The check in step 4 there names every package that still contains the old library: those in
+   the locks, and the newest one of each name in `packages/released.txt`. It cannot check a `slopcc`
+   that was made here (D-259): compare its commit with the fix by hand. The fixed images have to
+   be out before the next two steps, which tell users to take them.
+6. **Owner:** when that check passes, withdraw the faulty versions in every channel that has them,
+   so that `spam check` warns whoever installed one ([README](spam/README.md)). `admin.py` and
+   `publisher.py` are those of [spam-tools](https://github.com/Slopinux/spam-tools), `PIN` is the
+   fingerprint of the channel and `KEY` your `targets` key for it. Each request withdraws one
+   version and needs a new copy:
 
    ```sh
    python3 -IB publisher.py get dev COPY

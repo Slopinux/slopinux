@@ -775,7 +775,9 @@ lines describe the arguments. Real releases are signed by an owner
 
 `packages/base.toml` defines the packages of the programs in the images: version,
 description and programs (D-245). A program added to an image needs a place there, or `make
-check` fails. `scripts/base_packages.py` writes the packages.
+check` fails. `scripts/base_packages.py` writes the packages. `packages/released.txt` says which
+commit each published archive was made from, and `scripts/released_inputs.py` checks with it
+which SDK and libraries the packages of an image contain (D-259).
 
 Targets, created as the stages need them:
 
