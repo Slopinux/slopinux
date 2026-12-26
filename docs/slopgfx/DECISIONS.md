@@ -637,8 +637,9 @@ can keep running as uid 65534 with the serial console open. Avoid background job
   2. A limit of three open files makes every device fail to open. So the test can run the
      drawing commands and cannot draw on the screen of the machine it runs on. Only the cases
      with an unreadable picture may open one file more, and they end before the display.
-  3. `tests/slopgfx/boot.sl` checks only the refusals. It fails if the image has `/dev/fb0`, so
-     that nobody forgets to test more once it has one.
+  3. `tests/slopgfx/boot.sl` checks only the refusals. If the image has `/dev/fb0`, `slopgfx info`
+     must also find the screen, and then the test removes the device files. Drawing stays with
+     `run-test-gfx`.
 - **Alternatives:** a graphics driver in the SDK's test image: modules belong to one kernel, and
   the SDK does not contain one (D-240). Stored pictures to compare with: every change of the
   design would need new ones. Copying `gfx-test.py` and its image: they need five other

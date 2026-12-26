@@ -232,11 +232,12 @@ STATUS.md for a result from before 2026-12-22 mean [STATUS-ARCHIVE.md](../STATUS
   shell; it powers off from `tty1`. Without `tty = tty1` in the unit (the old
   `/dev/tty0` behaviour) three of its checks fail. 8 checks, 44.18 s under KVM against
   the 180 s deadline on 2026-12-10 (D-124).
-- `tests/slopgfx/boot.sl`, as root in a booted Slopinux in QEMU (D-240) — the SDK's test image has no
-  graphics driver, so **nothing is drawn there**. It checks that every command, the desktop and the
-  login say what is missing and fail, that the text console keeps its mode, and that `slopui`
-  is refused outside a desktop. `make run-tests` runs it in slopgfx's own repository, and
-  `make run-test-sdk` in `Slopinux/slopinux` does the same.
+- `tests/slopgfx/boot.sl`, as root in a booted Slopinux in QEMU (D-240) — the SDK's test image has
+  no graphics driver, so **nothing is drawn there**. If the kernel has one built in, `slopgfx
+  info` must find the screen, and then the test removes the device files. It checks that every
+  command, the desktop and the login say what is missing and fail, that the text console keeps its
+  mode, and that `slopui` is refused outside a desktop. `make run-tests` runs it in slopgfx's own
+  repository, and `make run-test-sdk` in `Slopinux/slopinux` does the same.
 
 ## In slopgfx's own repository
 
