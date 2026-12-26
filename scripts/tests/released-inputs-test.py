@@ -574,8 +574,8 @@ def builds(text):
     directory = WORK / "component"
     shutil.rmtree(directory, ignore_errors=True)
     (directory / "build").mkdir(parents=True)
-    (directory / "Makefile").write_text(
-        MAKEFILE.replace("@COMPONENT@", "slopnet").replace("@GENERATED@", ""))
+    (directory / "Makefile").write_text(MAKEFILE.replace("@COMPONENT@", "slopnet").replace(
+        "@GENERATED@", "").replace("@PINS@", " sdk.lock"))
     (directory / "sdk.lock").write_bytes(text)
     # What the shell's read makes of the first line, also if there is more in it than a URL.
     fields = text.split(b"\n")[0].replace(b"\0", b"").split(None, 1)
