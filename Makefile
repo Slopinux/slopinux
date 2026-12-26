@@ -115,7 +115,8 @@ SDK_TEST_PROGRAMS  := slopbox-ubsan slopbox-guard-test slopbox-ps-race-test \
     sloparc-ubsan cc-ubsan slopcc-pp-fuzz slopcc-parse-fuzz slopcc-sema-fuzz slopas-fuzz \
     slopld-fuzz slopcrypto-test slopcrypto-test-ubsan slopcrypto-rust-test sloptls-test-ubsan \
     sloptls-trace-ubsan sloptls-trace spam-https-test-ubsan \
-    sandbox-probe stage6-journal-record-at-path stage10-firstboot-steps stage10-install-steps
+    sandbox-probe stage6-journal-record-at-path stage10-firstboot-steps stage10-install-steps \
+    sloplogd-ubsan journal-test ratelimit-test ratelimit-test-ubsan journal-fuzz journal-fuzz-ubsan
 # The spam in it, which tries the components' releases. When spam has moved to its own
 # repository, this is the program of its pinned package (D-254).
 SDK_SPAM           := $(BIN)/spam
@@ -153,6 +154,7 @@ UBSAN_COMPONENT_AUDITS := $(SLOPINIT_UBSAN_AUDIT) $(SLOPCTL_UBSAN_AUDIT) \
     run-test-stage6-crash stage6-root-image stage6-root-image-ubsan run-test-stage6-system \
     run-test-userdb-recovery clean elf-audit-test clippy-toolchain-probe-rust clippy \
     kernel-module-test rust-version-test run-network-test attribution-test stage6-journal-test \
+    journal-chain-test journal-chain-test-ubsan \
     check-slopcc-opt check-rest check-parts-test docs-only-test stage6-packages-test \
     locked-image-test image-report-test run-test-stage6-packages packages base-commands-test sdk sdk-archive \
     sdk-test run-test-sdk component-ci-test release-test split-test released-inputs-test \
@@ -162,7 +164,7 @@ UBSAN_COMPONENT_AUDITS := $(SLOPINIT_UBSAN_AUDIT) $(SLOPCTL_UBSAN_AUDIT) \
     gpu-kernel-selection-force
 
 ALL_TARGETS += $(STAGE6_DISK_TEST_AUDIT) $(UBSAN_COMPONENT_AUDITS)
-CHECK_TARGETS += stage6-journal-test check-env rust-version-test kernel-module-test all \
+CHECK_TARGETS += stage6-journal-test journal-chain-test journal-chain-test-ubsan check-env rust-version-test kernel-module-test all \
     toolchain-check ubsan-components analyze analyze-test mkcpio-test initramfs-deps-test \
     checkout-path-test \
     object-deps-test run-test-images-test run-tests-order-test component-limits-test \
@@ -454,7 +456,7 @@ SDK_TEST_COMPONENTS := $(LIBDIR)/start.o $(SLOPLIBC_LIB) $(SLOPLIBC_UBSAN_LIB) $
     $(BUILD)/.audit-slopld \
     $(BUILD)/.audit-sloparc $(BUILD)/.audit-cc $(SLOPCRYPTO_LIB) $(SLOPCRYPTO_UBSAN_LIB) \
     $(SLOPCRYPTO_RLIB) $(SLOPTLS_RLIB) $(BUILD)/.audit-spam \
-    $(STAGE6_JOURNAL_RECORD_AUDIT) $(STAGE6_CRASH_WRITER_AUDIT) \
+    $(SLOPLOGD_AUDIT) $(SLOPLOG_AUDIT) $(STAGE6_JOURNAL_RECORD_AUDIT) $(STAGE6_CRASH_WRITER_AUDIT) \
     $(STAGE10_FIRSTBOOT_AUDIT) $(STAGE10_INSTALL_AUDIT)
 
 # One component at a time built from its own directory and the SDK: the same bytes.
@@ -783,6 +785,14 @@ decisions-check-test:
 
 stage6-journal-test:
 	@$(PYTHON) -B scripts/tests/stage6-journal-test.py
+
+# The programs of three repositories on this host: slopinit's side of the journal in logfwd-test,
+# sloplogd and sloplog (D-273).
+journal-chain-test: $(LOGFWD_TEST_AUDIT) $(SLOPLOGD_AUDIT) $(SLOPLOG_AUDIT)
+	@BUILD="$(BUILD)" $(PYTHON) scripts/tests/journal-chain-test.py
+
+journal-chain-test-ubsan: $(LOGFWD_TEST_AUDIT) $(SLOPLOGD_UBSAN_AUDIT) $(SLOPLOG_AUDIT)
+	@BUILD="$(BUILD)" SLOPLOG_LOGD="$(SLOPLOGD_UBSAN)" $(PYTHON) scripts/tests/journal-chain-test.py
 
 elf-audit-test: all toolchain-check
 	@BUILD="$(BUILD)" CC="$(CC)" PYTHON="$(PYTHON)" RUSTC="$(RUSTC)" \

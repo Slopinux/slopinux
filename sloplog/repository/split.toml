@@ -1,0 +1,18 @@
+# What goes from Slopinux/slopinux to sloplog's own repository: split-component.py describes
+# the first four keys and split-test.py the others. sloplogd was in sloplog/ once (D-271), so these are
+# files and not directories: its history goes to its own repository.
+moves = [
+    "docs/sloplog/STATUS.md",
+    "docs/sloplog/TESTING.md",
+    "sloplog/repository",
+    "sloplog/rules.mk",
+    "sloplog/sloplog.c",
+    "sloplog/vars.mk",
+    "tests/sloplog/boot.sl",
+    "tests/sloplog/test_sloplog.py",
+]
+copies = ["LICENSE"]
+stays = ["config/slop/sloplog.conf", "docs/sloplogd", "sloplogd", "tests/sloplogd"]
+headers = ["sloplogd"]
+suites = []
+recipe-suite = "sloplog-test"

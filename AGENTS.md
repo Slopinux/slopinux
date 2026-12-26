@@ -224,8 +224,7 @@ Keep the doc set small. Update the right file instead of creating new ones; add 
 only when a topic outgrows its section, and link it from here. Project-wide docs live in
 `docs/`; a component's own docs live in `docs/<component>/` (reference in `README.md`,
 status in `STATUS.md`, tests in `TESTING.md`, decisions in `DECISIONS.md`), named after
-its top-level source directory. `docs/slopinit/` is also for `slopctl`, and `docs/sloplog/`
-also for `sloplogd`.
+its top-level source directory. `docs/slopinit/` is also for `slopctl`.
 
 | File | Contents |
 |---|---|
@@ -241,7 +240,7 @@ also for `sloplogd`.
 | `docs/<component>/STATUS.md` | Real state of one component, claims, known issues, next tasks |
 | `docs/STATUS-ARCHIVE.md` | Frozen evidence log up to 2026-12-22; read it only to look something up |
 | `docs/DECISIONS.md` | Project-wide decision records (date, problem, options, choice, why) and the index of every `D-NNN` |
-| `docs/<component>/DECISIONS.md` | Decisions that apply to one component only (sloplibc, slopinit, sloplog, slopbox, slopsh, slopuser (also for slopauth), slopcrypto, slopnet, spam, slopfetch, slopcc) |
+| `docs/<component>/DECISIONS.md` | Decisions that apply to one component only (sloplibc, slopinit, sloplogd, slopbox, slopsh, slopuser (also for slopauth), slopcrypto, slopnet, spam, slopfetch, slopcc) |
 | `docs/DEPENDENCIES.md` | Every build/test/runtime dependency and whether it is permitted |
 | `docs/slopsh/README.md` | slopsh language reference and per-phase implementation reports |
 | `docs/slopnet/README.md` | slopnet commands, output formats, configuration files and limits |

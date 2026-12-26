@@ -1,6 +1,6 @@
 """Messages of the journal protocol (sloplogd/include/sloplogd.h), as they were sent on the day
-they were added here. Every later sloplogd must accept the requests with the same effect, and every
-later sloplog must understand the replies (D-266).
+they were added here. Every later sloplogd must accept them with the same effect (D-266). The answers
+that every later sloplog must understand are in its own suite, tests/sloplog/test_sloplog.py (D-273).
 
 ONLY ADD to these lists. Never change or remove a message, also if a program does not understand it
 any more: then the program is wrong, because the programs of one system can have different ages.
@@ -56,32 +56,4 @@ QUERIES = [
     (b"QUERY after=10\n", [11]),
     (b"QUERY limit=2\n", [1, 2]),
     (b"QUERY limit=1 after=4 tail=3\n", [9]),
-]
-
-_ENTRIES = (b"ENTRY 1 1766000000123456789 1 0 0 0 slopinit - out 16\nslopinit: ready\n"
-            b"ENTRY 2 1766000001000000000 301 1000 1002 0 web-app - err 10\nunit line\n"
-            b"ENTRY 3 1766000002000000000 500 1001 1001 1 - sensor out 7\nreading")
-_TEXT = (b"2025-12-17 19:33:20 slopinit[1]: slopinit: ready\n"
-         b"2025-12-17 19:33:21 web-app[301] uid=1000 gid=1002!: unit line\n"
-         b"2025-12-17 19:33:22 devlog:sensor[500] uid=1001 gid=1001: reading\n")
-_SIX = (b"sloplog: 1 record(s) dropped because the journal could not be written\n"
-        b"sloplog: 2 oversized /dev/log datagram(s) rejected\n"
-        b"sloplog: 3 journal record(s) rate-limited\n"
-        b"sloplog: 4 /dev/log ident(s) matched a managed service name\n"
-        b"sloplog: 5 /dev/log datagram(s) had no credentials\n"
-        b"sloplog: 6 malformed /dev/log datagram(s)\n")
-_ALL = (_SIX + b"sloplog: 7 ingest connection(s) refused because all slots were in use\n"
-        b"sloplog: 10 untrusted record(s) dropped by the storage quota\n")
-
-# What sloplogd answers, and what sloplog prints for it to its output and its error output.
-REPLIES = [
-    ("today's", _ENTRIES + b"END 4 1 2 3 4 5 6 7 8 9 10\n", _TEXT, _ALL),
-    ("today's without a record", b"END 1 0 0 0 0 0 0 0 0 0 0\n", b"", b""),
-    # An older sloplogd: the last four counters came later.
-    ("one without the last four counters", _ENTRIES + b"END 4 1 2 3 4 5 6\n", _TEXT, _SIX),
-    ("one without counters", _ENTRIES + b"END 4\n", _TEXT, b""),
-    # What a later sloplogd may add at the end of a line.
-    ("one with more fields",
-     _ENTRIES.replace(b" out 7\n", b" out 7 new 8\n") + b"END 4 1 2 3 4 5 6 7 8 9 10 11 new=12\n",
-     _TEXT, _ALL),
 ]

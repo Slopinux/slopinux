@@ -41,21 +41,27 @@ SUITES = {
     "passwd-test": (["passwd-test-run", "passwd-test-ubsan-run"],
                     {"PASSWD_TEST_STEP_LIMIT": (15, 330, 355),
                      "PASSWD_TEST_STOP_LIMIT": (20, 505, 695)}),
-    "sloplog-test": (["sloplog-test", "sloplog-test-ubsan"],
-                     {"SLOPLOG_TEST_POLL_LIMIT": (10, 20, 20),
-                      "SLOPLOG_TEST_QUERY_LIMIT": (5, 10, 10)}),
+    "sloplogd-test": (["sloplogd-test", "sloplogd-test-ubsan"],
+                      {"SLOPLOG_TEST_POLL_LIMIT": (10, 20, 20)}),
+    "sloplog-test": (["sloplog-test"], {"SLOPLOG_TEST_QUERY_LIMIT": (5, 10, None)}),
+    "journal-chain-test": (["journal-chain-test", "journal-chain-test-ubsan"],
+                           {"SLOPLOG_TEST_POLL_LIMIT": (10, 20, 20),
+                            "SLOPLOG_TEST_QUERY_LIMIT": (5, 10, 10)}),
     "slopsh-test": (["slopsh-test", "slopsh-test-ubsan"], {"SLOPSH_TEST_RUN_LIMIT": (5, 15, 30)}),
     "slopsh-fuzz": (["slopsh-fuzz"], {"SLOPSH_FUZZ_TOTAL_LIMIT": (90, None, 300)}),
 }
 
-# The three suites in Python: loaded as a module without running them, with a subprocess.run
+# The suites in Python: loaded as a module without running them, with a subprocess.run
 # that writes down its limit, they call the functions their limited steps go through.
 PROBES = {
-    "sloplog-test": ("scripts/tests/sloplog-test.py", """
-suite.WORK = suite.Path(".")
-suite.query()
+    "sloplogd-test": ("tests/sloplogd/test_sloplogd.py", """
 seen("polls", inspect.signature(suite.wait_until).parameters["timeout"].default)
 seen("start", suite.POLL_TIMEOUT)
+"""),
+    "sloplog-test": ("tests/sloplog/test_sloplog.py", "suite.run()\n"),
+    "journal-chain-test": ("scripts/tests/journal-chain-test.py", """
+suite.query()
+seen("polls", inspect.signature(suite.wait_until).parameters["timeout"].default)
 """),
     "slopsh-test": ("tests/slopsh/test_slopsh.py", """
 test = suite.SlopshTests()
@@ -79,6 +85,7 @@ def seen(what, limit):
     with open(os.environ["LIMITS_SEEN"], "a") as out:
         print(what, limit, file=out)
 subprocess.run = lambda *args, timeout=None, **rest: seen("timeout", timeout)
+sys.path.insert(0, os.path.dirname(sys.argv[1]))
 spec = importlib.util.spec_from_file_location("suite", sys.argv[1])
 suite = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(suite)
@@ -180,8 +187,12 @@ def expected(suite, limits, state=""):
         return {f"timeout {limits[0]}": 2}
     if suite == "slopcrypto-test":
         return {f"timeout {limits[0]}": 1}
+    if suite == "sloplogd-test":
+        return {f"polls {limits[0]}": 1, f"start {limits[0]}": 1}
     if suite == "sloplog-test":
-        return {f"timeout {limits[1]}": 1, f"polls {limits[0]}": 1, f"start {limits[0]}": 1}
+        return {f"timeout {limits[0]}": 1}
+    if suite == "journal-chain-test":
+        return {f"timeout {limits[1]}": 1, f"polls {limits[0]}": 1}
     if suite == "slopsh-test":
         return {f"timeout {limits[0]}": 1}
     if suite == "slopsh-fuzz":
