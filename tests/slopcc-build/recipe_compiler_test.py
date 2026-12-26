@@ -125,7 +125,13 @@ def build(recipe, state):
 
 
 def main():
-    shutil.rmtree(WORK, ignore_errors=True)
+    # A run that was stopped during `spam build` leaves directories that nobody may write to.
+    for top, directories, _ in os.walk(WORK):
+        for name in directories:
+            if not os.path.islink(os.path.join(top, name)):
+                os.chmod(os.path.join(top, name), 0o700)
+    if WORK.exists():
+        shutil.rmtree(WORK)
     os.umask(0o022)
     (WORK / "keys").mkdir(parents=True, mode=0o700)
     names = sorted(script.parts[-4] for script in ROOT.glob("*/repository/recipe/build.sh.in")
