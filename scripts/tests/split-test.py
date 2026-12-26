@@ -1159,6 +1159,47 @@ def test_header(work, component):
         check(status == 0 and there.read_text() == text
               and ordinary(out / "build/bin", [component]), output)
         pin.write_text(pinned)
+        # make sees only times, and a candidate may be older than what was compiled before.
+        program, fresh = out / "build/bin" / component, out / "build/test/fresh"
+        before = program.read_bytes()
+        marked = text + 'static const char candidate[] __attribute__((used)) = "candidate";\n'
+        for candidate in (marked, text):
+            there.write_text(candidate)
+            os.utime(there, (1, 1))
+            pin.write_text(pinned.replace(digest(path), digest(there)))
+            status, output = make(out, audit)
+            check(status == 0, output)
+            status, output = make(out, f"BUILD={fresh}", f"{fresh}/.audit-{component}")
+            check(status == 0, output)
+            built = program.read_bytes()
+            check(built == (fresh / "bin" / component).read_bytes()
+                  and (built == before) == (candidate == text),
+                  f"{component} was not made again for an older {path.name}")
+            shutil.rmtree(fresh)
+        status, output = make(out, "-q", audit)
+        check(status == 0, f"a build in another directory makes {component} again: {output}")
+
+
+def test_pins(work):
+    """A pin that is missing is refused although what it names is still there, and a header's pin
+    that the Makefile does not know is refused too."""
+    out = work / "repository"
+    pins = ["sdk.lock", *(f"{path.name.partition('-')[0]}.lock" for path in LIBRARIES),
+            *(f"{path.stem}.header" for path in HEADERS)]
+    for name in pins:
+        pin, away = out / name, work / name
+        check(pin.exists(), f"no {name}")
+        pin.rename(away)
+        for goal in ("all", "release"):
+            status, output = make(out, goal)
+            check(status != 0 and f"{name} is missing" in output,
+                  f"make {goal} without {name}: {output}")
+        away.rename(pin)
+    other = out / "other.header"
+    other.touch()
+    status, output = make(out, "all")
+    check(status != 0 and "other.header is not in PINS" in output, output)
+    other.unlink()
 
 
 def leave_protected(build):
@@ -1365,6 +1406,7 @@ def main():
     test_use(work, component, lists)
     test_library(work)
     test_header(work, component)
+    test_pins(work)
     if component == "spam":
         test_candidate(work, lists["suites"][0])
     if component == "slopcc":
