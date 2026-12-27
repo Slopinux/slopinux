@@ -388,13 +388,30 @@ def test_refresh(work):
     # Again on top of that, first with nothing new.
     status, output, out = again("refresh-3-same")
     check(status == 0 and tips(out) == tips(published), f"nothing is new, but it changed: {output}")
-    save(source, "fourth", {"tool/a": "4\n"})
+    git(source, "checkout", "--quiet", "-b", "side")
+    save(source, "beside", {"tool/repository/README.md": (
+        source / "tool/repository/README.md").read_text().replace("line 10\n", "side\n")})
+    git(source, "checkout", "--quiet", "main")
+    save(source, "fourth", {"tool/a": "4\n", "tool/repository/settings.mk": lines + "4\n"})
+    git(source, "merge", "--quiet", "--no-ff", "--message", "Merge pull request", "side",
+        env=IDENTITY)
     status, output, out = again("refresh-4")
     check(status == 0 and (out / "tool/a").read_text() == "4\n"
           and (out / "new").read_text() == "there\n", output)
     message = git(out, "log", "-1", "--format=%B", "main")
     check("fourth" in message and "third" not in message, message)
+    # The newest commit of these files is the merge that GitHub made, which has no credit. Each of
+    # the three commits written now has that of a change (AGENTS.md section 6).
+    check(git(source, "log", "-1", "--format=%s", "--", "tool/repository")
+          == "Merge pull request\n", "the merge is not the last change: this shows nothing")
+    for written in ("main", split.BRANCH, f"{split.BRANCH}^2"):
+        message = git(out, "log", "-1", "--format=%B", written).strip()
+        check(message.endswith(("\n\nCo-Authored-By: fourth", "\n\nCo-Authored-By: beside")),
+              f"{written} has no credit: {message}")
     push(out)
+    (source / "tool/repository/settings.mk").write_text(lines)
+    git(source, "commit", "--quiet", "--all", "--message", "no credit", env=IDENTITY)
+    refused("refresh-uncredited", "has no model credit")
 
     # What a person has to merge.
     change_there(split.BRANCH, "the same line", {"settings.mk": "there\n" + lines})
