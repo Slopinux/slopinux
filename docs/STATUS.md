@@ -197,11 +197,11 @@ Shared build, test, CI and image issues. Component issues are in the component's
 11. A repository for every program and library (D-258):
     [the order](DECENTRALIZATION.md#the-order). `slopbox`, `slopsh`, `slopgfx`,
     `sloptls`, `sloplibc`, `slopnet` and `sloplogd` are changed only in their own repositories since
-    2026-12-27, `sloplog` and `slopinit` since 2026-12-28. The first releases of `sloplibc`, `sloplog` and
-    `slopinit` are next; the others are released. `stage6-journal-record` can pin `sloplogd`'s header now, and
-    `slopctl` pins `slopinit`'s after that release (D-272). `slopcrypto`'s repository can be written (D-263). After that come the SDK from a pinned release and `slopcc`'s
-    package without the library ([#523](https://github.com/Slopinux/slopinux/issues/523)). The twelve
-    programs that need `slopcc` 0.1.2 (D-277) no longer wait for it. `slopcc` is changed only in its own
+    2026-12-27, `sloplog` and `slopinit` since 2026-12-28. All of them are released
+    from there. Next are `slopctl`, which pins `slopinit`'s header, and `stage6-journal-record`, which pins
+    `sloplogd`'s (D-272). `slopcrypto`'s repository can be written (D-263). After that come the SDK from a
+    pinned release and `slopcc`'s package without the library
+    ([#523](https://github.com/Slopinux/slopinux/issues/523)). The twelve programs that need `slopcc` 0.1.2 (D-277) no longer wait for it. `slopcc` is changed only in its own
     repository, and `slopcc-build/slopcc.lock` pins its release here (D-278).
 
 Separate track, owner request 2026-12-14: [Rust host](rust-port/STATUS.md#next-tasks).

@@ -15,7 +15,7 @@ spam install slophello
 
 ## Contents of `dev`
 
-Checked with a `spam` client on 2026-12-27 (targets version 10). `extra` and `community` are
+Checked with a `spam` client on 2026-12-28 (targets version 11). `extra` and `community` are
 empty.
 
 | Package | Archive SHA-256 | Publisher key |
@@ -29,6 +29,9 @@ empty.
 | `slopbox` 0.1.1, also as a recipe | `e9312032001bf26c49b349cbe4d8917c212d36957d0cf949360567b4484cac39` | `3a9dc2f8…` |
 | `slopfetch` 0.1.3, also as a recipe | `82ee67956b99f52606e8a8d56d1797ee6a6ab54cd1afd85d88831d2115576902` | `3a9dc2f8…` |
 | `slopgfx` 0.1.1, also as a recipe | `54946871ec45c8027b32ae46f28e27ccc253f5d78c6f6911f05a9e5b460a4130` | `3a9dc2f8…` |
+| `slopinit` 0.1.1, also as a recipe | `3e42bf2d283559e5a83d23dbd642a89e5ab2dcc53ef2e453daabebe542da060f` | `3a9dc2f8…` |
+| `sloplibc` 0.1.0, also as a recipe | `923907db84d95f64131ad1219970fa2e70383f8850b239a2507d56a2aa143d7f` | `3a9dc2f8…` |
+| `sloplog` 0.1.1, also as a recipe | `dbe03452ad3c80bad71e61209656b371a5767b57424b015de579444f504f13b3` | `3a9dc2f8…` |
 | `sloplogd` 0.1.1, also as a recipe | `4de4021751158856924b83ada6765325f6f36887f485e47fc38d8fa331c6fc56` | `3a9dc2f8…` |
 | `slopmatrix` 0.1.0, also as a recipe | `67c70cd5866b98ff1c7c03c533b633683df45b35adb4c309a5b04a91cf86b57d` | `3a9dc2f8…` |
 | `slopnet` 0.1.1, also as a recipe | `8c4dff241e4d26f474fb812e64b7491d05e3926b9595e09adfced684c937f62f` | `3a9dc2f8…` |
@@ -54,6 +57,13 @@ day of the release, 2026-12-27, an ordinary user in QEMU installed and verified 
 their recipes with `slopcc` 0.1.2, and ran them in both builds, except for `sloplogd`: that is a service of
 root, and its own repository's boot test runs it. A user who has both channels gets the version of the one
 that was added first (D-091), so 0.1.1 in `dev` is no update for 0.1.0 from `core`.
+
+`slopinit` and `sloplog` 0.1.1 followed on 2026-12-28 in the same way, and `sloplibc` 0.1.0, the first
+package of the C library. An ordinary user in QEMU installed and verified the three and built them from their
+recipes. The `slopinit` from its recipe had the bytes of the one that had booted as PID 1 before the release.
+All 54 files of `sloplibc` from its recipe were those of the published package, and a program that `slopcc`
+0.1.2 built with it ran. `slopcc` up to 0.1.2 has these files too, so SPAM refuses to install both in one
+profile (D-261).
 
 `slopcc-bootstrap` is only for building `slopcc`, whose recipe names it. It has the same files, so SPAM
 refuses to install both in one profile. A program built with `cc`:
