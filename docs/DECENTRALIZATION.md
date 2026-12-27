@@ -312,9 +312,10 @@ components from it (D-238), and `make run-test-sdk` boots `slopbox` and `slophel
 it. `scripts/release.py` is the release generator, and `make release-test` tries it on
 `slophello` (D-241). Both are in the archive. `.github/workflows/component.yml` is the
 shared CI, and the tag `sdk-N` publishes an archive that CI on `main` tested (D-242). The first
-one is [`sdk-2`](https://github.com/Slopinux/slopinux/releases/tag/sdk-2), of 2026-12-26. `sdk-3` is not
-published yet: its test image has the `slopctl` that refuses incomplete answers, and `sdk/test/` has
-`sloplibc` with the debug allocator, for `sloplogd` (D-273). Still
+one is [`sdk-2`](https://github.com/Slopinux/slopinux/releases/tag/sdk-2), of 2026-12-26. The newest is
+[`sdk-3`](https://github.com/Slopinux/slopinux/releases/tag/sdk-3), of 2026-12-27: its test image has the
+`slopctl` that refuses incomplete answers, and `sdk/test/` has `sloplibc` with the debug allocator, for
+`sloplogd` (D-273). Still
 open: change `slophello`'s own repository to the SDK, the generator and the shared CI.
 
 **3B, `slopfetch`.** It has its own repository with its history. Its first release from there,
@@ -364,8 +365,9 @@ repository, and its second release edits nothing here except the pinned version.
 ### Moving a component
 
 The steps are the same for every component; `NAME` is its name, and the table below has what
-differs. Everything that can be prepared here is done for the components in that table. `sdk-2` is
-published, and the base packages 0.1.0 were made here (D-275). `slopfetch` has moved, as the first.
+differs. Everything that can be prepared here is done for the components in that table. `sdk-2` and
+`sdk-3` are published, and the base packages 0.1.0 were made here (D-275). `slopfetch` has moved, as
+the first.
 
 `NAME/repository/` holds what only the new repository needs and only this component has: the
 recipe, the README, `settings.mk` and the list of its files, `split.toml`. The Makefile, CI, agent
