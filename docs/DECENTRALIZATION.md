@@ -80,18 +80,18 @@ the one place where the source is changed, also if there is already a copy elsew
 | `slophello` | program | `slophello/` | its own repository | nothing | Stage 1 image, the Rust package's test image, SDK, compiler and SPAM tests | has its repository; switches to the SDK (3A) |
 | `slopfetch` | program, only a SPAM package (D-268) | its own repository | its own repository | nothing | no image | moved: 0.1.3 is published in `dev`; no files here any more |
 | `slopmatrix` | program, only a SPAM package | its own repository | its own repository | nothing | no image | made there; 0.1.0 is published in `dev` |
-| `slopbox` | program; its commands are links to it | `slopbox/` | here | nothing | images, SDK | prepared |
-| `slopsh` | program | `slopsh/` | here | nothing | images, SDK | prepared |
-| `slopgfx` | program; `slopui` is a link to it | `slopgfx/` | here | nothing; starts `login-verify` | images | prepared |
+| `slopbox` | program; its commands are links to it | its own repository; a copy in `slopbox/` | its own repository | nothing | images, SDK | moved; its first release there, 0.1.1, is next |
+| `slopsh` | program | its own repository; a copy in `slopsh/` | its own repository | nothing | images, SDK | moved; its first release there, 0.1.1, is next |
+| `slopgfx` | program; `slopui` is a link to it | its own repository; a copy in `slopgfx/` | its own repository | nothing; starts `login-verify` | images | moved; its first release there, 0.1.1, is next. `run-test-gfx` here builds the copy, so before a change of the program is released it has to be run with the files from there |
 | `spam` | program | `spam/` | here | nothing; links `sloptls` | images, SDK | prepared |
-| `sloptls` | library (Rust) | `sloptls/` | here | nothing | `spam` | prepared as source; its package follows together with the optional Rust package, because a compiled Rust library works only with the `rustc` that made it (D-266) |
+| `sloptls` | library (Rust) | its own repository; a copy in `sloptls/` | its own repository | nothing | `spam` | moved as source; its first release, 0.1.0, is next, and `spam` waits for it. Its package follows together with the optional Rust package, because a compiled Rust library works only with the `rustc` that made it (D-266) |
 | `slopcc` | the compiler: `slopcc`, `slopas`, `slopld`, `sloparc`, `cc` and the library that they share (D-266) | its own repository; a copy in `slopcc/` | its own repository | nothing | recipes, users | moved: 0.1.2 is published in `dev`; the files here go with [3C](#phase-3--tools-for-separate-projects-and-pilots); `sloplibc`'s files in its package and the second package `slopcc-bootstrap` are transitional |
-| `sloplibc` | library, `start.o`, headers, Rust interface | `sloplibc/` | here | nothing | every program, SDK, `slopcc`'s package | prepared (D-260); [D-261](DECISIONS.md) has the order in which `slopcc` starts to use its package ([#523](https://github.com/Slopinux/slopinux/issues/523)) |
+| `sloplibc` | library, `start.o`, headers, Rust interface | its own repository; a copy in `sloplibc/` | its own repository | nothing | every program, SDK, `slopcc`'s package | moved (D-260); before its first release, 0.1.0, the package needs a recipe with which `slopcc` compiles it (D-266, items 8 and 9): today `make release` there takes GCC's. [D-261](DECISIONS.md) has the order in which `slopcc` starts to use its package ([#523](https://github.com/Slopinux/slopinux/issues/523)) |
 | `slopcrypto` | library, header, Rust interface | `slopcrypto/` | here | nothing | `sloptls`, `spam`, the account programs, SDK | prepared (D-263) |
-| `slopnet` | program | `slopnet/` | here | nothing | images, SDK | prepared |
+| `slopnet` | program | its own repository; a copy in `slopnet/` | its own repository | nothing | images, SDK | moved; its first release there, 0.1.1, is next |
 | `slopinit` | program | `slopinit/` | here | nothing but two headers: its own `slopinit/include/slopinit.h`, which `slopctl` uses, and `sloplogd.h`, which its repository pins (D-272) | images, SDK | prepared (D-274) |
 | `slopctl` | program | `slopctl/` | here | `slopinit`: `slopinit.h`, which its repository pins (D-272) | images, SDK | prepared (D-274) |
-| `sloplogd` | program | `sloplogd/` | here | nothing but its own header `sloplogd/include/sloplogd.h`, which `slopinit`, `sloplog`, the account programs and `stage6-journal-record` use | images, SDK | prepared (D-273) |
+| `sloplogd` | program | its own repository; a copy in `sloplogd/` | its own repository | nothing but its own header `sloplogd/include/sloplogd.h`, which `slopinit`, `sloplog`, the account programs and `stage6-journal-record` use | images, SDK | moved (D-273); its first release there, 0.1.1, is next. Programs here use the copy of the header |
 | `sloplog` | program | `sloplog/` | here | `sloplogd`: `sloplogd.h`, which its repository pins (D-272) | images | prepared (D-273) |
 | `slopuser` | the five account programs `getty`, `login`, `login-verify`, `passwd` and `slopuser`, and the library `slopauth` that they share: checking passwords and changing accounts (D-270, D-271) | `slopuser/`, `slopauth/` | here | `sloplogd`: `sloplogd.h` | images; `slopgfx` starts `login-verify` | not prepared |
 | `stage10-firstboot` | program, `/init` of a fresh disk | `stage10-firstboot/` | here | nothing; starts `slopuser` and `passwd` | disk | prepared (D-264) |
@@ -112,16 +112,18 @@ gets its repository when it becomes a package.
 1. **The SDK, then the seven prepared components.** `slopfetch` was the first, as the pilot. Its
    recipe builds with `slopcc` 0.1.1. The twelve recipes that D-277 names, of programs here and in the
    items below, ask for 0.1.2, which is in `dev` since 2026-12-27. Their two releases and the images
-   follow [the steps below](#moving-a-component).
+   follow [the steps below](#moving-a-component). Of the seven, only `spam` has not moved: it pins the
+   first release of `sloptls`.
 2. **`sloplibc`, then `slopcrypto`.** After that the SDK is made from their pinned releases, not
-   from files here. The work can be prepared side by side with item 1. Both are prepared, and
-   neither needs a release of the other for a changed function of `slopcrypto` (D-263).
-3. **`slopnet`**, which shares no code. It is prepared.
+   from files here. The work can be prepared side by side with item 1. `sloplibc` has moved,
+   `slopcrypto` is prepared, and neither needs a release of the other for a changed function of `slopcrypto` (D-263).
+3. **`slopnet`**, which shares no code. It has moved.
 4. **`sloplogd`, `sloplog`, `slopinit`, `slopctl`**, in this order: the program that listens before
    those that use its header. `sloplogd` and `slopinit` have a header each for their protocol
    (D-266, D-269), and `slop_write_all`, which they all use, is in `sloplibc`. Each has a directory
    and a package of its own already (D-271). Another repository pins the header at a release (D-272).
-   All four are prepared. Each has a suite of its own; the test of the journal's programs together and
+   `sloplogd` has moved; the other three are prepared and wait for its first release, or for that of
+   `slopinit`. Each has a suite of its own; the test of the journal's programs together and
    the images that test `slopinit` stay here (D-273, D-274).
 5. **`slopuser`.** The five account programs and their library `slopauth` move together, as one
    package (D-271). They check passwords, so the move needs a review of its own.
@@ -247,7 +249,9 @@ signs, publishes and merges:
    python3 scripts/released_inputs.py
    ```
 
-   It prints the SDK and the libraries that it compared with. **Owner:** compare the three locks,
+   Without `--sdk` it compares with the newest SDK, and today it then refuses every package made with
+   SDK 2 ([known issue](STATUS.md#known-issues)). It prints the SDK and the libraries that it compared
+   with. **Owner:** compare the three locks,
    the new lines and these sums with what was published, and merge the locks and lines in a pull
    request of their own.
 5. **Owner or agent:** build the images from the locks, on the merged commit and the same

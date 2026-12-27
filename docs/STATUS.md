@@ -117,6 +117,10 @@ Shared build, test, CI and image issues. Component issues are in the component's
   `kernel version:` line. Its embedded config could not be extracted, so serial-console
   and initramfs support are proven by an actual boot, nothing more. `KERNEL=` overrides
   the path.
+- `scripts/released_inputs.py` refuses all packages made with SDK 2, because it compares with SDK 3 by
+  default and #565 changed the text of `scripts/toolchain.mk`. The change has no effect on programs, and
+  with `--sdk 2` the same packages pass. It matters only when the locks of the images are committed.
+  Proposed: leave the rule as it is and make every following release with SDK 3; the owners decide.
 - Nobody watches yet for the fixes of Linux 7.4 (7.4.1 and later), which the images are to get.
   The owners still have to decide who does (D-257).
 - The initramfs is uncompressed. The Stage 1/2 test archives contain only `/init`; the
@@ -197,11 +201,13 @@ Shared build, test, CI and image issues. Component issues are in the component's
 9. Port `scripts/dev-container/` to `main` so the emulated setup of D-070 is reproducible.
 10. Stage 10 media: [stage10](stage10/STATUS.md#next-tasks).
 11. A repository for every program and library (D-258):
-    [the order](DECENTRALIZATION.md#the-order). The repositories of `sloplibc` and
-    `slopcrypto` can be written, with their packages (D-260, D-261, D-263); next are the SDK from a
-    pinned release and `slopcc`'s package without its files
-    ([#523](https://github.com/Slopinux/slopinux/issues/523)). `slopcc` 0.1.2 is published in `dev`, so
-    the twelve programs that need it (D-277) can be released. `slopcc` is changed only in its own
+    [the order](DECENTRALIZATION.md#the-order). `slopbox`, `slopsh`, `slopgfx`,
+    `sloptls`, `sloplibc`, `slopnet` and `sloplogd` are changed only in their own repositories since
+    2026-12-27. Their first releases are next, `sloplogd`'s first: `sloplog`, `slopinit` and
+    `stage6-journal-record` pin its header, and `slopctl` then `slopinit`'s (D-272). `slopcrypto`'s
+    repository can be written (D-263). After that come the SDK from a pinned release and `slopcc`'s
+    package without the library ([#523](https://github.com/Slopinux/slopinux/issues/523)). The twelve
+    programs that need `slopcc` 0.1.2 (D-277) no longer wait for it. `slopcc` is changed only in its own
     repository; the pinned package that replaces its files here is
     [phase 3C](DECENTRALIZATION.md#phase-3--tools-for-separate-projects-and-pilots).
 
