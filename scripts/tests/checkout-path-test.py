@@ -15,6 +15,10 @@ may open every directory. The Makefile of the components' repositories must do t
 Nor may `make clean` follow a symbolic link: build/link/ and build/link/. mean the link too, and
 a directory that is reached through a link keeps its mode, however BUILD is written.
 
+With a link and `..` in BUILD the recipes must write where make has checked (#538). Tests delete
+fixed directories below build/test, so make must refuse it if it, or something directly in it, is a
+link (#539). `make clean` still works then, and removes only the link.
+
 Usage: checkout-path-test.py MAKE
 """
 
@@ -48,6 +52,14 @@ LINKS = [("build/link", "build/link", "build/link"), ("build/link", "build/link/
          ("build/link", "build/link/.", "build/link"), ("build/link", "build/link/../own", "build/own"),
          ("build/link", "build/", "build"), ("build/link", "build/.", "build"),
          ("build", "build", "build"), ("build", "build/", "build"), ("build", "build/.", "build")]
+# A rule that writes a file into BUILD, as the real ones do.
+PROBE = ("--eval=probe: ; mkdir -p $(BUILD)/test/mkcpio && touch $(BUILD)/test/mkcpio/new", "probe")
+# A link to a directory with a directory mkcpio, BUILD, and whether make refuses it.
+TEST_LINKS = [("build/test", "build", True), ("build/test/mkcpio", "build", True),
+              ("build/sub/test", "build/sub", True), ("build/sub/test", "build/sub/", True),
+              ("build/slop-run/test", "build", True), ("build/slop-run/test/slopbox", "build", True),
+              ("build/test/other", "build", True), ("build/test/other/link", "build", False),
+              ("build/other", "build", False), ("build", "build", False)]
 failures = 0
 
 
@@ -61,6 +73,13 @@ def check(name, condition, detail=""):
 
 def files(directory):
     return {path.relative_to(directory) for path in directory.rglob("*") if path.is_file()}
+
+
+def call(make, tree, *arguments, env=()):
+    clear = ("BUILD", "MAKEFLAGS", "MFLAGS", "MAKELEVEL", "MAKEOVERRIDES")
+    return subprocess.run([make, *arguments], cwd=tree, text=True, timeout=60, env={
+        **{name: value for name, value in os.environ.items() if name not in clear}, **dict(env)},
+        stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
 
 
 def run(make, name, path, *keep, arguments=("clean",), env=(), top=ROOT, prepare=None):
@@ -78,10 +97,7 @@ def run(make, name, path, *keep, arguments=("clean",), env=(), top=ROOT, prepare
     if prepare:
         prepare(tree)
     before = files(case)
-    clear = ("BUILD", "MAKEFLAGS", "MFLAGS", "MAKELEVEL", "MAKEOVERRIDES")
-    result = subprocess.run([make, *arguments], cwd=tree, text=True, timeout=60, env={
-        **{name: value for name, value in os.environ.items() if name not in clear}, **dict(env)},
-        stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    result = call(make, tree, *arguments, env=env)
     return result, before - files(case), tree
 
 
@@ -194,6 +210,53 @@ def try_links(make):
     return count
 
 
+def try_dots(make):
+    """BUILD=build/link/../x: make checks build/x, and the system would go to the link's directory."""
+    def prepare(tree):
+        (tree / "build").mkdir()
+        (tree / "build/link").symlink_to(tree.parent / "outside/sub")
+
+    for number, exported in enumerate((False, True)):
+        build = "build/link/../x"
+        result, _, tree = run(
+            make, f"dots-{number}", "slopinux", "outside/sub/keep", prepare=prepare,
+            arguments=PROBE if exported else (*PROBE, f"BUILD={build}"),
+            env={"BUILD": build} if exported else {})
+        what = f"BUILD={build} {'exported' if exported else 'as an argument'}"
+        found = files(tree.parent / "outside")
+        check(f"{what}: nothing is written outside", found == {Path("sub/keep")},
+              ", ".join(map(str, sorted(found))))
+        check(f"{what}: the file is in build/x", result.returncode == 0
+              and (tree / "build/x/test/mkcpio/new").is_file(),
+              f"status {result.returncode}: {result.stdout[-300:]}")
+
+
+def try_test_links(make):
+    """A link in the place of the tests' directories, with a rule that writes and with clean."""
+    for number, (link, build, refused) in enumerate(TEST_LINKS):
+        def prepare(tree):
+            (tree / link).parent.mkdir(parents=True, exist_ok=True)
+            (tree / link).symlink_to(tree.parent / "outside")
+
+        result, gone, tree = run(make, f"test-link-{number}", "slopinux", "outside/mkcpio/keep",
+                                 arguments=(*PROBE, f"BUILD={build}"), prepare=prepare)
+        what = f"{link} is a link, BUILD={build}"
+        detail = f"status {result.returncode}: {result.stdout[-300:]}"
+        if refused:
+            check(f"{what}: make refuses it and names it", result.returncode == 2
+                  and f"{tree / link} is a symbolic link" in result.stdout, detail)
+            check(f"{what}: nothing outside changes", not gone
+                  and files(tree.parent / "outside") == {Path("mkcpio/keep")})
+        else:
+            check(f"{what}: make accepts it", result.returncode == 0
+                  and (tree / "build/test/mkcpio/new").is_file(), detail)
+        result = call(make, tree, "clean", f"BUILD={build}")
+        check(f"{what}: make clean removes the link and nothing outside", result.returncode == 0
+              and not os.path.lexists(tree / link)
+              and (tree.parent / "outside/mkcpio/keep").is_file(),
+              f"status {result.returncode}: {result.stdout[-300:]}")
+
+
 def main():
     if len(sys.argv) != 2:
         sys.exit("usage: checkout-path-test.py MAKE")
@@ -214,13 +277,15 @@ def main():
     try_itself(sys.argv[1])
     try_find(sys.argv[1])
     links = try_links(sys.argv[1])
+    try_dots(sys.argv[1])
+    try_test_links(sys.argv[1])
     if failures:
         print(f"checkout-path-test: FAIL ({failures} checks)", file=sys.stderr)
         return 1
     shutil.rmtree(WORK)
     print(f"checkout-path-test: PASS ({len(REFUSED)} paths and {len(REFUSED_BUILD)} values of BUILD "
           f"refused, {len(ACCEPTED)} and {len(ACCEPTED_BUILD)} accepted, 2 cleaned although find "
-          f"fails, {links} with a symbolic link)")
+          f"fails, {links} with a symbolic link, 2 with one and .., {len(TEST_LINKS)} below build/)")
     return 0
 
 

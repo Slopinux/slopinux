@@ -1365,7 +1365,7 @@ def test_other_build(out):
     source, target = out / "slopbox/main.c", out / "build/candidate/bin/slopbox"
     text = source.read_text()
     source.write_text(text + 'const char candidate[] = "a candidate";\n')
-    status, output = make(out, "BUILD=build/candidate", "build/candidate/bin/slopbox")
+    status, output = make(out, "BUILD=build/candidate", str(target))
     check(status == 0 and target.read_bytes() != (out / "build/bin/slopbox").read_bytes(),
           f"no other program in another BUILD: {output}")
     for name in ("previous", "release"):
