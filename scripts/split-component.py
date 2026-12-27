@@ -225,9 +225,11 @@ def history(source, commit, paths, out):
 
 
 def last_change(source, commit, *paths):
-    """The last change to the paths here: author and date as an environment, and the credit."""
+    """The last change to the paths here: author and date as an environment, and the credit. No
+    merge counts, because those that GitHub makes have no credit."""
     name, mail, date, credit = git(
-        source, "log", "-1", "--format=%an%x00%ae%x00%aI%x00%(trailers:key=Co-Authored-By)",
+        source, "log", "--no-merges", "-1",
+        "--format=%an%x00%ae%x00%aI%x00%(trailers:key=Co-Authored-By)",
         commit, "--", *paths).split("\0")
     return {f"GIT_{who}_{what}": value for who in ("AUTHOR", "COMMITTER")
             for what, value in (("NAME", name), ("EMAIL", mail), ("DATE", date))}, credit
@@ -403,6 +405,11 @@ def main():
     paths = paths_of(source, commit, args.component, lists)
     former = former_of(source, commit, args.component, lists, shallow)
     generated = generated_of(source, commit, paths, lists)
+    # A pushed commit without one cannot be corrected (AGENTS.md section 6), and no CI looks there.
+    if not args.allow_shallow:
+        for group in ([f"{args.component}/repository", SHARED], paths):
+            if not last_change(source, commit, *group)[1].strip():
+                refuse(f"the last change to {', '.join(group)} has no model credit")
     url = SDK_URL.fullmatch(args.sdk_url)
     version = git(source, "show", f"{commit}:scripts/sdk-version").strip()
     if not url or url[1] != version:
