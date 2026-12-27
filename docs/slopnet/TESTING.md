@@ -87,4 +87,4 @@ package.
 | `hostcaps-test` | nothing; it tests a program of the SDK |
 | `resolv-unit`, `resolv-fuzz`, `resolv-host-test` | `sloplibc`, whose resolver they test |
 | the Stage 10 and Live suites, `stage6-packages-test`, `locked-image-test`, `base-commands-test` | the images and packages |
-| `slopnet-test-slopcc`, `slopnet-unit-slopcc`, `slopnet-fuzz-slopcc`, `run-test-slopnet-slopcc`, the `slopcc` builds and comparisons | `slopcc`; phase 3C of [DECENTRALIZATION.md](../DECENTRALIZATION.md) decides where they run |
+| `slopnet-test-slopcc`, `slopnet-unit-slopcc`, `slopnet-fuzz-slopcc`, `run-test-slopnet-slopcc`, the `slopcc` builds and comparisons | the pinned `slopcc`; they are [`slopcc-build/`](../slopcc-build/TESTING.md)'s |

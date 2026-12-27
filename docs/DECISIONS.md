@@ -295,6 +295,7 @@ one and mark the old one `Superseded by D-NNN`.
 | D-274 | The images that test slopinit stay here, and slopctl gets a suite of its own (amends D-269) | project (this file) |
 | D-275 | ZBager signs the base packages for `core`; binaries first, recipes later (amends D-266) | project (this file) |
 | D-277 | Which `slopcc` the recipes of the components ask for (amends D-261) | project (this file) |
+| D-278 | `slopcc` is pinned to a release, and its files here are gone (amends D-236, D-253, D-255) | project (this file) |
 
 ---
 
@@ -394,7 +395,7 @@ one and mark the old one `Superseded by D-NNN`.
   boot the other components. The rules of all of them were in `slopcc/`.
 - **Choice:**
   1. What a suite tests decides where it runs. The full list is in
-     [slopcc/TESTING.md](slopcc/TESTING.md#where-each-suite-runs-after-the-move).
+     [slopcc's TESTING.md](https://github.com/Slopinux/slopcc/blob/main/docs/slopcc/TESTING.md#where-each-suite-runs-after-the-move).
 
      | Group | Tests | Needs | Runs in |
      |---|---|---|---|
@@ -4053,3 +4054,50 @@ one and mark the old one `Superseded by D-NNN`.
     needs its release of D-261 step 3 before that.
   - `spam/recipes/slophello` and `slophello`'s own repository ask for any `slopcc` too: they work with
     every published one, until D-261 step 3 changes them.
+
+## D-278 — `slopcc` is pinned to a release, and its files here are gone (amends D-236, D-253, D-255)
+
+- **Date:** 2026-12-27 · **Status:** the owner approved the step
+  ([DECENTRALIZATION.md](DECENTRALIZATION.md), phase 3C); the details are proposed for review.
+- **Problem:** `slopcc` has its own repository and a release from there, but this repository still built
+  its own copy and ran all of its suites. That was the same code in two places (D-258), and most of the
+  time of `make check`.
+- **Choice:**
+  1. `slopcc-build/slopcc.lock` has one line, the SHA-256 and the https address of the release's
+     `release.tar`, in the form of every `NAME.lock` (D-254). `scripts/slopcc-pin.py` fetches the
+     file with `curl` and checks its sum before anything reads it. It unpacks the packages and the recipe
+     to `build/slopcc-packages/`, and `SLOPB_TOOLS` is the package's `bin` by default.
+  2. The file stays in `build/downloads/`. There is no network access as long as it has the right sum.
+     Every make that needs the compiler compares all unpacked files and modes with their list and stops
+     at a difference. Another line in the lock makes the packages and the slopcc build again.
+  3. A new release of `slopcc` gets here by a change of this one line and a run of the suites in
+     [slopcc-build/TESTING.md](slopcc-build/TESTING.md). An owner puts `release.tar` from CI's artifact on
+     the release page. The tests take the versions from the packages.
+  4. `slophello`'s package and recipe, which `make slopcc-packages` made until now, are made here with
+     the pinned tools (`make slophello-package`).
+  5. All that `moves` in slopcc's `split.toml` named is removed, and its suites with it: groups A and B
+     run in `slopcc`'s repository. `make check` is one job in CI again, because the reason for two (D-236)
+     was the time of slopcc's suites. The stage 2 jobs are gone too: the released tools are stage 2.
+  6. `docs/slopcc/DECISIONS.md` stays as history for the index.
+- **Alternatives:**
+  - The `.slpkg` from the package repository: it has no recipe and not the starting package, which
+    `run-test-slopcc-package` needs.
+  - The archive in Git: 6.7 MB for each release, for good.
+  - A Git submodule and a build of the compiler here: that keeps the time, and tests a compiler that no
+    user has.
+- **Limits:**
+  - The first build with an empty `build/` needs the network and GitHub. A clone without network needs the
+    file in `build/downloads/`; `SLOPCC_DOWNLOADS` names another directory for it.
+  - The pinned package contains `sloplibc` as it was at the release (until D-261 step 4). A recipe here that
+    uses something newer of the C library fails in `recipe-compiler-test` and in the split tests until a
+    release of `slopcc` with it is pinned. D-277 point 5 asks for that release anyway, but now it comes
+    first. The slopcc build itself compiles `sloplibc/` of this tree.
+  - Its SHA-256 says that the file is the one that was tested here, not who made it. The packages in it are
+    not signed.
+  - `slopinux.commit` in `slopcc`'s repository names the commit of this one whose components group B
+    compiles; it has to stay before this change until `settings.mk` there is adapted
+    ([DECENTRALIZATION.md](DECENTRALIZATION.md), phase 3C). There is no
+    `slopcc.commit` here: the lock names a release, not a commit, and `packages/released.txt` has the
+    commit of each.
+  - From 0.2.0 on `slopcc` has no C library in its package (D-261). Then the pin needs `sloplibc`'s package
+    beside it, and `run-test-slopcc-package` another plan: more than one line.

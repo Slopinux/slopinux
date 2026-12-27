@@ -51,7 +51,7 @@ Edit a row only when a component's state changes.
 | slopcrypto | UNIT-TESTED | [slopcrypto](slopcrypto/STATUS.md) |
 | sloptls | UNIT-TESTED | [sloptls](sloptls/STATUS.md) |
 | slopnet | SYSTEM-TESTED | [slopnet](slopnet/STATUS.md) |
-| slopcc | UNIT-TESTED | [its own repository](https://github.com/Slopinux/slopcc/blob/main/docs/slopcc/STATUS.md) |
+| slopcc | UNIT-TESTED | [its own repository](https://github.com/Slopinux/slopcc/blob/main/docs/slopcc/STATUS.md); 0.1.2 is pinned here ([tests](slopcc-build/TESTING.md)) |
 | slopauth | SYSTEM-TESTED | [slopauth](slopauth/STATUS.md) |
 | slopuser | SYSTEM-TESTED | [slopuser](slopuser/STATUS.md) |
 | getty/login | SYSTEM-TESTED | [slopuser](slopuser/STATUS.md) |
@@ -100,13 +100,6 @@ Edit a row only when a component's state changes.
 
 Shared build, test, CI and image issues. Component issues are in the component's file.
 
-- **`make check` takes 83 minutes on the 14l branch (CI, `6857a2b1`, 2026-12-13):**
-  11:28:18 to 12:51:49 UTC (the root job 62 minutes), against 43 minutes on 14i and 14j
-  and 62 on 14k. 14l adds two stage-2 builds, eleven slopcc suites again with `-O1`, a
-  10,000-program fuzz and 236 counted runs under `qemu-x86_64`. Which of these belong in
-  `make check` is for the owners (D-151 choice 13); nothing was moved. The exact
-  instruction counts depend on CI's rolling `qemu-user` (the gain check enforces the
-  thresholds).
 - The Stage 6 criterion 8 UBSan trap builds now exist for every named component and are
   wired into `make check`, `repro-check` and three UBSan QEMU suites (D-056). `passwd`
   still has no independent security review; D-057 records only a self-review.
@@ -202,7 +195,6 @@ Shared build, test, CI and image issues. Component issues are in the component's
     pinned release and `slopcc`'s package without its files
     ([#523](https://github.com/Slopinux/slopinux/issues/523)). `slopcc` 0.1.2 is published in `dev`, so
     the twelve programs that need it (D-277) can be released. `slopcc` is changed only in its own
-    repository; the pinned package that replaces its files here is
-    [phase 3C](DECENTRALIZATION.md#phase-3--tools-for-separate-projects-and-pilots).
+    repository, and `slopcc-build/slopcc.lock` pins its release here (D-278).
 
 Separate track, owner request 2026-12-14: [Rust host](rust-port/STATUS.md#next-tasks).

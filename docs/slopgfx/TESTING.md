@@ -257,7 +257,7 @@ package.
 | `run-test-gfx` | the graphics image: `slopinit`, `sloplog`, `slopbox`, `slopsh`, `slopuser`, the kernel's graphics and input modules |
 | `run-test-live`, `run-test-locked-media` | Slopinux Live |
 | `run-test-vga`, `run-test-vga-shell`, `vga-login-initramfs-test`, `console-image-test` | the images with a text console on `tty1`, which do not contain `slopgfx` |
-| `slopgfx-test-slopcc`, `slopgfx-test-ubsan-slopcc`, the `slopcc` builds and comparisons | `slopcc`; phase 3C of [DECENTRALIZATION.md](../DECENTRALIZATION.md) decides where they run. They also read `tests/slopgfx/login.py` |
+| `slopgfx-test-slopcc`, `slopgfx-test-ubsan-slopcc`, the `slopcc` builds and comparisons | the pinned `slopcc`; they are [`slopcc-build/`](../slopcc-build/TESTING.md)'s. They also read `tests/slopgfx/login.py` |
 
 `scripts/tests/gfx-test.py` reads no file of `slopgfx`. It has its own copy of what it expects:
 window positions and sizes, colours, glyphs and messages. The pictures and scripts that it uses

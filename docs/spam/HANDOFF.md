@@ -530,7 +530,7 @@ The owner has accepted:
 - Rust uses original C sloplibc/slopcrypto, no second runtime; crypto stays in C.
 - TOML subset plus JSON; gzip; Ed25519 package trust independent of transport;
   local directories, then HTTP, then HTTPS. The original compiler is #14,
-  `slopcc`; the owner agreed its scope on 2026-12-06 (D-095, docs/slopcc/README.md).
+  `slopcc`; the owner agreed its scope on 2026-12-06 (D-095, [slopcc's README](https://github.com/Slopinux/slopcc/blob/main/docs/slopcc/README.md)).
 - A native indexed package container with separate per-file gzip streams (D-096).
 - A store plus atomic generations, rather than in-place files and an undo journal.
 - Initially reject owner-unreadable regular files and owner-unreadable/unsearchable

@@ -749,9 +749,11 @@ and shared macros are in `scripts/toolchain.mk`. The top `Makefile` holds the wh
 rules (Stage 6, `make run`) and the build's own tests. It reads every `vars.mk` before any `rules.mk`, because make expands a rule's
 prerequisites when it reads the rule. So a variable that another component's rules use
 belongs in `vars.mk`. A new component is added to `COMPONENTS` in the top `Makefile`.
-`slopcc-build/` is in that list too, but is no component: it holds the rules for the other
-components as compiled by `slopcc`, which stay here when `slopcc/` moves (D-253). The compiler
-they use is the variable `SLOPB_TOOLS`.
+`slopcc-build/` is in that list too, but is no component: it holds the rules for the
+components as compiled by `slopcc` (D-253). `slopcc` has its own repository, and
+`slopcc-build/slopcc.lock` pins its release, which make fetches, checks and unpacks to
+`build/slopcc-packages/` (D-278). `SLOPB_TOOLS` names the compiler's directory, that package's `bin`
+by default.
 
 A component can also be built and tested without this repository (D-238, D-240). `make
 sdk-archive` writes `build/slopinux-sdk-N.tar.gz`. Unpacked as `sdk/` beside the component's
@@ -783,7 +785,7 @@ component's files (D-246). `<component>/repository/` has what only that reposito
 every component's repository gets are in `scripts/component-repository/`. A rule that works in
 both places names a shared script as `$(SCRIPTS)/NAME`: `scripts` here, `sdk` there.
 
-`scripts/release.py` makes a component's release inputs, in this repository for `slopcc` and
+`scripts/release.py` makes a component's release inputs, in this repository for `slophello` and
 in any other from a copy of the file, and tries the release with keys it makes and removes
 (D-241). For a library it writes the source archive that users pin (D-254) and, if
 `settings.mk` lists its files, a package (D-261). The release of a package that is only for tests
@@ -1171,7 +1173,7 @@ docs/        project documentation; docs/<component>/ holds one component's refe
 scripts/     build helpers: environment check, ELF audit, initramfs, QEMU runner
 <component>/vars.mk, rules.mk   the component's part of the build (§8)
 sloplibc/    C library + syscall layer (include/, src/, arch/x86_64/)
-slopcc-build/  rules for the other components as compiled by slopcc (D-253)
+slopcc-build/  rules for the components as compiled by the pinned slopcc (D-253, D-278)
 slopinit/  slopctl/  slopsh/  slopbox/  spam/  slopcrypto/  slopnet/  sloplogd/  sloplog/
 slopinit-selftest/  the image that tests slopinit with the programs of many components (D-274)
 sloptls/     TLS library in Rust: X.509, chain validation, host names (D-115, docs/sloptls/README.md)

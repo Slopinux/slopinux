@@ -1,8 +1,8 @@
 # slopcc decisions
 
-Decisions that apply only to slopcc. Numbers are shared with every other
-decision file; the rules and the index of all decisions are in
-[docs/DECISIONS.md](../DECISIONS.md).
+`slopcc` has [its own repository](https://github.com/Slopinux/slopcc) (D-255, D-278). New decisions
+about it are made there, in its `docs/slopcc/DECISIONS.md`. This file stays because the
+[index](../DECISIONS.md) names its entries; the files that it mentions are in that repository.
 
 ---
 
