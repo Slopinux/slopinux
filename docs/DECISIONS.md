@@ -782,7 +782,7 @@ one and mark the old one `Superseded by D-NNN`.
     library, not in SPAM's sandbox and not with the published `slopcc` package.
   - The new repository's CI does not check the model credit in commits
     (`check-attribution.py`).
-  - `slopfetch-test-slopcc` stays here until 3C decides where it runs.
+  - `slopfetch-test-slopcc` stays here until 3C decides where it runs (it went with the files, D-268).
 
 ## D-245 — One file defines the packages of the base system
 
@@ -3806,7 +3806,8 @@ one and mark the old one `Superseded by D-NNN`.
      package must not have (D-243).
   2. Its only source is `Slopinux/slopfetch`. The files here are removed directly after its first
      release was installed from `dev` and built from its recipe. That release is 0.1.3; `VERSION`
-     is raised there.
+     is raised there. `slopfetch-test-slopcc`, which D-246 kept here, went with them: it cannot run
+     without the source.
   3. After `dev` the same signed files are published in `extra`, not in `core`: when two
      releases were tested, with an update and a rollback, as for every component.
 - **Alternatives:** keep it in Live as something to try there: then the images would wait for its
@@ -3954,6 +3955,7 @@ one and mark the old one `Superseded by D-NNN`.
   4. `sloplogd`'s repository runs two of the three fuzz builds. `journal-fuzz-debug` needs `sloplibc` with
      the debug allocator, which the SDK does not have. It keeps running here. Before step 9 of
      `sloplogd`'s move removes its source here, an SDK must have that library.
+     `sdk-3` has it, so `sloplogd`'s repository runs all three when it pins that SDK.
   5. The documents divide too: `docs/sloplogd/` has what `docs/sloplog/` said about the daemon, with all
      decisions, and `docs/sloplog/` is about the client only.
 - **Alternatives:**

@@ -7,8 +7,8 @@ OUT/include/        sloplibc's public headers
 OUT/slopcrypto/include/  slopcrypto.h, apart from sloplibc's: a component that builds a
                     candidate of sloplibc must not find the SDK's headers of it (D-260)
 OUT/lib/            start.o, libsloplibc.a and libslopcrypto.a, as the ordinary build made them
-OUT/test/           only for test programs: the UBSan builds of both libraries and slopcrypto's
-                    rsa.c with its test-only entry (D-248)
+OUT/test/           only for test programs: the UBSan builds of both libraries, sloplibc with the
+                    debug allocator (D-273) and slopcrypto's rsa.c with its test-only entry (D-248)
 OUT/sloplibc/rust/  the source of the crate `sloplibc`, the Rust interface to that library
 OUT/slopcrypto/rust/  that of the crate `slopcrypto`, for the other one (D-263)
 OUT/source/sloplibc/  what libsloplibc.a and start.o are made from, and the list of the

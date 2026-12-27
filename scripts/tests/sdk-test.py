@@ -41,8 +41,8 @@ SDK_FILES = {
                      "kernel-module.py", "dnsserver.py", "slopcrypto/include/slopcrypto.h",
                      "slopcrypto/rust/lib.rs", "image/base.cpio",
                      "lib/start.o", "lib/libsloplibc.a", "lib/libslopcrypto.a",
-                     "test/libsloplibc-ubsan.a", "test/libslopcrypto-ubsan.a",
-                     "test/rsa-test-entry.o"), 0o644),
+                     "test/libsloplibc-ubsan.a", "test/libsloplibc-debug.a",
+                     "test/libslopcrypto-ubsan.a", "test/rsa-test-entry.o"), 0o644),
 }
 SLOPCC_TOOLS = ("slopcc", "slopas", "slopld", "sloparc", "cc")
 # Component: the components it is built from, and what is compared.
@@ -92,7 +92,7 @@ TESTS = {
     "slopctl": (["tests/slopctl"], ["slopctl-ubsan", "slopctl-at-path", "slopctl-at-path-ubsan"]),
     "sloplogd": (["tests/sloplogd"], ["sloplogd-ubsan", "journal-test", "ratelimit-test",
                                       "ratelimit-test-ubsan", "journal-fuzz",
-                                      "journal-fuzz-ubsan"]),
+                                      "journal-fuzz-ubsan", "journal-fuzz-debug"]),
     "stage6-journal-record": (["tests/stage6-journal-record"], ["stage6-journal-record-at-path"]),
     "stage10-firstboot": (["tests/stage10-firstboot"], ["stage10-firstboot-steps"]),
     "stage10-install": (["tests/stage10-install"], ["stage10-install-steps"]),

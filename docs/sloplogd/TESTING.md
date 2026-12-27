@@ -28,8 +28,8 @@ STATUS.md for a result from before 2026-12-22 mean [STATUS-ARCHIVE.md](../STATUS
   `journal_walk`; it requires every file and at least the same number of valid records in
   all three builds, and fails on a crash, trap or timeout. Report in
   `build/reports/journal-fuzz-*.txt` (D-058).
-  In its own repository only the UBSan-trap and default builds run: the SDK has no `sloplibc` with the
-  debug allocator (D-273).
+  In its own repository all three run too, with an SDK from `sdk-3` on. With a `sloplibc.lock` the debug
+  build is left out, because that library's release has no debug allocator (D-273).
 - In its own repository `make run-tests` boots Slopinux in QEMU and runs `tests/sloplogd/boot.sl`:
   `slopinit` sends what the script prints; it must be in the journal in `/var/log/slop`, also after a
   restart of the daemon and after a torn record, and the journal and the sockets must have their modes.
@@ -47,4 +47,3 @@ UBSan build, so `journal-chain-test-ubsan` and the UBSan images then have the or
 | `run-test-login` and its variants | the account programs, which write to the journal |
 | the Stage 6 and Stage 10 suites | the images |
 | `sloplogd-test-slopcc`, `sloplogd-test-ubsan-slopcc`, `journal-fuzz-slopcc`, `journal-fuzz-ubsan-slopcc`, `journal-chain-test-slopcc`, `journal-chain-test-ubsan-slopcc` | `slopcc` |
-| `journal-fuzz-debug` in `journal-fuzz-run`, until the SDK has the debug allocator | `sloplibc` |
