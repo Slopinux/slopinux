@@ -32,25 +32,25 @@ Edit a row only when a component's state changes.
 | build system | UNIT-TESTED | below |
 | Stage 6 root image | SYSTEM-TESTED | below |
 | ELF audit | UNIT-TESTED | below |
-| sloplibc | UNIT-TESTED | [sloplibc](sloplibc/STATUS.md) |
-| sloplibc Rust interface | SYSTEM-TESTED | [sloplibc](sloplibc/STATUS.md) |
+| sloplibc | UNIT-TESTED | [its own repository](https://github.com/Slopinux/sloplibc/blob/main/docs/sloplibc/STATUS.md) |
+| sloplibc Rust interface | SYSTEM-TESTED | [its own repository](https://github.com/Slopinux/sloplibc/blob/main/docs/sloplibc/STATUS.md) |
 | Native Rust toolchain package | SYSTEM-TESTED | [rust-port](rust-port/STATUS.md) |
 | slophello | SYSTEM-TESTED | below |
 | slopfetch | UNIT-TESTED | [its own repository](https://github.com/Slopinux/slopfetch/blob/main/docs/slopfetch/STATUS.md) |
 | slopmatrix | SYSTEM-TESTED | [its own repository](https://github.com/Slopinux/slopmatrix/blob/main/docs/slopmatrix/STATUS.md) |
 | slopinit | SYSTEM-TESTED | [slopinit](slopinit/STATUS.md) |
 | slopctl | SYSTEM-TESTED | [slopctl](slopctl/STATUS.md) |
-| slopgfx | INTEGRATION-TESTED | [slopgfx](slopgfx/STATUS.md) |
-| sloplogd | SYSTEM-TESTED | [sloplogd](sloplogd/STATUS.md) |
+| slopgfx | INTEGRATION-TESTED | [its own repository](https://github.com/Slopinux/slopgfx/blob/main/docs/slopgfx/STATUS.md) |
+| sloplogd | SYSTEM-TESTED | [its own repository](https://github.com/Slopinux/sloplogd/blob/main/docs/sloplogd/STATUS.md) |
 | sloplog | SYSTEM-TESTED | [sloplog](sloplog/STATUS.md) |
-| slopbox | INTEGRATION-TESTED | [slopbox](slopbox/STATUS.md) |
-| slopsh | SYSTEM-TESTED | [slopsh](slopsh/STATUS.md) |
-| slopsh editor | SYSTEM-TESTED | [slopsh](slopsh/STATUS.md) |
-| slopsh UBSan and lexer/parser suite | UNIT-TESTED | [slopsh](slopsh/STATUS.md) |
+| slopbox | INTEGRATION-TESTED | [its own repository](https://github.com/Slopinux/slopbox/blob/main/docs/slopbox/STATUS.md) |
+| slopsh | SYSTEM-TESTED | [its own repository](https://github.com/Slopinux/slopsh/blob/main/docs/slopsh/STATUS.md) |
+| slopsh editor | SYSTEM-TESTED | [its own repository](https://github.com/Slopinux/slopsh/blob/main/docs/slopsh/STATUS.md) |
+| slopsh UBSan and lexer/parser suite | UNIT-TESTED | [its own repository](https://github.com/Slopinux/slopsh/blob/main/docs/slopsh/STATUS.md) |
 | SPAM | SYSTEM-TESTED | [spam](spam/STATUS.md) |
 | slopcrypto | UNIT-TESTED | [slopcrypto](slopcrypto/STATUS.md) |
-| sloptls | UNIT-TESTED | [sloptls](sloptls/STATUS.md) |
-| slopnet | SYSTEM-TESTED | [slopnet](slopnet/STATUS.md) |
+| sloptls | UNIT-TESTED | [its own repository](https://github.com/Slopinux/sloptls/blob/main/docs/sloptls/STATUS.md) |
+| slopnet | SYSTEM-TESTED | [its own repository](https://github.com/Slopinux/slopnet/blob/main/docs/slopnet/STATUS.md) |
 | slopcc | UNIT-TESTED | [its own repository](https://github.com/Slopinux/slopcc/blob/main/docs/slopcc/STATUS.md) |
 | slopauth | SYSTEM-TESTED | [slopauth](slopauth/STATUS.md) |
 | slopuser | SYSTEM-TESTED | [slopuser](slopuser/STATUS.md) |
@@ -121,6 +121,8 @@ Shared build, test, CI and image issues. Component issues are in the component's
   default and #565 changed the text of `scripts/toolchain.mk`. The change has no effect on programs, and
   with `--sdk 2` the same packages pass. It matters only when the locks of the images are committed.
   Proposed: leave the rule as it is and make every following release with SDK 3; the owners decide.
+  `sloplibc` still pins SDK 2 and changes to SDK 3 together with its recipe. `sloptls` 0.1.0 can stay
+  with SDK 2: its release is only source, and the archive is the same with both.
 - Nobody watches yet for the fixes of Linux 7.4 (7.4.1 and later), which the images are to get.
   The owners still have to decide who does (D-257).
 - The initramfs is uncompressed. The Stage 1/2 test archives contain only `/init`; the
@@ -183,7 +185,7 @@ Shared build, test, CI and image issues. Component issues are in the component's
 
 ## Next tasks (in priority order)
 
-1. Display: [slopgfx](slopgfx/STATUS.md#next-tasks) (owner request 2026-12-10).
+1. Display: [slopgfx](https://github.com/Slopinux/slopgfx/blob/main/docs/slopgfx/STATUS.md#next-tasks) (owner request 2026-12-10).
 2. Stage 8, SPAM: [spam](spam/STATUS.md#next-tasks).
 3. Stage 8 #14, the compiler: [slopcc](https://github.com/Slopinux/slopcc/blob/main/docs/slopcc/STATUS.md#next-tasks).
 4. Allocation-free PID 1 (owner rule, D-121): [slopinit](slopinit/STATUS.md#next-tasks).
