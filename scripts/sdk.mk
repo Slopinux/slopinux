@@ -2,15 +2,16 @@
 # repository to build and boot-test its programs without a copy of it. `make sdk-archive`
 # there writes the SDK; it must be the directory sdk/ beside the component's. A component's
 # own repository includes component.mk, which reads this file and adds the main targets
-# (D-249). The shortest Makefile is, for slopfetch:
+# (D-249). The shortest Makefile is, for slopgfx:
 #
 #   include sdk/sdk.mk
-#   include slopfetch/vars.mk
-#   include slopfetch/rules.mk
-#   $(eval $(call BOOT_TEST,slopfetch,tests/slopfetch/boot.sl,slopfetch))
+#   include slopgfx/vars.mk
+#   include slopgfx/rules.mk
+#   $(eval $(call BOOT_TEST,slopgfx,tests/slopgfx/boot.sl,slopgfx))
 #
-# with the sources in slopfetch/. `make build/.audit-slopfetch` builds build/bin/slopfetch
-# and audits it; `make boot-test-slopfetch` runs the script in QEMU.
+# with the sources in slopgfx/. `make $PWD/build/.audit-slopgfx` builds build/bin/slopgfx and
+# audits it: make knows the files in build/ only by their absolute path. `make boot-test-slopgfx`
+# runs the script in QEMU.
 
 CURDIR := $(abspath .)
 SDK    := sdk
