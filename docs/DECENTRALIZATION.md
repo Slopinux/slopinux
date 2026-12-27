@@ -79,6 +79,7 @@ the one place where the source is changed, also if there is already a copy elsew
 |---|---|---|---|---|---|---|
 | `slophello` | program | `slophello/` | its own repository | nothing | Stage 1 image, the Rust package's test image, SDK, compiler and SPAM tests | has its repository; switches to the SDK (3A) |
 | `slopfetch` | program, only a SPAM package (D-268) | its own repository | its own repository | nothing | no image | moved: 0.1.3 is published in `dev`; no files here any more |
+| `slopmatrix` | program, only a SPAM package | its own repository | its own repository | nothing | no image | made there; 0.1.0 is published in `dev` |
 | `slopbox` | program; its commands are links to it | `slopbox/` | here | nothing | images, SDK | prepared |
 | `slopsh` | program | `slopsh/` | here | nothing | images, SDK | prepared |
 | `slopgfx` | program; `slopui` is a link to it | `slopgfx/` | here | nothing; starts `login-verify` | images | prepared |
@@ -237,8 +238,8 @@ signs, publishes and merges:
    was made from, which is that of its tag and is on `main` of its repository; for
    `slopcc-bootstrap` that is the lowest release of `slopcc` with its version.
    Add one also for each new release, made with the SDK in its own repository, of a package that
-   is in no image (`slopcc`, `slopcc-bootstrap`, `slophello`, `slopfetch`, `sloplibc`,
-   `slopcrypto`). Then
+   is in no image (`slopcc`, `slopcc-bootstrap`, `slophello`, `slopfetch`, `slopmatrix`,
+   `sloplibc`, `slopcrypto`). Then
    check what the packages contain (D-259):
 
    ```sh
@@ -611,7 +612,7 @@ where again only an owner merges, tags, signs and publishes:
    today; whether it was also released is checked in step 5. Each line must name the new release:
 
    ```sh
-   for name in slophello slopfetch slopcc spam slopbox slopsh slopgfx slopnet \
+   for name in slophello slopfetch slopmatrix slopcc spam slopbox slopsh slopgfx slopnet \
            stage10-firstboot stage10-install stage6-journal-record stage6-crash-writer; do
        echo "$name $(curl -fsSL https://raw.githubusercontent.com/Slopinux/$name/main/sdk.lock)"
    done
