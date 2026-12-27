@@ -103,7 +103,10 @@ the file of the component it tests.
   one byte during enqueue, then restores normal sends. `logfwd-test` checks
   both orders with a fast reader too. `journal-chain-test` also sends a single service's >16 KiB burst
   through `supervise_read` (200 lines) and `supervise_close_output` (400 lines)
-  with a live daemon, requiring every line and no loss note. `logfwd-test` also
+  with a live daemon, requiring every line and no loss note. A burst of 900 lines, more than a pipe
+  or the queue holds, must end too, with whole lines in order and a note if some are lost. The
+  bursts come from a file in memory, so a system that gives small pipes changes nothing (#536).
+  `logfwd-test` also
   checks one bounded connection attempt for an offline burst and one retry on an
   explicit flush; `run-test-slopinit` checks that the restarted daemon receives the
   named loss note (`outage=`). The no-logger
@@ -319,8 +322,14 @@ the file of the component it tests.
   or wrong record, repository, tag, commit, version or library, a `slopcc-bootstrap` recorded with
   any commit but that of the lowest `slopcc` release with its version, an SDK that is not
   published, and a release named with `--library` that has no tag, and say so if Git fails for
-  another reason. A package made here needs the tag `NAME-vX.Y.Z` on the recorded commit of `main`
-  (D-267); `--tag`, the check before signing, must refuse the same mistakes.
+  another reason. A `NAME.lock` must be one line with a lowercase SHA-256 and an https address, with
+  spaces or tabs between them: the test gives the same locks, good and bad, to the Makefile of a
+  component's repository, which must accept and refuse the same, also with an SDK that is unpacked
+  already. A package made here needs the tag
+  `NAME-vX.Y.Z` on the recorded commit (D-267). That commit must be in the history of `main` of the
+  repository it is from, here or its own, and so must the release of a library and the SDK: the same
+  tagged commit must be refused before the merge and pass after it, whatever is checked out.
+  `--tag`, the check before signing, must refuse the same mistakes.
 - `make released-records-check` (part of `check`) — every package in a `packages/*.lock` has a
   line in `packages/released.txt` (D-259). It needs no network and passes without a lock. What
   the packages contain is not checked there: somebody has to run `scripts/released_inputs.py`.
@@ -424,7 +433,9 @@ the file of the component it tests.
   one with its own pin must make the program again.
   `spam`'s suite must also fail with an archive that lacks one of the files in `sloptls/testing/`.
   slopcc's release must have the files of `make slopcc-packages`, and its recipe, run with the
-  starting package, must give the `slopcc` package byte for byte (D-255).
+  starting package, must give the `slopcc` package byte for byte (D-255). `SLOPCC_VERSION` in the
+  environment or as an argument of make must not change a file of that release, and packages that
+  were made before with another version must be refused (#552).
   `sloplibc` is built there without the SDK's own `sloplibc` (D-260): when every file of the SDK
   that is or contains it is replaced by a line that no tool accepts, `libc-test`, `libc-test-ubsan`
   and `rust-test` still have the ordinary bytes, and `make analyze` must name all C sources of the

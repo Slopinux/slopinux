@@ -200,7 +200,8 @@ def losses():
 
 def bursts():
     """A burst larger than the 16 KiB share of its service must arrive completely while sloplogd
-    is there: both limits of the queue make one attempt to send before anything is dropped."""
+    is there: both limits of the queue make one attempt to send before anything is dropped.
+    One larger than any pipe and than the whole queue must end too (#536); what is lost is reported."""
     for mode, count in (("supervise-read", 200), ("supervise-close", 400)):
         with journal():
             result = forward(mode)
@@ -213,6 +214,18 @@ def bursts():
                   f"received {len(found)} of {count}")
             notes = [line for line in lines("-u", "slopinit") if "bytes dropped" in line]
             check(f"{mode}: no loss note", not notes, repr(notes))
+    with journal():
+        result = forward("supervise-large")
+        check("supervise-large: forwarder exits 0", result.returncode == 0,
+              result.stderr.decode(errors="replace"))
+        # The note, if there is one, is the last record.
+        wait_until(lambda: len(lines("-u", "svc") or []) == 900 or lines("-u", "slopinit"))
+        found = [line.partition(": ")[2] for line in lines("-u", "svc")]
+        sent = [f"line-{i:03d} " + "x" * 70 for i in range(900)]
+        note = any("bytes dropped" in line and " svc=" in line for line in lines("-u", "slopinit") or [])
+        check("supervise-large: whole lines in their order, and a note if some are lost",
+              found and found == [line for line in sent if line in found] and note == (found != sent),
+              f"received {len(found)} of 900, note {note}")
 
 
 def main():

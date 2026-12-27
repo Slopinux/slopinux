@@ -24,8 +24,12 @@ PINS :=@PINS@
 all:
 
 # NAME.lock is one line, the SHA-256 and the URL of an archive that holds the directory NAME/:
-# sdk.lock for the SDK, any other for the source of a library. make fetches what is not there
-# and then starts again. tar -m: the times in the archive are 0.
+# sdk.lock for the SDK, any other for the source of a library. Spaces or tabs are between the two,
+# and nothing else is in the file: scripts/released_inputs.py in Slopinux/slopinux accepts exactly
+# the same. That is checked first, also if what the file names is here already. make fetches what is
+# not there and then starts again. tar -m: the times in the archive are 0.
+ONE_LINE = [ "$$(grep -ac '' $(1))" = 1 ] && \
+    LC_ALL=C grep -aExq '[0-9a-f]{64}[[:blank:]]+https://[!-~]+' $(1)
 GET = curl --fail --silent --show-error --location --proto '=https' --output "$$file.part" "$$url"; \
     echo "$$sum  $$file.part" | sha256sum --check --strict --quiet; mv "$$file.part" "$$file"
 define FETCH
@@ -42,8 +46,9 @@ endef
 PROTOCOLS := $(basename $(filter %.header,$(PINS)))
 HEADERS   := $(foreach name,$(PROTOCOLS),$(name)/include/$(name).h)
 $(HEADERS):
-	@set -eu; read -r sum url <$(basename $(@F)).header || [ -n "$$url" ]; file=build/$(@F); \
-	mkdir -p build; $(GET); mkdir -p $(@D); mv "$$file" $@
+	@set -eu; read -r sum url <$(basename $(@F)).header || [ -n "$$url" ]; \
+	file=build/$(@F); mkdir -p build; \
+	$(GET); mkdir -p $(@D); mv "$$file" $@
 
 sdk/component.mk: sdk.lock | $(HEADERS)
 	$(call FETCH,run make clean)
@@ -62,6 +67,8 @@ ifneq ($(MAKECMDGOALS),clean)
 $(foreach pin,$(PINS),$(if $(wildcard $(pin)),,$(error $(pin) is missing)))
 $(foreach pin,$(filter-out $(PINS),$(wildcard *.header)),\
     $(error $(pin) is not in PINS in the Makefile))
+$(foreach pin,$(sort $(PINS) $(wildcard *.lock)),$(if $(shell $(call ONE_LINE,$(pin)) && echo yes),,\
+    $(error $(pin) is not one line with a SHA-256 and an https address)))
 $(foreach name,$(UNPACKED),$(if \
     $(shell $(call CONTENTS,$(name)) | cmp -s - $(name)/.unpacked && echo same),,\
     $(error $(name)/ is not what $(name).lock pins: delete it and run make again)))
