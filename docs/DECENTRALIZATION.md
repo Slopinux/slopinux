@@ -80,18 +80,18 @@ the one place where the source is changed, also if there is already a copy elsew
 | `slophello` | program | `slophello/` | its own repository | nothing | Stage 1 image, the Rust package's test image, SDK, compiler and SPAM tests | has its repository; switches to the SDK (3A) |
 | `slopfetch` | program, only a SPAM package (D-268) | its own repository | its own repository | nothing | no image | moved: 0.1.3 is published in `dev`; no files here any more |
 | `slopmatrix` | program, only a SPAM package | its own repository | its own repository | nothing | no image | made there; 0.1.0 is published in `dev` |
-| `slopbox` | program; its commands are links to it | its own repository; a copy in `slopbox/` | its own repository | nothing | images, SDK | moved; its first release there, 0.1.1, is next |
-| `slopsh` | program | its own repository; a copy in `slopsh/` | its own repository | nothing | images, SDK | moved; its first release there, 0.1.1, is next |
-| `slopgfx` | program; `slopui` is a link to it | its own repository; a copy in `slopgfx/` | its own repository | nothing; starts `login-verify` | images | moved; its first release there, 0.1.1, is next. `run-test-gfx` here builds the copy, so before a change of the program is released it has to be run with the files from there |
+| `slopbox` | program; its commands are links to it | its own repository; a copy in `slopbox/` | its own repository | nothing | images, SDK | moved: 0.1.1 is published in `dev` |
+| `slopsh` | program | its own repository; a copy in `slopsh/` | its own repository | nothing | images, SDK | moved: 0.1.1 is published in `dev` |
+| `slopgfx` | program; `slopui` is a link to it | its own repository; a copy in `slopgfx/` | its own repository | nothing; starts `login-verify` | images | moved: 0.1.1 is published in `dev`. `run-test-gfx` here builds the copy, so before a change of the program is released it has to be run with the files from there |
 | `spam` | program | `spam/` | here | nothing; links `sloptls` | images, SDK | prepared |
-| `sloptls` | library (Rust) | its own repository; a copy in `sloptls/` | its own repository | nothing | `spam` | moved as source; its first release, 0.1.0, is next, and `spam` waits for it. Its package follows together with the optional Rust package, because a compiled Rust library works only with the `rustc` that made it (D-266) |
+| `sloptls` | library (Rust) | its own repository; a copy in `sloptls/` | its own repository | nothing | `spam` | moved as source: 0.1.0 is [released](https://github.com/Slopinux/sloptls/releases/tag/v0.1.0), which `spam`'s repository pins. Its package follows together with the optional Rust package, because a compiled Rust library works only with the `rustc` that made it (D-266) |
 | `slopcc` | the compiler: `slopcc`, `slopas`, `slopld`, `sloparc`, `cc` and the library that they share (D-266) | its own repository | its own repository | nothing | recipes, users; `slopcc-build/` here, which pins its release (D-278) | moved: 0.1.2 is published in `dev`; no files here any more; `sloplibc`'s files in its package and the second package `slopcc-bootstrap` are transitional |
 | `sloplibc` | library, `start.o`, headers, Rust interface | its own repository; a copy in `sloplibc/` | its own repository | nothing | every program, SDK, `slopcc`'s package | moved (D-260); before its first release, 0.1.0, the package needs a recipe with which `slopcc` compiles it (D-266, items 8 and 9): today `make release` there takes GCC's. [D-261](DECISIONS.md) has the order in which `slopcc` starts to use its package ([#523](https://github.com/Slopinux/slopinux/issues/523)) |
 | `slopcrypto` | library, header, Rust interface | `slopcrypto/` | here | nothing | `sloptls`, `spam`, the account programs, SDK | prepared (D-263) |
-| `slopnet` | program | its own repository; a copy in `slopnet/` | its own repository | nothing | images, SDK | moved; its first release there, 0.1.1, is next |
+| `slopnet` | program | its own repository; a copy in `slopnet/` | its own repository | nothing | images, SDK | moved: 0.1.1 is published in `dev` |
 | `slopinit` | program | `slopinit/` | here | nothing but two headers: its own `slopinit/include/slopinit.h`, which `slopctl` uses, and `sloplogd.h`, which its repository pins (D-272) | images, SDK | prepared (D-274) |
 | `slopctl` | program | `slopctl/` | here | `slopinit`: `slopinit.h`, which its repository pins (D-272) | images, SDK | prepared (D-274) |
-| `sloplogd` | program | its own repository; a copy in `sloplogd/` | its own repository | nothing but its own header `sloplogd/include/sloplogd.h`, which `slopinit`, `sloplog`, the account programs and `stage6-journal-record` use | images, SDK | moved (D-273); its first release there, 0.1.1, is next. Programs here use the copy of the header |
+| `sloplogd` | program | its own repository; a copy in `sloplogd/` | its own repository | nothing but its own header `sloplogd/include/sloplogd.h`, which `slopinit`, `sloplog`, the account programs and `stage6-journal-record` use | images, SDK | moved (D-273): 0.1.1 is published in `dev`. Programs here use the copy of the header |
 | `sloplog` | program | `sloplog/` | here | `sloplogd`: `sloplogd.h`, which its repository pins (D-272) | images | prepared (D-273) |
 | `slopuser` | the five account programs `getty`, `login`, `login-verify`, `passwd` and `slopuser`, and the library `slopauth` that they share: checking passwords and changing accounts (D-270, D-271) | `slopuser/`, `slopauth/` | here | `sloplogd`: `sloplogd.h` | images; `slopgfx` starts `login-verify` | not prepared |
 | `stage10-firstboot` | program, `/init` of a fresh disk | `stage10-firstboot/` | here | nothing; starts `slopuser` and `passwd` | disk | prepared (D-264) |
@@ -112,8 +112,8 @@ gets its repository when it becomes a package.
 1. **The SDK, then the seven prepared components.** `slopfetch` was the first, as the pilot. Its
    recipe builds with `slopcc` 0.1.1. The twelve recipes that D-277 names, of programs here and in the
    items below, ask for 0.1.2, which is in `dev` since 2026-12-27. Their two releases and the images
-   follow [the steps below](#moving-a-component). Of the seven, only `spam` has not moved: it pins the
-   first release of `sloptls`.
+   follow [the steps below](#moving-a-component). Of the seven, only `spam` has not moved. It pins the
+   first release of `sloptls`, 0.1.0, which exists since 2026-12-27.
 2. **`sloplibc`, then `slopcrypto`.** After that the SDK is made from their pinned releases, not
    from files here. The work can be prepared side by side with item 1. `sloplibc` has moved,
    `slopcrypto` is prepared, and neither needs a release of the other for a changed function of `slopcrypto` (D-263).
@@ -122,14 +122,14 @@ gets its repository when it becomes a package.
    those that use its header. `sloplogd` and `slopinit` have a header each for their protocol
    (D-266, D-269), and `slop_write_all`, which they all use, is in `sloplibc`. Each has a directory
    and a package of its own already (D-271). Another repository pins the header at a release (D-272).
-   `sloplogd` has moved; the other three are prepared and wait for its first release, or for that of
-   `slopinit`. Each has a suite of its own; the test of the journal's programs together and
+   `sloplogd` has moved, and 0.1.1 is released. So `sloplog` and `slopinit` can move, and `slopctl` after the
+   first release of `slopinit`. Each has a suite of its own; the test of the journal's programs together and
    the images that test `slopinit` stay here (D-273, D-274).
 5. **`slopuser`.** The five account programs and their library `slopauth` move together, as one
    package (D-271). They check passwords, so the move needs a review of its own.
 6. **`stage10-firstboot` and `stage10-install`, then `stage6-journal-record` and
    `stage6-crash-writer`.** None of the four has to wait for item 5. `stage6-journal-record` pins
-   `sloplogd.h`, so it needs the first release of `sloplogd` from its own repository (D-272); the other
+   `sloplogd.h`, from the release 0.1.1 of `sloplogd` on (D-272); the other
    three wait for nothing in item 4. All four are prepared.
 7. **`slopcc-bootstrap`** is dropped when SPAM lets a recipe build with the published binary of its
    own package (D-266, proposed). The five programs of the compiler are not split.

@@ -15,7 +15,7 @@ spam install slophello
 
 ## Contents of `dev`
 
-Checked with a `spam` client on 2026-12-27 (targets version 9). `extra` and `community` are
+Checked with a `spam` client on 2026-12-27 (targets version 10). `extra` and `community` are
 empty.
 
 | Package | Archive SHA-256 | Publisher key |
@@ -26,8 +26,13 @@ empty.
 | `slopcc` 0.1.1, the first with `cc` | `2bcd47c6bdab241df30f297fa2e6825feceddeee3c5eafe61a1b857a41899e5d` | `3a9dc2f8…` |
 | `slopcc` 0.1.2, also as a recipe | `2e21d25085d675a0edbf16e39b9c2f609762bfedd2afc3dd930f9b5814627c27` | `3a9dc2f8…` |
 | `slopcc-bootstrap` 0.1.0 | `39cec91f583079ee5c35ee57115ea21b18bdcf2ef4c51db305f4a5742e0fd475` | `3a9dc2f8…` |
+| `slopbox` 0.1.1, also as a recipe | `e9312032001bf26c49b349cbe4d8917c212d36957d0cf949360567b4484cac39` | `3a9dc2f8…` |
 | `slopfetch` 0.1.3, also as a recipe | `82ee67956b99f52606e8a8d56d1797ee6a6ab54cd1afd85d88831d2115576902` | `3a9dc2f8…` |
+| `slopgfx` 0.1.1, also as a recipe | `54946871ec45c8027b32ae46f28e27ccc253f5d78c6f6911f05a9e5b460a4130` | `3a9dc2f8…` |
+| `sloplogd` 0.1.1, also as a recipe | `4de4021751158856924b83ada6765325f6f36887f485e47fc38d8fa331c6fc56` | `3a9dc2f8…` |
 | `slopmatrix` 0.1.0, also as a recipe | `67c70cd5866b98ff1c7c03c533b633683df45b35adb4c309a5b04a91cf86b57d` | `3a9dc2f8…` |
+| `slopnet` 0.1.1, also as a recipe | `8c4dff241e4d26f474fb812e64b7491d05e3926b9595e09adfced684c937f62f` | `3a9dc2f8…` |
+| `slopsh` 0.1.1, also as a recipe | `30378849ca615a72522a8c8d52a1ebbdb49533df6ea4a748d7700daef29f3f42` | `3a9dc2f8…` |
 
 `slopfetch` is the first program released from a repository of its own that was made with the
 SDK: the tag `v0.1.3` in [Slopinux/slopfetch](https://github.com/Slopinux/slopfetch). On the day of
@@ -42,6 +47,13 @@ names ask for it; those of `slopfetch`, `slophello` and `slopmatrix` build with 
 its release, 2026-12-27, an ordinary user in QEMU upgraded 0.1.1 to it, went back, and built it from its
 recipe: the five tools, the library and `start.o` had the bytes of the published package. With it the
 recipes of `sloplogd` 0.1.1 and `slopmatrix` built too.
+
+`slopbox`, `slopgfx`, `sloplogd`, `slopnet` and `slopsh` 0.1.1 are the first releases of these programs from
+their own repositories, each the tag `v0.1.1` there. Version 0.1.0 of each is in `core`, made here. On the
+day of the release, 2026-12-27, an ordinary user in QEMU installed and verified all five, built them from
+their recipes with `slopcc` 0.1.2, and ran them in both builds, except for `sloplogd`: that is a service of
+root, and its own repository's boot test runs it. A user who has both channels gets the version of the one
+that was added first (D-091), so 0.1.1 in `dev` is no update for 0.1.0 from `core`.
 
 `slopcc-bootstrap` is only for building `slopcc`, whose recipe names it. It has the same files, so SPAM
 refuses to install both in one profile. A program built with `cc`:
