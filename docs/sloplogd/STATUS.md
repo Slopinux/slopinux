@@ -42,8 +42,8 @@ Only verified facts, current state only: replace outdated text, do not add a log
 
 ## Next tasks
 
-1. Move to its own repository ([the steps](../DECENTRALIZATION.md#moving-a-component), D-273). The
-   files are ready; the first release there is 0.1.1. `sloplog` and `stage6-journal-record` wait for
-   that release, because they pin the header (D-272). It needs `sdk-3`, which an owner has to publish:
-   with it `journal-fuzz-debug` runs there too (D-273). The repository exists and is empty.
+1. Move to its own repository ([the steps](../DECENTRALIZATION.md#moving-a-component), D-273).
+   The files are in the [pull request](https://github.com/Slopinux/sloplogd/pull/1) there, which builds
+   with `sdk-3`. The first release there is 0.1.1. `sloplog` and `stage6-journal-record` wait for it,
+   because they pin the header (D-272).
 2. Stage 7: kernel log capture and priorities.
