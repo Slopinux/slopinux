@@ -443,7 +443,9 @@ the file of the component it tests.
   differ with a changed one, and fail for a header that only the SDK has, for a `sloplibc/` without
   its lock, without the lock when the SDK is spoiled as above, and when `build/` was made with the
   other one of the two libraries. `slopas` is built with such a lock too, from exactly the files of
-  its archive, and so is a release of `sloptls`.
+  its archive, and so is a release of `sloptls`. `sloplogd` makes all three fuzz builds with the
+  SDK's `sloplibc`; with such a lock and an empty `build/` it must leave out the one that needs the
+  debug allocator, and the other two must link only that library (D-273).
   `slopcrypto` gets the same tests (D-263): its three test programs have the ordinary bytes although
   the SDK's own `slopcrypto` is spoiled, and `sloptls-trace` with a `slopcrypto.lock` must link that
   library and RSA test entry, differ with a changed source, and fail for a declaration that only the

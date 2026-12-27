@@ -27,7 +27,8 @@ recipe's result must be the package itself (D-255).
 sloplibc must be built and tested without the SDK's own sloplibc: its test programs have the same
 bytes when everything in the SDK that is or contains it is spoiled. slopbox and slopcc with a
 sloplibc.lock must link that sloplibc, and may not find the SDK's headers (D-260). The same holds
-for slopcrypto, with sloptls as the component that has a slopcrypto.lock (D-263).
+for slopcrypto, with sloptls as the component that has a slopcrypto.lock (D-263). With a
+sloplibc.lock sloplogd leaves out the fuzz build that needs the debug allocator (D-273).
 
 What is the same for every component is tested with FULL only: all of `make check`, a made-up
 history with merges and renames, one with the same change on two branches, a repository that is
@@ -800,10 +801,10 @@ def candidate(out, archive, change=None):
         os.chown(path.parent, 65534, 0)
 
 
-def links_candidate(out, program):
+def links_candidate(out, program, library="libsloplibc.a"):
     """The linker map of program names the library built from sloplibc/, not the SDK's."""
     linked = re.findall(r"^LOAD (.+)$", (out / f"build/bin/{program}.map").read_text(), re.M)
-    check(f"{out}/build/lib/libsloplibc.a" in linked
+    check(f"{out}/build/lib/{library}" in linked
           and not any("/build/sdk/" in name for name in linked), f"{program} links {linked}")
 
 
@@ -1182,6 +1183,26 @@ def test_library(work):
         check(status == 0 and (out / name / "library.mk").exists(), output)
 
 
+def test_journal_fuzz(work):
+    """sloplogd's fuzz builds: test_use made all three with the SDK's sloplibc. With a sloplibc.lock and
+    nothing built yet it is the two whose library that sloplibc can build, and they link only that."""
+    out = work / "repository"
+
+    def built():
+        return {path.name for path in (out / "build/bin").glob("journal-fuzz*") if not path.suffix}
+
+    check(built() == {"journal-fuzz", "journal-fuzz-debug", "journal-fuzz-ubsan"},
+          f"the fuzz builds with the SDK's sloplibc are {built()}")
+    shutil.rmtree(out / "build")
+    candidate(out, source_archive("sloplogd", "sloplibc"))
+    status, output = make(out, "-j2", "-Otarget", "journal-fuzz-run")
+    check(status == 0 and "cases, builds: journal-fuzz-ubsan journal-fuzz);" in output
+          and built() == {"journal-fuzz", "journal-fuzz-ubsan"},
+          f"the fuzz builds with a sloplibc.lock are {built()}: {output}")
+    links_candidate(out, "journal-fuzz")
+    links_candidate(out, "journal-fuzz-ubsan", "libsloplibc-ubsan.a")
+
+
 def test_header(work, component):
     """A header is refused if it is not exactly what its pin names, and a candidate that lies there
     with its pin is used."""
@@ -1526,6 +1547,8 @@ def main():
         test_slopcc_copy(work)
     if component == "sloptls":
         test_library_release(work)
+    if component == "sloplogd":
+        test_journal_fuzz(work)
     if component in ALONE:
         test_alone(work, component)
     if component == "sloplibc":
