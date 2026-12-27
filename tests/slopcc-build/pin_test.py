@@ -11,7 +11,8 @@ writes down each call. make runs with a lock, a download directory and a BUILD o
   - a wrong SHA-256, a truncated or failed download, a damaged file from an earlier download, a
     lock that is not one https line and any change of what was unpacked must be noticed. After the
     cause is gone the next make must work;
-  - so must a release whose lists do not name exactly its files.
+  - so must a release whose lists do not name exactly its files, one with a link, a device or two
+    entries of one name, and a host without curl.
 Last, slopcc-build/slopcc.lock must have the form that released_inputs.py accepts.
 
 Environment: BUILD, MAKE.
@@ -59,15 +60,26 @@ def sha(content):
     return hashlib.sha256(content).hexdigest()
 
 
-def archive(files):
-    """A release.tar of {name: (mode, bytes)}, as slopcc's CI makes it."""
+def archive(files, *more):
+    """A release.tar of {name: (mode, bytes)}, as slopcc's CI makes it, and the entries `more`."""
     data = io.BytesIO()
     with tarfile.open(fileobj=data, mode="w") as tar:
         for name, (mode, content) in sorted(files.items()):
             info = tarfile.TarInfo(f"release/{name}")
             info.mode, info.size = mode, len(content)
             tar.addfile(info, io.BytesIO(content))
+        for info in more:
+            tar.addfile(info, io.BytesIO(b"\0" * info.size))
     return data.getvalue()
+
+
+def entry(kind, name, **fields):
+    """An entry of another kind for an archive."""
+    info = tarfile.TarInfo(f"release/{name}")
+    info.type = kind
+    for field, value in fields.items():
+        setattr(info, field, value)
+    return info
 
 
 def with_sums(files):
@@ -90,9 +102,9 @@ def pin(name, content, digest=None):
     PIN.write_text(f"{digest or sha(content)} {SITE}/{name}\n")
 
 
-def run(target=None):
+def run(target=None, path=None):
     """(status, output, how often curl ran) of a make of the target, or without one of the program
-    that make runs, which is quicker."""
+    that make runs, which is quicker. `path` replaces the PATH."""
     CALLS.write_text("")
     env = {name: value for name, value in os.environ.items()
            if name not in ("MAKEFLAGS", "MFLAGS", "MAKELEVEL", "MAKEOVERRIDES")
@@ -102,7 +114,8 @@ def run(target=None):
                    sys.executable, "-B", "scripts/slopcc-pin.py", PIN, DOWNLOADS, OUT]
     result = subprocess.run(
         command, cwd=ROOT, text=True, errors="replace", stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-        env={**env, "PATH": f"{WORK}/bin:{os.environ['PATH']}", "SLOPCC_DOWNLOADS": str(DOWNLOADS)})
+        env={**env, "PATH": str(path or f"{WORK}/bin:{os.environ['PATH']}"),
+             "SLOPCC_DOWNLOADS": str(DOWNLOADS)})
     return result.returncode, result.stdout, len(CALLS.read_text().splitlines())
 
 
@@ -249,6 +262,22 @@ def main():
         pin(f"small-{number}.tar", archive(broken))
         refused(message, what, 1)
         check(not (WORK / "x").exists() and not (OWN / "x").exists(), f"{what}: it was written")
+    program = "slopcc/tree/payload/bin/slopcc"
+    for number, (what, extra) in enumerate((
+            ("a symbolic link", entry(tarfile.SYMTYPE, "slopcc/tree/link", linkname="/etc/passwd")),
+            ("a hard link", entry(tarfile.LNKTYPE, "slopcc/tree/link", linkname=f"release/{program}")),
+            ("a device", entry(tarfile.CHRTYPE, "slopcc/tree/null", devmajor=1, devminor=3)),
+            ("a pipe", entry(tarfile.FIFOTYPE, "slopcc/tree/pipe")),
+            ("a second entry of one name", entry(tarfile.REGTYPE, program, size=2)))):
+        pin(f"kind-{number}.tar", archive(small, extra))
+        refused(f"the release has the entry {extra.name}", what, 1)
+        check(not (OUT / "packages/slopcc/link").is_symlink(), f"{what}: it was written")
+    pin("no-curl.tar", archive(small))
+    (WORK / "bin/curl").rename(WORK / "bin/not-curl")
+    status, output, _ = run(path=WORK / "bin")
+    check(status != 0 and "cannot run curl" in output and "Traceback" not in output
+          and not list(DOWNLOADS.glob("*.part")), f"a host without curl: {output}")
+    (WORK / "bin/not-curl").rename(WORK / "bin/curl")
     pin("small.tar", archive(small))
     good(small, "a small release", 1)
     print(f"slopcc-pin-test: PASS ({checks} checks)")

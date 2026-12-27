@@ -53,9 +53,12 @@ def fetch(digest, url, downloads):
     descriptor, part = tempfile.mkstemp(prefix=f"{kept.name}.", suffix=".part", dir=downloads)
     os.close(descriptor)
     try:
-        status = subprocess.run(["curl", "--fail", "--silent", "--show-error", "--location",
-                                 "--retry", "3", "--proto", "=https", "--output", part, url],
-                                check=False).returncode
+        try:
+            status = subprocess.run(["curl", "--fail", "--silent", "--show-error", "--location",
+                                     "--retry", "3", "--proto", "=https", "--output", part, url],
+                                    check=False).returncode
+        except OSError as error:
+            refuse(f"cannot run curl, which fetches {url}: {error.strerror}")
         if status:
             refuse(f"curl failed with status {status}: {url}")
         content = Path(part).read_bytes()
