@@ -1,6 +1,6 @@
 # Rules of the slopcc build (vars.mk), read by the top Makefile after every vars.mk.
 
-.PHONY: slopcc-pinned-test slopsh-spam-path-test slopsh-left-out-test slopcc-libc-stage2 slopcc-libc \
+.PHONY: slopcc-pin-test slopcc-pinned-test slopsh-spam-path-test slopsh-left-out-test slopcc-libc-stage2 slopcc-libc \
     slopcc-libc-test slopcc-libc-compare slopcc-build-check-test slopcc-libc-compare-test \
     slopcc-libc-repro slopcc-libc-initramfs run-test-libc-slopcc \
     run-test-libc-slopcc-debug slopcc-components slopcc-components-test \
@@ -24,7 +24,7 @@
     slopgfx-test-ubsan-slopcc slopsh-fuzz-ubsan-slopcc userdb-fuzz-ubsan-slopcc \
     config-fuzz-ubsan-slopcc slopcc-package-initramfs run-test-slopcc-package recipe-compiler-test
 
-CHECK_TARGETS += slopcc-pinned-test recipe-compiler-test slopsh-spam-path-test \
+CHECK_TARGETS += slopcc-pin-test slopcc-pinned-test recipe-compiler-test slopsh-spam-path-test \
     slopsh-left-out-test slopcc-libc slopcc-libc-test \
     slopcc-libc-compare slopcc-build-check-test slopcc-libc-compare-test slopcc-libc-repro \
     slopcc-libc-stage2
@@ -175,6 +175,28 @@ $(SLOPB_STAMP): $(SLOPB_TOOLS_READY) $(SLOPB_TOOLS_RECORD) \
 	    SLOPB_LIBC_TEST_OBJS="$(SLOPB_LIBC_TEST_OBJS)" \
 	    SLOPB_LIBC_TEST_DEBUG_OBJS="$(SLOPB_LIBC_TEST_DEBUG_OBJS)" $(SLOPB_COMPONENT_VARS)
 
+# Every make that uses the pinned slopcc compares it with the lock, but writes it, and so makes
+# what depends on it again, only when the lock has changed.
+.PHONY: slopcc-pin
+$(SLOPCC_PINNED)/SHA256SUMS: slopcc-pin
+	@$(PYTHON) -B scripts/slopcc-pin.py $(SLOPCC_LOCK) "$(SLOPCC_DOWNLOADS)" $(SLOPCC_PINNED)
+
+# Compiled and linked as the recipe does it, and audited before it is packaged.
+$(SLOPHELLO_PACKAGE)/build/release/SHA256SUMS: $(SLOPCC_PINNED)/SHA256SUMS slophello/slophello.c \
+        LICENSE $(wildcard spam/recipes/slophello/*) scripts/release.py $(ELF_AUDIT)
+	@rm -rf $(SLOPHELLO_PACKAGE)
+	@mkdir -p $(SLOPHELLO_PACKAGE)
+	@cp LICENSE slophello/slophello.c $(SLOPHELLO_PACKAGE)
+	@slopcc=$(SLOPCC_PINNED)/packages/slopcc/payload && cd $(SLOPHELLO_PACKAGE) && \
+	    $$slopcc/bin/slopcc -c -I$$slopcc/include -o slophello.o slophello.c && \
+	    $$slopcc/bin/slopld -static -Map=slophello.map -o slophello $$PWD/slophello.o \
+	        $$slopcc/lib/start.o $$slopcc/lib/libsloplibc.a
+	@$(BUILD_STEP) $(LOGS)/audit-slophello-package.log $(PYTHON) $(ELF_AUDIT) \
+	    --map $(SLOPHELLO_PACKAGE)/slophello.map $(SLOPHELLO_PACKAGE)/slophello
+	@cd $(SLOPHELLO_PACKAGE) && $(PYTHON) $(CURDIR)/scripts/release.py prepare \
+	    $(CURDIR)/spam/recipes/slophello $(SLOPHELLO_PACKAGE_VERSION) build/release \
+	    --sources LICENSE slophello.c --programs bin/slophello=slophello
+
 # Every make that uses SLOPB looks at the tools, but writes the record, and so makes SLOPB
 # again, only when they have changed.
 .PHONY: slopb-tools
@@ -246,6 +268,11 @@ slopcc-libc-compare-test: $(SLOPB_TOOLS_READY)
 	    [ ! -d tests/slopcc ] || cmp tests/slopcc/$$name.py tests/slopcc-build/$$name.py || exit 1; \
 	done
 	@BUILD="$(BUILD)" SLOPCC_TOOLS="$${SLOPCC_TOOLS:-$(SLOPB_TOOLS)}" CC="$(CC)" AR="$(AR)" $(PYTHON) tests/slopcc-build/libc_compare_test.py
+
+# slopcc.lock and what is made from it, with a curl that has no network (D-278).
+slopcc-pin-test: $(SLOPCC_PINNED)/SHA256SUMS
+	@BUILD="$(BUILD)" PINNED="$(notdir $(SLOPCC_PINNED))" MAKE="$(MAKE_COMMAND)" \
+	    $(PYTHON) -B tests/slopcc-build/pin_test.py
 
 # The slopcc build made with the tools of the slopcc package instead of this tree's, and
 # with missing and wrong ones (D-253).
