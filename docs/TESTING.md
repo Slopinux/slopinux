@@ -233,6 +233,12 @@ the file of the component it tests.
   link, such as `build/link/sub`, it is deleted, but no mode there is changed first. `make clean`
   of the components' repositories, which always removes `build/`, is tried with the links and with
   `find` too. `make -n` must not run this test.
+  With `BUILD=build/link/../x` a rule must write to `build/x`, not beside the directory that the link
+  leads to (#538). If `build/test`, `build/slop-run/test` or something directly in one of them is a
+  link, make must refuse to run a rule and change nothing there (#539); `make clean` must still
+  remove the link. Other directories in `build/`, such as `build/archive (old)/test`, may have any
+  name: the shell must not read it as part of a command, and a link in there must be found too. If
+  `find` fails, make must stop, unless the directory is gone by then.
 - `make run-tests-order-test` (part of `make check`; Stage 8 #14j) — reads the
   `run-tests` prerequisites from make's database and requires `.WAIT` between the last
   default suite and the first slopcc suite. No slopcc suite may precede a

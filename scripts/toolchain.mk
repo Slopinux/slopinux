@@ -43,7 +43,28 @@ BUILD_ABS := $(abspath $(BUILD))
 ifeq ($(filter $(CURDIR)/build $(CURDIR)/build/%,$(BUILD_ABS)),)
 $(error BUILD must be $(CURDIR)/build or a subdirectory, got '$(BUILD)')
 endif
-BUILD   := $(BUILD_ABS)
+# The recipes must use the path that was checked, also if BUILD is on the command line: abspath
+# shortens build/link/../x as text, but the system follows the link first and then goes up.
+override BUILD := $(BUILD_ABS)
+# The tests delete and write fixed directories in $(BUILD)/test, and those of what slopcc built in
+# $(BUILD)/slop-run/test and the like. A link there would lead them to somebody else's files.
+# `make clean` removes the link itself. The shell looks for the directories, so that their names, which
+# may be anything, are never part of the command. One that is not there, or that another make deletes
+# meanwhile, has no link; if find fails twice for one that is there, that is an error.
+ifneq ($(filter-out clean,$(or $(MAKECMDGOALS),all)),)
+FIND_LINK := find "$$dir" -ignore_readdir_race -maxdepth 1 -type l -print -quit
+TEST_LINK := $(shell for dir in "$(BUILD)/test" "$(BUILD)"/*/test; do \
+    [ -e "$$dir" ] || [ -L "$$dir" ] || continue; \
+    link=$$($(FIND_LINK) 2>/dev/null || [ ! -e "$$dir" ] || $(FIND_LINK)) || exit 1; \
+    [ -z "$$link" ] || { printf '%s\n' "$$link"; break; }; \
+    done)
+ifneq ($(.SHELLSTATUS),0)
+$(error cannot look for symbolic links in the test directories below $(BUILD): see the message above)
+endif
+ifneq ($(TEST_LINK),)
+$(error $(TEST_LINK) is a symbolic link, and the tests would delete files where it leads: remove it)
+endif
+endif
 OBJ     := $(BUILD)/obj
 BIN     := $(BUILD)/bin
 LIBDIR  := $(BUILD)/lib
