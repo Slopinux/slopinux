@@ -16,6 +16,8 @@ SCRIPTS    := scripts
 BUILD_STEP := $(CURDIR)/scripts/build-step.sh
 ELF_AUDIT  := scripts/elf-audit.py
 SLOPLIBC_INCLUDE := sloplibc/include
+# Only a component's own repository can link another sloplibc than its SDK's (sdk.mk).
+SLOPLIBC_CANDIDATE :=
 SLOPCRYPTO_INCLUDE := slopcrypto/include
 INCLUDES   := -I$(SLOPLIBC_INCLUDE) -Isloplibc/arch/x86_64 -Islopinit -Isloplogd
 include scripts/toolchain.mk
