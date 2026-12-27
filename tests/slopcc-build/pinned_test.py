@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""The slopcc build with a compiler that this tree did not build (make slopcc-pinned-test,
-D-253): the way slopcc-build/ will use the slopcc package when slopcc/ has moved.
+"""The slopcc build with SLOPB_TOOLS, the directory of another slopcc than the pinned one (make
+slopcc-pinned-test, D-253, D-278), as one tries a candidate.
 
-The tools are those of the slopcc package's tree (make slopcc-packages), copied to a
-directory of their own. In an empty BUILD, make gets only SLOPB_TOOLS and
+The tools are copies of those in the pinned package. In an empty BUILD, make gets only
+SLOPB_TOOLS and
   1. makes the whole slopcc build, runs a host suite on it and makes an image. The build and
-     the image must be byte for byte those of the ordinary slopcc build, and no slopcc may
-     have been built;
+     the image must be byte for byte those of the ordinary slopcc build, and the pinned package
+     may not have been unpacked;
   2. must do nothing when it runs again, and make the build again when a tool has changed,
      even if the file's time is older;
   3. must fail when a tool is missing, is another program, or compiles wrongly.
@@ -77,9 +77,7 @@ def main():
                             stderr=subprocess.STDOUT, check=False)
     expect("the same build as the ordinary one", result.returncode == 0, result.stdout)
     expect("the same image", image.read_bytes() == IMAGE.read_bytes())
-    built = [str(p) for p in (OWN / "bin/slopcc", OWN / "obj/slopcc", OWN / ".audit-slopcc")
-             if p.exists()]
-    expect(f"no slopcc built here, not {built}", not built)
+    expect("no use of the pinned package", not (OWN / "slopcc-packages").exists())
 
     before = STAMP.stat().st_mtime_ns
     status, output = make("slopcc-libc")

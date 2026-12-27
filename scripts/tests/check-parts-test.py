@@ -1,11 +1,9 @@
 #!/usr/bin/env python3
 """Check that CI leaves no suite of `make check` and no boot medium out (D-236, D-244).
 
-CI runs `make check-rest` and `make check-slopcc-opt` instead of `make check`. From make's
-database: together the two have exactly the prerequisites of check, none twice; neither
-half starts a suite of the other through a prerequisite; and the suites that need a quiet
-machine keep their place after .WAIT, without a split test, which builds, beside them. From
-.github/workflows/ci.yml: each half has a job as the ordinary user and one as root. `make
+From make's database: the suites that need a quiet machine are in `make check` after a .WAIT,
+without a split test, which builds, beside them, and none is there twice. From
+.github/workflows/ci.yml: `make check` has a job as the ordinary user and one as root. `make
 run-tests-media` runs every suite that boots a medium through UEFI and has a job as the
 ordinary user, which requires KVM. The Makefiles may not use a variable before it is defined:
 a target added to a list that way is nothing, and is silently never made (#495). The test then
@@ -21,8 +19,9 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-REST, OPT, MEDIA = "check-rest", "check-slopcc-opt", "run-tests-media"
-JOBS = ((REST, "slop"), (REST, "root"), (OPT, "slop"), (OPT, "root"), (MEDIA, "slop"))
+CHECK, MEDIA = "check", "run-tests-media"
+JOBS = ((CHECK, "slop"), (CHECK, "root"), (MEDIA, "slop"))
+QUIET = {"slopsh-test", "slopsh-test-ubsan", "split-test-slopsh", "spam-http-run", "spam-https-run"}
 MEDIA_SUITES = {"run-test-stage10", "run-test-live", "run-test-locked-media"}
 # Variables that only the user sets.
 OPTIONAL = ("ALLOW_UNPINNED_SLOPBOOT",)
@@ -54,43 +53,23 @@ def database(make, *options):
     return rules, undefined
 
 
-def closure(name, rules):
-    seen, todo = set(), [name]
-    while todo:
-        for p in rules.get(todo.pop(), []):
-            if p not in seen:
-                seen.add(p)
-                todo.append(p)
-    return seen
-
-
 def last(prereqs):
     """The part from the first .WAIT on."""
     return prereqs[prereqs.index(".WAIT"):] if ".WAIT" in prereqs else []
 
 
 def check(rules, workflow):
-    whole, rest, opt = (rules.get(n, []) for n in ("check", REST, OPT))
+    suites = rules.get(CHECK, [])
     problems = []
-    if len(whole) < 100 or not opt:
-        problems.append(f"only {len(whole)} suites in check and {len(opt)} in {OPT}")
-    suites = {p for p in whole if p != ".WAIT"}
-    parts = [p for p in rest + opt if p != ".WAIT"]
-    for p in sorted(suites - set(parts)):
-        problems.append(f"{p} is in check but in neither half")
-    for p in sorted(set(parts) - suites):
-        problems.append(f"{p} is in a half but not in check")
-    for p in sorted({p for p in parts if parts.count(p) > 1}):
-        problems.append(f"{p} is in the halves more than once")
-    for half, other in ((REST, opt), (OPT, rest)):
-        # `all` only builds; both jobs build it first.
-        for p in sorted(closure(half, rules) & set(other) - {".WAIT", "all"}):
-            problems.append(f"{half} also starts {p}, a suite of the other half")
-    if not last(whole) or last(whole) != last(rest):
-        problems.append(f"{REST} does not end with the suites check runs after .WAIT")
-    for group in " ".join(last(rest)).split(".WAIT"):
+    if len(suites) < 100:
+        problems.append(f"only {len(suites)} suites in {CHECK}")
+    for p in sorted({p for p in suites if p != ".WAIT" and suites.count(p) > 1}):
+        problems.append(f"{p} is in {CHECK} more than once")
+    for p in sorted(QUIET - set(last(suites))):
+        problems.append(f"{CHECK} does not run {p} after .WAIT")
+    for group in " ".join(last(suites)).split(".WAIT"):
         if "split-test-" in group and len(group.split()) > 1:
-            problems.append(f"in {REST} these run at the same time: {group.strip()}")
+            problems.append(f"in {CHECK} these run at the same time: {group.strip()}")
     if not MEDIA_SUITES <= set(rules.get(MEDIA, [])):
         problems.append(f"{MEDIA} does not run {' and '.join(sorted(MEDIA_SUITES))}")
     for part in ACCEL:
@@ -103,17 +82,15 @@ def check(rules, workflow):
 
 
 def self_test(rules, workflow):
-    rest, opt = rules[REST], rules[OPT]
+    suites = rules[CHECK]
     broken = {
-        "a suite left out": {REST: rest[1:]},
-        "a suite in both halves": {REST: opt[:1] + rest},
-        "a suite check does not have": {OPT: opt + ["new-test"]},
-        "a suite started by the other half": {rest[0]: rules.get(rest[0], []) + opt[:1]},
-        "a missing .WAIT": {REST: [p for p in rest if p != ".WAIT"]},
+        "a suite twice": {CHECK: suites[:1] + suites},
+        "no suites": {CHECK: last(suites)},
+        "a suite that needs a quiet machine left out":
+            {CHECK: [p for p in suites if p != "slopsh-test"]},
+        "a missing .WAIT": {CHECK: [p for p in suites if p != ".WAIT"]},
         "a split test beside the suites that need a quiet machine":
-            {name: re.sub(r"\.WAIT (split-test-)", r"\1", " ".join(rules[name])).split()
-             for name in ("check", REST)},
-        "a new suite in check only": {"check": ["new-test"] + rules["check"]},
+            {CHECK: re.sub(r"\.WAIT (split-test-)", r"\1", " ".join(suites)).split()},
         "no Live boot": {MEDIA: ["run-test-stage10", "run-test-locked-media"]},
         "no installer boot": {MEDIA: ["run-test-live", "run-test-locked-media"]},
         "no media from locks": {MEDIA: ["run-test-stage10", "run-test-live"]},
@@ -145,8 +122,8 @@ def main():
         print("check-parts-test: FAIL: " + p)
     if problems:
         return 1
-    print("check-parts-test: PASS (%d suites in %s, %d in %s)"
-          % (sum(p != ".WAIT" for p in rules[REST]), REST, len(rules[OPT]), OPT))
+    print("check-parts-test: PASS (%d suites in %s)"
+          % (sum(p != ".WAIT" for p in rules[CHECK]), CHECK))
     return 0
 
 

@@ -7,9 +7,8 @@ directory and of the SDK, and nothing else. Its production programs are built th
 and rules.mk and must pass the ELF audit and equal the ordinary build's, byte for byte.
 No command and no source or header read may name a file of this repository outside that
 directory, and no production build the test part of the SDK. The test programs in TESTS are
-then built in the same way, after the component's directory in tests/ is added (D-248), and
-slopcc's second stage from the source of sloplibc in the SDK. At last the test adds hidden
-dependencies and must notice each.
+then built in the same way, after the component's directory in tests/ is added (D-248). At last
+the test adds hidden dependencies and must notice each.
 
 spam links the library sloptls, which will have its own repository too, so its directory
 gets a copy of sloptls/ as well.
@@ -44,7 +43,6 @@ SDK_FILES = {
                      "test/libsloplibc-ubsan.a", "test/libsloplibc-debug.a",
                      "test/libslopcrypto-ubsan.a", "test/rsa-test-entry.o"), 0o644),
 }
-SLOPCC_TOOLS = ("slopcc", "slopas", "slopld", "sloparc", "cc")
 # Component: the components it is built from, and what is compared.
 COMPONENTS = {
     "slophello": (["slophello"], ["bin/slophello"]),
@@ -54,7 +52,6 @@ COMPONENTS = {
     "slopsh": (["slopsh"], ["bin/slopsh"]),
     "slopnet": (["slopnet"], ["bin/slopnet"]),
     "slopgfx": (["slopgfx"], ["bin/slopgfx"]),
-    "slopcc": (["slopcc"], [f"bin/{t}" for t in SLOPCC_TOOLS]),
     "slopcrypto": (["slopcrypto"], ["lib/libslopcrypto.a", "lib/libslopcrypto-ubsan.a",
                                     "lib/libslopcrypto.rlib"]),
     "sloptls": (["sloptls"], ["lib/libsloptls.rlib"]),
@@ -78,10 +75,6 @@ TESTS = {
                                   "slopsh-fault-test"]),
     "slopnet": (["tests/slopnet"], ["slopnet-parser-test"]),
     "slopgfx": (["tests/slopgfx"], ["slopgfx-ubsan", "slopgfx-test-ubsan", "slopgfx-test"]),
-    "slopcc": (["tests/slopcc"], ["slopcc-ubsan", "slopas-ubsan", "slopld-ubsan",
-                                  "sloparc-ubsan", "cc-ubsan", "slopcc-pp-fuzz",
-                                  "slopcc-parse-fuzz", "slopcc-sema-fuzz", "slopas-fuzz",
-                                  "slopld-fuzz"]),
     "slopcrypto": (["tests/slopcrypto"], ["slopcrypto-test", "slopcrypto-test-ubsan",
                                           "slopcrypto-rust-test"]),
     "sloptls": (["tests/sloptls"], ["sloptls-test-ubsan", "sloptls-trace-ubsan",
@@ -189,24 +182,6 @@ def component(name, sources, results, tests=((), ()), change=None):
             shutil.copytree(ROOT / path, directory / path)
         problems = build(directory, [f"bin/{program}" for program in tests[1]])[1]
     return problems
-
-
-def self_build(directory):
-    """slopcc compiled by itself with all of sloplibc (stage 2, D-152) in the directory in
-    which component() has built it; the problems found."""
-    shutil.copytree(directory / "sdk/source/sloplibc", directory / "sloplibc")
-    (directory / "scripts").mkdir()
-    shutil.copy(ROOT / "scripts/slopcc-stage2.mk", directory / "scripts")
-    (directory / "Makefile").write_text("""include sdk/sdk.mk
-include sloplibc/objects.mk slopcc/vars.mk slopcc/rules.mk
-""")
-    tree = "slop-stage2-O0"
-    status, output = make(directory, "-j2", f"{directory}/build/{tree}/.built")
-    if status != 0:
-        return [output]
-    return [f"{tree}/bin/{tool} differs from the ordinary build's" for tool in SLOPCC_TOOLS
-            if (directory / "build" / tree / "bin" / tool).read_bytes()
-            != (BUILD / tree / "bin" / tool).read_bytes()]
 
 
 def check_archive():
@@ -324,16 +299,12 @@ def main():
     for name, (sources, results) in COMPONENTS.items():
         tests = TESTS.get(name, ((), ()))
         problems = component(name, sources, results, tests)
-        if name == "slopcc" and not problems:
-            problems = self_build(WORK / name)
         report(name, problems)
         if not problems:
             print(f"sdk-test: {name}: {', '.join(results)} identical to the ordinary build's, "
                   f"from {' + '.join(sources)} and the SDK")
             if tests[1]:
                 print(f"sdk-test: {name}: {', '.join(tests[1])} too, with {' + '.join(tests[0])}")
-            if name == "slopcc":
-                print("sdk-test: slopcc: stage 2 too, with the source of sloplibc in the SDK")
     for header in ("sloplibc/arch/x86_64/slop_syscall.h", "slopinit/logfwd.h",
                    "slopnet/netlink.h"):
         if not (ROOT / header).is_file():

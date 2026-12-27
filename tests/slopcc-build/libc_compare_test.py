@@ -6,14 +6,14 @@ Each case makes a small pair of builds in the layout tests/slopcc-build/libc_com
 (BUILD/obj, lib, bin from GCC, binutils' as and ar, and GNU ld through gcc; BUILD/slop
 from slopcc, slopas, sloparc and slopld): four objects (m1.c, m2.c, netdb.c, main.c: copies of
 tests/slopcc-build/libccompare/NAME.c.in, kept as .c.in because `make analyze` and
-`slopcc-diff` take every *.c in the tree as a project source), the two archives of m1.o and m2.o, the two programs. "good"
+`slopcc-diff` in slopcc's repository take every *.c in the tree as a project source), the two archives of m1.o and m2.o, the two programs. "good"
 must pass. Every other case puts one difference into the slopcc build (a MUT_ macro for
 slopcc, a changed archive, a changed link) or leaves out a GCC file, and the comparison
 must fail it and say why (the messages of the case); a case that a disabled check would
 let through therefore fails this test.
 
-Environment: BUILD (where bin/slopcc and the other tools are), CC (the host compiler,
-also the linker driver), AR, AS.
+Environment: BUILD, SLOPCC_TOOLS (the directory of slopcc, slopas, slopld and sloparc), CC (the host
+compiler, also the linker driver), AR, AS.
 """
 
 import concurrent.futures
@@ -26,9 +26,7 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
 BUILD = os.path.abspath(os.environ.get("BUILD", os.path.join(ROOT, "build")))
-# The slopcc, slopas, slopld and sloparc under test: build/bin's, or stage 2's with
-# SLOPCC_TOOLS (14m, make slopcc-stage2-suites); their UBSan builds stay build/bin's.
-TOOLS_DIR = os.environ.get("SLOPCC_TOOLS") or os.path.join(BUILD, "bin")
+TOOLS_DIR = os.environ["SLOPCC_TOOLS"]
 CC = os.environ.get("CC", "gcc")
 AR = os.environ.get("AR", "ar")
 WORK = os.path.join(BUILD, "test", "slopcc", "libc-compare-test")

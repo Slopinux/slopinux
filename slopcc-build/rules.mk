@@ -1,6 +1,6 @@
 # Rules of the slopcc build (vars.mk), read by the top Makefile after every vars.mk.
 
-.PHONY: slopcc-pin-test slopcc-pinned-test slopsh-spam-path-test slopsh-left-out-test slopcc-libc-stage2 slopcc-libc \
+.PHONY: slopcc-pin-test slopcc-pinned-test slopsh-spam-path-test slopsh-left-out-test slopcc-libc \
     slopcc-libc-test slopcc-libc-compare slopcc-build-check-test slopcc-libc-compare-test \
     slopcc-libc-repro slopcc-libc-initramfs run-test-libc-slopcc \
     run-test-libc-slopcc-debug slopcc-components slopcc-components-test \
@@ -26,8 +26,7 @@
 
 CHECK_TARGETS += slopcc-pin-test slopcc-pinned-test recipe-compiler-test slopsh-spam-path-test \
     slopsh-left-out-test slopcc-libc slopcc-libc-test \
-    slopcc-libc-compare slopcc-build-check-test slopcc-libc-compare-test slopcc-libc-repro \
-    slopcc-libc-stage2
+    slopcc-libc-compare slopcc-build-check-test slopcc-libc-compare-test slopcc-libc-repro
 SLOPCC_QEMU_SUITES += run-test-libc-slopcc run-test-libc-slopcc-debug run-test-slopcc \
     run-test-slopinit-slopcc run-test-login-slopcc run-test-slopnet-slopcc \
     run-test-stage6-system-slopcc run-test-libc-ubsan-slopcc \
@@ -177,17 +176,20 @@ $(SLOPB_STAMP): $(SLOPB_TOOLS_READY) $(SLOPB_TOOLS_RECORD) \
 
 # Every make that uses the pinned slopcc compares it with the lock, but writes it, and so makes
 # what depends on it again, only when the lock has changed.
-.PHONY: slopcc-pin
-$(SLOPCC_PINNED)/SHA256SUMS: slopcc-pin
-	@$(PYTHON) -B scripts/slopcc-pin.py $(SLOPCC_LOCK) "$(SLOPCC_DOWNLOADS)" $(SLOPCC_PINNED)
+.PHONY: slopcc-pin slopcc-packages slophello-package
+slopcc-packages: $(SLOPCC_PACKAGES)/SHA256SUMS
+$(SLOPCC_PACKAGES)/SHA256SUMS: slopcc-pin
+	@$(PYTHON) -B scripts/slopcc-pin.py $(SLOPCC_LOCK) "$(SLOPCC_DOWNLOADS)" $(SLOPCC_PACKAGES)
 
-# Compiled and linked as the recipe does it, and audited before it is packaged.
-$(SLOPHELLO_PACKAGE)/build/release/SHA256SUMS: $(SLOPCC_PINNED)/SHA256SUMS slophello/slophello.c \
+# slophello's package and recipe. It is compiled and linked as the recipe does it, and audited
+# before it is packaged.
+slophello-package: $(SLOPHELLO_PACKAGE)/build/release/SHA256SUMS
+$(SLOPHELLO_PACKAGE)/build/release/SHA256SUMS: $(SLOPCC_PACKAGES)/SHA256SUMS slophello/slophello.c \
         LICENSE $(wildcard spam/recipes/slophello/*) scripts/release.py $(ELF_AUDIT)
 	@rm -rf $(SLOPHELLO_PACKAGE)
 	@mkdir -p $(SLOPHELLO_PACKAGE)
 	@cp LICENSE slophello/slophello.c $(SLOPHELLO_PACKAGE)
-	@slopcc=$(SLOPCC_PINNED)/packages/slopcc/payload && cd $(SLOPHELLO_PACKAGE) && \
+	@slopcc=$(SLOPCC_PACKAGES)/packages/slopcc/payload && cd $(SLOPHELLO_PACKAGE) && \
 	    $$slopcc/bin/slopcc -c -I$$slopcc/include -o slophello.o slophello.c && \
 	    $$slopcc/bin/slopld -static -Map=slophello.map -o slophello $$PWD/slophello.o \
 	        $$slopcc/lib/start.o $$slopcc/lib/libsloplibc.a
@@ -206,8 +208,8 @@ $(SLOPB_TOOLS_RECORD): $(SLOPB_TOOLS_READY) slopb-tools
 	    { [ "$$sums" = "$$(cat $@ 2>/dev/null)" ] || echo "$$sums" >$@; }
 
 # The ELF audit of the two programs, outside the restricted build (it compiles nothing).
-# A static pattern rule over the stamps, not a pattern rule: slopcc-diff and
-# slopld-diff take every `.audit-*` target of `make -pq` as a stamp to build. The account
+# A static pattern rule over the stamps, not a pattern rule: slopcc-diff and slopld-diff in
+# slopcc's repository take every `.audit-*` target of `make -pq` as a stamp to build. The account
 # tools' stamps have the rule below (14j), so they are left out here.
 $(filter-out $(SLOPB_ACCOUNT_AUDITS),$(SLOPB_AUDITS)): $(BUILD)/.audit-slopb$(SLOPB_OPT)-%: \
         $(SLOPB_STAMP) $(ELF_AUDIT)
@@ -255,33 +257,28 @@ slopcc-libc-compare: $(SLOPB_AUDITS) $(SLOPLIBC_START) $(SLOPLIBC_LIB) $(SLOPLIB
 	@BUILD="$(BUILD)" SLOPB="$(SLOPB)" $(PYTHON) tests/slopcc-build/libc_compare.py
 
 # The build check against small builds that try to get other tools' code in (14i).
-# SLOPCC_TOOLS in the environment names stage 2's tools (slopcc/rules.mk).
 slopcc-build-check-test: $(SLOPB_TOOLS_READY)
-	@BUILD="$(BUILD)" SLOPCC_TOOLS="$${SLOPCC_TOOLS:-$(SLOPB_TOOLS)}" CC="$(CC)" $(PYTHON) tests/slopcc-build/slopcc_build_check_test.py
+	@BUILD="$(BUILD)" SLOPCC_TOOLS="$(SLOPB_TOOLS)" CC="$(CC)" $(PYTHON) tests/slopcc-build/slopcc_build_check_test.py
 	@BUILD="$(BUILD)" PYTHON="$(PYTHON)" $(PYTHON) tests/slopcc-build/slopcc_libc_target_test.py
 
 # The comparison against pairs of small builds that differ in one property each (14i).
-# The modules that read ELF files are copies of slopcc's (D-255): the same as long as both are
-# here.
+# The modules that read ELF files are copies of slopcc's (D-255).
 slopcc-libc-compare-test: $(SLOPB_TOOLS_READY)
-	@for name in as_elf elfread linkmap; do \
-	    [ ! -d tests/slopcc ] || cmp tests/slopcc/$$name.py tests/slopcc-build/$$name.py || exit 1; \
-	done
-	@BUILD="$(BUILD)" SLOPCC_TOOLS="$${SLOPCC_TOOLS:-$(SLOPB_TOOLS)}" CC="$(CC)" AR="$(AR)" $(PYTHON) tests/slopcc-build/libc_compare_test.py
+	@BUILD="$(BUILD)" SLOPCC_TOOLS="$(SLOPB_TOOLS)" CC="$(CC)" AR="$(AR)" $(PYTHON) tests/slopcc-build/libc_compare_test.py
 
 # slopcc.lock and what is made from it, with a curl that has no network (D-278).
-slopcc-pin-test: $(SLOPCC_PINNED)/SHA256SUMS
-	@BUILD="$(BUILD)" PINNED="$(notdir $(SLOPCC_PINNED))" MAKE="$(MAKE_COMMAND)" \
+slopcc-pin-test: $(SLOPCC_PACKAGES)/SHA256SUMS
+	@BUILD="$(BUILD)" PINNED="$(notdir $(SLOPCC_PACKAGES))" MAKE="$(MAKE_COMMAND)" \
 	    $(PYTHON) -B tests/slopcc-build/pin_test.py
 
-# The slopcc build made with the tools of the slopcc package instead of this tree's, and
-# with missing and wrong ones (D-253).
+# The slopcc build made with tools in another directory than the pinned package's, and with
+# missing and wrong ones (D-253).
 slopcc-pinned-test: $(SLOPB_AUDITS) $(SLOPCC_INITRAMFS) $(SLOPCC_PACKAGES)/SHA256SUMS
 	@$(SLOPB_VERIFY)
 	@BUILD="$(BUILD)" IMAGE="$(SLOPCC_INITRAMFS)" MAKE="$(MAKE_COMMAND)" \
 	    $(PYTHON) -B tests/slopcc-build/pinned_test.py
 
-# The components' recipes with the slopcc package that is made here, and with older ones (D-277).
+# The components' recipes with the pinned slopcc package, and with older ones (D-277).
 recipe-compiler-test: $(SLOPCC_PACKAGES)/SHA256SUMS $(SLOPSH_AUDIT) $(BUILD)/.audit-spam \
         $(BUILD)/.audit-spam-build-fixture
 	@BUILD="$(BUILD)" MAKE="$(MAKE_COMMAND)" ARCHIVE="$(SDK_ARCHIVE)" \
@@ -311,7 +308,8 @@ $(SLOPCC_LIBC_TEST_DEBUG_INITRAMFS): $(SLOPB_AUDITS) scripts/make-initramfs.sh s
 
 # The whole chain inside Slopinux: the starting package in a test repository, spam build
 # makes slopcc from source, slopcc is published there, and a second recipe builds slophello
-# with it, which is installed and run; both results byte for byte those of slopcc-packages.
+# with it, which is installed and run; both results byte for byte those of the pinned package
+# and of slophello's package made here.
 # Deadline: D-081's rule over the slowest measured TCG run (TESTING.md): 4 x 98 s -> 420 s.
 SLOPCC_PACKAGE_INITRAMFS := $(BUILD)/slopcc-package-initramfs.cpio
 
@@ -336,6 +334,7 @@ $(SLOPLIBC_PACKAGE)/slophello: $(LIBDIR)/start.o $(SLOPLIBC_LIB) $(SLOPCC_PACKAG
 	    $$tools/slopld -static -o $@ $@.o $$tree/lib/start.o $$tree/lib/libsloplibc.a
 
 $(SLOPCC_PACKAGE_INITRAMFS): $(SLOPCC_PACKAGES)/SHA256SUMS $(SLOPLIBC_PACKAGE)/slophello \
+        $(SLOPHELLO_PACKAGE)/build/release/SHA256SUMS \
         $(BUILD)/.audit-spam-build-selftest \
         $(BUILD)/.audit-spam $(SLOPSH_AUDIT) $(SLOPBOX_AUDIT) scripts/make-spam-build-initramfs.py \
         scripts/mkcpio.py
@@ -346,17 +345,6 @@ run-test-slopcc-package: $(SLOPCC_PACKAGE_INITRAMFS)
 	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" PYTHON="$(PYTHON)" INITRAMFS="$(SLOPCC_PACKAGE_INITRAMFS)" \
 	    TIMEOUT="$(call qemu_timeout,420)" LABEL="QEMU boot (slopcc package)" \
 	    BANNER="slopcc-package-selftest: PASS (" scripts/run-qemu.sh test
-
-# 14m: "stage 2 passes every slopcc test" (D-152, README §19). The slopcc build of 14i to
-# 14k made again by stage 2's tools (-O0) in its own tree SLOPB2, with the same SLOPB_OPT,
-# which must equal SLOPB (build/slop) byte for byte: so every suite that runs on build/slop (slopcc-libc-test,
-# slopcc-libc-compare, slopcc-libc-repro, the QEMU boots) has run on what stage 2 makes.
-SLOPB2 := $(abspath $(BUILD))/slop$(SLOPB_OPT)-by-stage2
-slopcc-libc-stage2: $(SLOPB_STAMP) slopcc-selfhost slopcc-stage-ir
-	@$(MAKE) --no-print-directory SLOPB=$(SLOPB2) SLOPB_OPT=$(SLOPB_OPT) SLOPB_TOOLS=$(SLOPCC2)-O0/bin \
-	    $(SLOPB2)/.built
-	@$(PYTHON) scripts/slopcc-build.py compare $(SLOPB) $(SLOPB2) \
-	    --b-tools $(SLOPCC2)-O0/bin --name slopcc-libc-stage2
 
 # 14j (D-149, README §17): each component's host suite, unchanged, on the slopcc build:
 # BUILD is build/slop-run, whose bin/, lib/ and obj/ link to build/slop (the slop-built

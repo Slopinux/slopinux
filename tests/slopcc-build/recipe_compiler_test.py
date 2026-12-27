@@ -2,9 +2,9 @@
 """The recipes that take the C library from slopcc's package get one that has what they use (D-277).
 
 Every NAME/repository/recipe that names /deps/slopcc is prepared by release.py from the files here.
-In a local repository that has only the slopcc of before this tree's, 0.1.0 and 0.1.1, `spam build`
-must refuse each before anything is fetched or run. With the package of `make slopcc-packages` beside
-them, and a 0.2.0 without the library as D-261 plans it, SPAM must take that package, and the
+In a local repository that has only the slopcc of before that, 0.1.0 and 0.1.1, `spam build` must
+refuse each before anything is fetched or run. With the package that slopcc-build/slopcc.lock pins
+beside them, and a 0.2.0 without the library as D-261 plans it, SPAM must take that package, and the
 recipe must build with the files that SPAM unpacked. The build command is spam-build-fixture, SPAM
 with a stand-in for the sandbox that runs no script; slopsh runs the script then, as in split-test.py.
 The packages 0.1.0, 0.1.1 and 0.2.0 are made here and have only a text in them.
@@ -155,7 +155,7 @@ def main():
                   and not (before / "cache").exists(),
                   f"{name} is not refused with slopcc {' and '.join(OLD)}: {output}")
             output, shown = build(recipe, after)
-            check(shown == [store], f"{name} does not get this tree's slopcc: {output}")
+            check(shown == [store], f"{name} does not get the pinned slopcc: {output}")
             compiler = store
         (WORK / name / "recipe/deps").mkdir(parents=True)
         (WORK / name / "recipe/deps/slopcc").symlink_to(compiler)

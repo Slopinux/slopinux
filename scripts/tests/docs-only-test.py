@@ -37,7 +37,7 @@ def names():
     for path in ("docs/STATUS.md", "docs/spam/LIVE-REPO.md", "README.md", "AGENTS.md",
                  "slophello/README.md"):
         expect(path, d.docs_only([path]), True)
-    for path in ("Makefile", "LICENSE", "slopcc/rules.mk", ".github/workflows/ci.yml",
+    for path in ("Makefile", "LICENSE", "slopcc-build/slopcc.lock", ".github/workflows/ci.yml",
                  "scripts/docs-only.py", "docs/tool.py", "docs/x.md.sh", "docs/.md/run.sh",
                  "tests/spam/data/README", "tests/spam/data/README.md", "config/slop/a/README.md",
                  "slopsh/notes.md", "docs/a.md\nMakefile", "docsx/a/b.md", "docs/.md", ""):

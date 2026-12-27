@@ -32,10 +32,9 @@ package if
     the history of the main branch there, or a NAME.lock at COMMIT does not name the wanted
     release of the library or, like that of sloptls for spam, is missing
   - it was made in slopinux itself, and COMMIT is not what the tag NAME-vVERSION there names or
-    is not in the history of the main branch, or packages/base.toml (for slopcc,
-    scripts/make-slopcc-packages.py) at COMMIT does not have this version of it, or for spam
-    sloptls/ is not that of the wanted release, or of the main branch as long as there is no
-    release
+    is not in the history of the main branch, or packages/base.toml at COMMIT does not have this
+    version of it, or for spam sloptls/ is not that of the wanted release, or of the main branch as
+    long as there is no release
   - a NAME.lock at COMMIT is not one line that the Makefile of a component's repository accepts, or
     two packages have another SHA-256 for the same URL
   - sloplibc/, scripts/toolchain.mk or, if it links it, slopcrypto/ are not those of the wanted
@@ -80,8 +79,6 @@ BOOTSTRAP = "slopcc-bootstrap"
 IN_SDK = ("sloplibc", "slopcrypto")
 TOOLCHAIN = "scripts/toolchain.mk"
 BASE = "packages/base.toml"
-# The one package made here that is not in BASE, and where its version is.
-SLOPCC_PACKAGES = "scripts/make-slopcc-packages.py"
 # The library locks that a package made in its own repository must have, besides sdk.lock.
 LIBRARIES_OF = {"spam": ("sloptls",)}
 # These do not link slopcrypto. Any other package is compared, also one that is new.
@@ -320,16 +317,6 @@ def tag_problems(repository, tag, commit, sources):
         f"{tagged or 'missing'}"]
 
 
-def version_here(name, commit, sources):
-    """(the file with the version of a package made here, the version in it or None)"""
-    if name == "slopcc":
-        text = sources.show(commit, SLOPCC_PACKAGES) or ""
-        match = re.search(r'^VERSIONS = \{"slopcc": "([^"]*)"', text, re.M)
-        return SLOPCC_PACKAGES, match and match[1]
-    packages = tomllib.loads(sources.show(commit, BASE) or "")
-    return BASE, packages.get(name, {}).get("version")
-
-
 def own_problems(name, version, commit, wanted, sources):
     """Those of a package made from Slopinux/slopinux, where the libraries lie beside it."""
     if sources.fetch(HERE, commit) != commit:
@@ -338,9 +325,9 @@ def own_problems(name, version, commit, wanted, sources):
     if found:
         return found
     found += sources.off_main(HERE, commit)
-    path, there = version_here(name, commit, sources)
-    if there != version:
-        found.append(f"{path} of {HERE} does not have this version at {commit}")
+    packages = tomllib.loads(sources.show(commit, BASE) or "")
+    if packages.get(name, {}).get("version") != version:
+        found.append(f"{BASE} of {HERE} does not have this version at {commit}")
     found += [f"{path} is not that of sdk-{wanted.sdk}"
               for path in wanted.others(commit, parts(name))]
     if name == "spam":  # sloptls is not in the SDK

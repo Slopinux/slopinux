@@ -11,16 +11,16 @@ each of them. For most cases the test also checks that the attempt really ran (i
 is there), so that a case cannot pass only because its command broke.
 
 The fixtures are kept as NAME.c.in and s.S.in, never NAME.c: `make analyze` and
-`slopcc-diff` take every *.c in the tree as a project source. The driver checks that the
+`slopcc-diff` in slopcc's repository take every *.c in the tree as a project source. The driver checks that the
 build's sources lie in its own source tree (the directory above its scripts/), so each
 case runs in a tree of its own below build/: byte-identical copies of
 scripts/slopcc-build.py and scripts/slopcc-record.sh, the case makefiles, and the
 fixtures under their .c and .S names, with the case's build directory in the tree's
 build/. The driver run is that copy, so a change to scripts/slopcc-build.py is tested.
 
-Environment: BUILD (where bin/slopcc and the other tools are), CC (the host compiler
-that makes the foreign object and assembly of a.c the cases put into the build, and
-links the foreign program), AR (binutils' ar, for the foreign archive).
+Environment: BUILD, SLOPCC_TOOLS (the directory of slopcc, slopas, slopld and sloparc), CC (the
+host compiler that makes the foreign object and assembly of a.c the cases put into the build,
+and links the foreign program), AR (binutils' ar, for the foreign archive).
 """
 
 import os
@@ -31,9 +31,7 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
 BUILD = os.path.abspath(os.environ.get("BUILD", os.path.join(ROOT, "build")))
-# The slopcc, slopas, slopld and sloparc under test: build/bin's, or stage 2's with
-# SLOPCC_TOOLS (14m, make slopcc-stage2-suites); their UBSan builds stay build/bin's.
-TOOLS_DIR = os.environ.get("SLOPCC_TOOLS") or os.path.join(BUILD, "bin")
+TOOLS_DIR = os.environ["SLOPCC_TOOLS"]
 CC = os.environ.get("CC", "gcc")
 AR = os.environ.get("AR", "ar")
 WORK = os.path.join(BUILD, "test", "slopcc", "buildcheck")
