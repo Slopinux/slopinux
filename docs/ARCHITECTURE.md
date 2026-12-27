@@ -956,7 +956,8 @@ network drivers are requested (D-100).
   The recipes always use the shortened absolute path that was checked, and make knows a file there
   as a target only by that path (#538). Tests delete fixed
   directories in `test/` there, so make also refuses to run if `test/`, or something directly in it,
-  is a symbolic link (#539). All of `build/` may be one, for example to another disk.
+  is a symbolic link (#539), or if it cannot find that out. All of `build/` may be one, for example
+  to another disk, and the other directories in it may have any name.
 - Reproducibility is implemented: `-ffile-prefix-map`, no `__DATE__`/`__TIME__`, sorted
   inputs, and `scripts/mkcpio.py` writing sorted newc entries with fixed inode order,
   mtimes from `SOURCE_DATE_EPOCH` (0) and uid/gid 0 unless `--owner` sets an entry's

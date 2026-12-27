@@ -17,7 +17,8 @@ a directory that is reached through a link keeps its mode, however BUILD is writ
 
 With a link and `..` in BUILD the recipes must write where make has checked (#538). Tests delete
 fixed directories below build/test, so make must refuse it if it, or something directly in it, is a
-link (#539). `make clean` still works then, and removes only the link.
+link (#539). `make clean` still works then, and removes only the link. The other directories in build/
+may have any name, and if make cannot look for links it must stop.
 
 Usage: checkout-path-test.py MAKE
 """
@@ -58,8 +59,11 @@ PROBE = ("--eval=probe: ; mkdir -p $(BUILD)/test/mkcpio && touch $(BUILD)/test/m
 TEST_LINKS = [("build/test", "build", True), ("build/test/mkcpio", "build", True),
               ("build/sub/test", "build/sub", True), ("build/sub/test", "build/sub/", True),
               ("build/slop-run/test", "build", True), ("build/slop-run/test/slopbox", "build", True),
+              ("build/archive (old)/test", "build", True), ("build/it's/test/slopbox", "build", True),
               ("build/test/other", "build", True), ("build/test/other/link", "build", False),
               ("build/other", "build", False), ("build", "build", False)]
+# Directories in build/ that hold a directory test. The shell must never read their names.
+ODD_NAMES = ["archive (old)", "it's", 'a"b', "$(touch new)", "`touch new`", "a;touch new", "-delete", "*"]
 failures = 0
 
 
@@ -257,6 +261,44 @@ def try_test_links(make):
               f"status {result.returncode}: {result.stdout[-300:]}")
 
 
+def try_odd_names(make):
+    """Directories with such names and without a link: make must work, and say what it says without
+    them. That is not nothing, because the copy has only the make files."""
+    before, _, tree = run(make, "odd-names", "slopinux", arguments=("-s", *PROBE))
+    keep = {Path(name) / "test/mkcpio/keep" for name in ODD_NAMES}
+    for file in keep:
+        (tree / "build" / file).parent.mkdir(parents=True)
+        (tree / "build" / file).write_text("data\n")
+    result = call(make, tree, "-s", *PROBE)
+    check("odd names in build/: make works and says nothing about them",
+          (result.returncode, result.stdout) == (0, before.stdout),
+          f"status {result.returncode}: {result.stdout[-300:]}")
+    check("odd names in build/: only the new file is written",
+          files(tree / "build") == {Path("test/mkcpio/new"), *keep} and not (tree / "new").exists())
+
+
+def try_scan(make):
+    """Stand-ins for find: one that fails, and one whose directory another make deletes meanwhile."""
+    for name, command, refused in (("fails", 'echo "find: Permission denied" >&2', True),
+                                   ("deleted", 'rmdir "$1"', False)):
+        tools = WORK / f"tools-{name}"
+        tools.mkdir()
+        (tools / "find").write_text(f"#!/bin/sh\n{command}\nexit 1\n")
+        (tools / "find").chmod(0o755)
+        result, _, tree = run(make, f"scan-{name}", "slopinux", arguments=PROBE,
+                              prepare=lambda tree: (tree / "build/sub/test").mkdir(parents=True),
+                              env={"PATH": f"{tools}:{os.environ['PATH']}"})
+        written = (tree / "build/test/mkcpio/new").exists()
+        detail = f"status {result.returncode}: {result.stdout[-300:]}"
+        if refused:
+            check("find fails: make stops, and shows why", result.returncode == 2 and not written
+                  and "find: Permission denied" in result.stdout
+                  and "cannot look for symbolic links" in result.stdout, detail)
+        else:
+            check("the directory is deleted meanwhile: make works",
+                  result.returncode == 0 and written, detail)
+
+
 def main():
     if len(sys.argv) != 2:
         sys.exit("usage: checkout-path-test.py MAKE")
@@ -279,13 +321,16 @@ def main():
     links = try_links(sys.argv[1])
     try_dots(sys.argv[1])
     try_test_links(sys.argv[1])
+    try_odd_names(sys.argv[1])
+    try_scan(sys.argv[1])
     if failures:
         print(f"checkout-path-test: FAIL ({failures} checks)", file=sys.stderr)
         return 1
     shutil.rmtree(WORK)
     print(f"checkout-path-test: PASS ({len(REFUSED)} paths and {len(REFUSED_BUILD)} values of BUILD "
           f"refused, {len(ACCEPTED)} and {len(ACCEPTED_BUILD)} accepted, 2 cleaned although find "
-          f"fails, {links} with a symbolic link, 2 with one and .., {len(TEST_LINKS)} below build/)")
+          f"fails, {links} with a symbolic link, 2 with one and .., {len(TEST_LINKS)} below build/, "
+          f"{len(ODD_NAMES)} odd names there, 2 scans that fail)")
     return 0
 
 

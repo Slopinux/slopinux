@@ -48,10 +48,19 @@ endif
 override BUILD := $(BUILD_ABS)
 # The tests delete and write fixed directories in $(BUILD)/test, and those of what slopcc built in
 # $(BUILD)/slop-run/test and the like. A link there would lead them to somebody else's files.
-# `make clean` removes the link itself.
+# `make clean` removes the link itself. The shell looks for the directories, so that their names, which
+# may be anything, are never part of the command. One that is not there, or that another make deletes
+# meanwhile, has no link; one that find cannot read is an error.
 ifneq ($(filter-out clean,$(or $(MAKECMDGOALS),all)),)
-TEST_LINK := $(shell find $(BUILD)/test $(wildcard $(BUILD)/*/test) -maxdepth 1 -type l \
-    -print -quit 2>/dev/null)
+TEST_LINK := $(shell for dir in "$(BUILD)/test" "$(BUILD)"/*/test; do \
+    [ -e "$$dir" ] || [ -L "$$dir" ] || continue; \
+    link=$$(find "$$dir" -ignore_readdir_race -maxdepth 1 -type l -print -quit) || \
+        [ ! -e "$$dir" ] || exit 1; \
+    [ -z "$$link" ] || { printf '%s\n' "$$link"; break; }; \
+    done)
+ifneq ($(.SHELLSTATUS),0)
+$(error cannot look for symbolic links in the test directories below $(BUILD): see the message above)
+endif
 ifneq ($(TEST_LINK),)
 $(error $(TEST_LINK) is a symbolic link, and the tests would delete files where it leads: remove it)
 endif
