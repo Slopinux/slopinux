@@ -50,12 +50,12 @@ override BUILD := $(BUILD_ABS)
 # $(BUILD)/slop-run/test and the like. A link there would lead them to somebody else's files.
 # `make clean` removes the link itself. The shell looks for the directories, so that their names, which
 # may be anything, are never part of the command. One that is not there, or that another make deletes
-# meanwhile, has no link; one that find cannot read is an error.
+# meanwhile, has no link; if find fails twice for one that is there, that is an error.
 ifneq ($(filter-out clean,$(or $(MAKECMDGOALS),all)),)
+FIND_LINK := find "$$dir" -ignore_readdir_race -maxdepth 1 -type l -print -quit
 TEST_LINK := $(shell for dir in "$(BUILD)/test" "$(BUILD)"/*/test; do \
     [ -e "$$dir" ] || [ -L "$$dir" ] || continue; \
-    link=$$(find "$$dir" -ignore_readdir_race -maxdepth 1 -type l -print -quit) || \
-        [ ! -e "$$dir" ] || exit 1; \
+    link=$$($(FIND_LINK) 2>/dev/null || [ ! -e "$$dir" ] || $(FIND_LINK)) || exit 1; \
     [ -z "$$link" ] || { printf '%s\n' "$$link"; break; }; \
     done)
 ifneq ($(.SHELLSTATUS),0)
