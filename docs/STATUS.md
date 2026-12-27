@@ -37,6 +37,7 @@ Edit a row only when a component's state changes.
 | Native Rust toolchain package | SYSTEM-TESTED | [rust-port](rust-port/STATUS.md) |
 | slophello | SYSTEM-TESTED | below |
 | slopfetch | UNIT-TESTED | [its own repository](https://github.com/Slopinux/slopfetch/blob/main/docs/slopfetch/STATUS.md) |
+| slopmatrix | SYSTEM-TESTED | [its own repository](https://github.com/Slopinux/slopmatrix/blob/main/docs/slopmatrix/STATUS.md) |
 | slopinit | SYSTEM-TESTED | [slopinit](slopinit/STATUS.md) |
 | slopctl | SYSTEM-TESTED | [slopctl](slopctl/STATUS.md) |
 | slopgfx | INTEGRATION-TESTED | [slopgfx](slopgfx/STATUS.md) |
