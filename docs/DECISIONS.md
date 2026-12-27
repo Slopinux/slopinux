@@ -4078,6 +4078,10 @@ one and mark the old one `Superseded by D-NNN`.
   5. All that `moves` in slopcc's `split.toml` named is removed, and its suites with it: groups A and B
      run in `slopcc`'s repository. `make check` is one job in CI again, because the reason for two (D-236)
      was the time of slopcc's suites. The stage 2 jobs are gone too: the released tools are stage 2.
+     `split-test.py` also tested rules of slopcc's repository: which version a release has, that a newer
+     build rule makes stage 2 again, and that the copy of `sloplibc` follows the SDK or a
+     `sloplibc.lock`. These tests are in that repository now
+     ([slopcc#3](https://github.com/Slopinux/slopcc/pull/3)), which has to be merged first.
   6. `docs/slopcc/DECISIONS.md` stays as history for the index.
 - **Alternatives:**
   - The `.slpkg` from the package repository: it has no recipe and not the starting package, which
@@ -4092,6 +4096,8 @@ one and mark the old one `Superseded by D-NNN`.
     uses something newer of the C library fails in `recipe-compiler-test` and in the split tests until a
     release of `slopcc` with it is pinned. D-277 point 5 asks for that release anyway, but now it comes
     first. The slopcc build itself compiles `sloplibc/` of this tree.
+  - `make sdk-test` built slopcc with every new SDK. Now slopcc's CI does that, but only when its `sdk.lock`
+    is raised. An SDK with which slopcc does not build is noticed then, not here.
   - Its SHA-256 says that the file is the one that was tested here, not who made it. The packages in it are
     not signed.
   - `slopinux.commit` in `slopcc`'s repository names the commit of this one whose components group B

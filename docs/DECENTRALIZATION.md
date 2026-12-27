@@ -329,12 +329,12 @@ files here were removed directly after that. Still open: the second release, whi
 rollback, as for every component.
 [Moving a component](#moving-a-component) has the state and the steps.
 
-**3C, `slopcc`.** Approved by the owner on 2026-12-23. Move it after `slopfetch`'s second
-release. Every suite keeps running in one place, and it is decided which (D-253): suites that
-test the compiler move, also those that take the components' sources as input, from a pinned
-checkout of this repository. The suites and images of the other components as compiled by
-`slopcc` stay here, in `slopcc-build/`, and run against a pinned release
-([the suites](slopcc-build/TESTING.md)). `slopcc` has its own repository since 2026-12-27 (D-255),
+**3C, `slopcc`.** Approved by the owner on 2026-12-23. It came before `slopfetch`'s second release,
+because twelve recipes needed a new `slopcc` first (D-277). Every suite keeps running in one place,
+and it is decided which (D-253): suites that test the compiler move, also those that take the
+components' sources as input, from a pinned checkout of this repository. The suites and images of
+the other components as compiled by `slopcc` stay here, in `slopcc-build/`, and run against a pinned
+release ([the suites](slopcc-build/TESTING.md)). `slopcc` has its own repository since 2026-12-27 (D-255),
 its first release there, 0.1.2, is published, and its files here are gone (D-278). A new release
 gets here by a change of one line, `slopcc-build/slopcc.lock`: an owner adds `release.tar` from
 CI's artifact to the release page of the tag, and an agent writes its SHA-256 and address there and
