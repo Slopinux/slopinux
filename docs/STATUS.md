@@ -37,6 +37,7 @@ Edit a row only when a component's state changes.
 | Native Rust toolchain package | SYSTEM-TESTED | [rust-port](rust-port/STATUS.md) |
 | slophello | SYSTEM-TESTED | below |
 | slopfetch | UNIT-TESTED | [its own repository](https://github.com/Slopinux/slopfetch/blob/main/docs/slopfetch/STATUS.md) |
+| slopmatrix | SYSTEM-TESTED | [its own repository](https://github.com/Slopinux/slopmatrix/blob/main/docs/slopmatrix/STATUS.md) |
 | slopinit | SYSTEM-TESTED | [slopinit](slopinit/STATUS.md) |
 | slopctl | SYSTEM-TESTED | [slopctl](slopctl/STATUS.md) |
 | slopgfx | INTEGRATION-TESTED | [slopgfx](slopgfx/STATUS.md) |
@@ -50,7 +51,7 @@ Edit a row only when a component's state changes.
 | slopcrypto | UNIT-TESTED | [slopcrypto](slopcrypto/STATUS.md) |
 | sloptls | UNIT-TESTED | [sloptls](sloptls/STATUS.md) |
 | slopnet | SYSTEM-TESTED | [slopnet](slopnet/STATUS.md) |
-| slopcc | UNIT-TESTED | [slopcc](slopcc/STATUS.md) |
+| slopcc | UNIT-TESTED | [its own repository](https://github.com/Slopinux/slopcc/blob/main/docs/slopcc/STATUS.md) |
 | slopauth | SYSTEM-TESTED | [slopauth](slopauth/STATUS.md) |
 | slopuser | SYSTEM-TESTED | [slopuser](slopuser/STATUS.md) |
 | getty/login | SYSTEM-TESTED | [slopuser](slopuser/STATUS.md) |
@@ -180,7 +181,7 @@ Shared build, test, CI and image issues. Component issues are in the component's
 
 1. Display: [slopgfx](slopgfx/STATUS.md#next-tasks) (owner request 2026-12-10).
 2. Stage 8, SPAM: [spam](spam/STATUS.md#next-tasks).
-3. Stage 8 #14, the compiler: [slopcc](slopcc/STATUS.md#next-tasks).
+3. Stage 8 #14, the compiler: [slopcc](https://github.com/Slopinux/slopcc/blob/main/docs/slopcc/STATUS.md#next-tasks).
 4. Allocation-free PID 1 (owner rule, D-121): [slopinit](slopinit/STATUS.md#next-tasks).
 5. Stage 7 (bugs and known issues, D-032), deferred until after Stage 8 (D-064). It
    collects the *Known issues* here and in the component files; its proposed criteria
@@ -199,7 +200,9 @@ Shared build, test, CI and image issues. Component issues are in the component's
     [the order](DECENTRALIZATION.md#the-order). The repositories of `sloplibc` and
     `slopcrypto` can be written, with their packages (D-260, D-261, D-263); next are the SDK from a
     pinned release and `slopcc`'s package without its files
-    ([#523](https://github.com/Slopinux/slopinux/issues/523)). Twelve programs, `slopbox` among them,
-    can only be released after `slopcc` 0.1.2 (D-277).
+    ([#523](https://github.com/Slopinux/slopinux/issues/523)). `slopcc` 0.1.2 is published in `dev`, so
+    the twelve programs that need it (D-277) can be released. `slopcc` is changed only in its own
+    repository; the pinned package that replaces its files here is
+    [phase 3C](DECENTRALIZATION.md#phase-3--tools-for-separate-projects-and-pilots).
 
 Separate track, owner request 2026-12-14: [Rust host](rust-port/STATUS.md#next-tasks).
