@@ -9,6 +9,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/mman.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -91,20 +92,22 @@ static int flood_mode(int quiet_first)
     return wait_empty();
 }
 
-static int supervise_mode(int close_output)
+/* The whole burst is there before slopinit's code reads it. It is in a file: a pipe may hold only
+ * 8 KiB if the user has many of them, and writing the rest would wait for ever (#536). */
+static int supervise_mode(int close_output, size_t lines, int may_drop)
 {
     struct service svc;
-    int fds[2];
-    size_t lines = close_output ? 400 : 200;
+    int fd;
 
     memset(&svc, 0, sizeof svc);
     (void)snprintf(svc.name, sizeof svc.name, "svc");
     svc.console = SERVICE_CONSOLE_NO;
     svc.out_fd = -1;
     svc.err_fd = -1;
-    if (pipe(fds) != 0)
+    fd = memfd_create("output", 0);
+    if (fd < 0)
         return 1;
-    svc.out_fd = fds[0];
+    svc.out_fd = fd;
     logfwd_init();
     for (size_t i = 0; i < lines; i++) {
         char line[80];
@@ -114,23 +117,23 @@ static int supervise_mode(int close_output)
             goto fail;
         memset(line + n, 'x', sizeof line - (size_t)n - 1);
         line[sizeof line - 1] = '\n';
-        if (slop_write_all(fds[1], line, sizeof line) != 0)
+        if (slop_write_all(fd, line, sizeof line) != 0)
             goto fail;
     }
-    (void)close(fds[1]);
+    if (lseek(fd, 0, SEEK_SET) != 0)
+        goto fail;
     if (close_output)
         supervise_close_output(&svc);
     else
         supervise_read(&svc);
     if (svc.out_fd >= 0)
         (void)close(svc.out_fd);
-    if (logfwd_test_dropped() != 0)
+    if (logfwd_test_dropped() != 0 && !may_drop)
         return 1;
     return wait_empty();
 
 fail:
-    (void)close(fds[0]);
-    (void)close(fds[1]);
+    (void)close(fd);
     return 1;
 }
 
@@ -168,9 +171,11 @@ int main(int argc, char **argv)
     if (argc > 1 && strcmp(argv[1], "flood-first") == 0)
         return flood_mode(0);
     if (argc > 1 && strcmp(argv[1], "supervise-read") == 0)
-        return supervise_mode(0);
+        return supervise_mode(0, 200, 0);
     if (argc > 1 && strcmp(argv[1], "supervise-close") == 0)
-        return supervise_mode(1);
+        return supervise_mode(1, 400, 0);
+    if (argc > 1 && strcmp(argv[1], "supervise-large") == 0)
+        return supervise_mode(1, 900, 1);
     logfwd_init();
     logfwd_test_set_send_limit(8);
     logfwd_test_set_single_send(1);

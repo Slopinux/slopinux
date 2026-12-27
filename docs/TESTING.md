@@ -103,7 +103,10 @@ the file of the component it tests.
   one byte during enqueue, then restores normal sends. `logfwd-test` checks
   both orders with a fast reader too. `journal-chain-test` also sends a single service's >16 KiB burst
   through `supervise_read` (200 lines) and `supervise_close_output` (400 lines)
-  with a live daemon, requiring every line and no loss note. `logfwd-test` also
+  with a live daemon, requiring every line and no loss note. A burst of 900 lines, more than a pipe
+  or the queue holds, must end too, with whole lines in order and a note if some are lost. The
+  bursts come from a file in memory, so a system that gives small pipes changes nothing (#536).
+  `logfwd-test` also
   checks one bounded connection attempt for an offline burst and one retry on an
   explicit flush; `run-test-slopinit` checks that the restarted daemon receives the
   named loss note (`outage=`). The no-logger
