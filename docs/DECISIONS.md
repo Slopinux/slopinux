@@ -4098,6 +4098,13 @@ one and mark the old one `Superseded by D-NNN`.
     first. The slopcc build itself compiles `sloplibc/` of this tree.
   - `make sdk-test` built slopcc with every new SDK. Now slopcc's CI does that, but only when its `sdk.lock`
     is raised. An SDK with which slopcc does not build is noticed then, not here.
+  - Three more checks were here and are not in `slopcc`'s repository yet. The next release of `slopcc` waits
+    for the first two:
+    - `split-test.py` built the recipe of `slopcc` with the starting package and compared the result with the
+      package. Now `run-test-slopcc-package` does this, but only with a release that is already pinned.
+    - `repro-check` compared the ordinary builds of the compiler's programs from two builds, and
+      `slopcc-libc-repro` the packages. There `repro-check` compares only the UBSan builds.
+    - slopcc's suites also ran as root here. `component.yml` runs them only as an ordinary user.
   - Its SHA-256 says that the file is the one that was tested here, not who made it. The packages in it are
     not signed.
   - `slopinux.commit` in `slopcc`'s repository names the commit of this one whose components group B

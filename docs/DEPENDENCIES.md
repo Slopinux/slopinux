@@ -127,6 +127,7 @@ not on `main`.
 | GitHub-hosted runner | `ubuntu-24.04`, x86_64 | Runs the CI container; `/dev/kvm` is passed in, and `make run-tests` requires QEMU to use it (`QEMU_ACCEL=kvm`, D-081) | yes 2026-12-05 (run 47577471456, `/dev/kvm` present) |
 | `archlinux` container image | `base-20261129.0.632636` (Docker Hub) | Base of the CI build host | yes 2026-12-05 |
 | Arch Linux Archive | snapshot 2026/12/05 | The only package source in CI: the versions in the build-host table above, plus `linux-zen` 7.3.6-zen1-2 and `rustup` 1.29.3. The job `make run-tests-media` alone adds `clang`, `lld`, `dosfstools`, `mtools`, `libisoburn` and `edk2-ovmf` (D-244); its log prints their versions | yes 2026-12-05 (snapshot databases, and `pacman -Q` in run 47577471456) |
+| `qemu-x86_64` (Arch package `qemu-user`) | the snapshot's | `component.yml` installs it for `slopcc`'s CI, which counts instructions with it (D-151). Nothing in this repository runs it | yes 2026-12-28 (`slopcc`'s CI) |
 | rustup toolchain | 1.96.0, profile `minimal`, `clippy` | Rust in CI (D-065) | yes 2026-12-05 (`check-env` in run 47577471456) |
 | `actions/checkout`, `actions/cache`, `actions/upload-artifact` | v7, v6, v7 | Checkout, package and toolchain cache, report upload | yes 2026-12-05 |
 | `gh` | the runner image's | `sdk-release.yml` publishes the SDK archive that CI tested (D-242) | no: it runs with the first `sdk-N` tag |

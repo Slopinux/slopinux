@@ -82,8 +82,9 @@ for the system scope, on every login `PATH`. Repositories remain later work item
 ## Building and running
 
 Requires an x86_64 Linux host with GCC, GNU binutils, make, Python 3, cpio (for
-`analyze-test`), QEMU and pinned Rust 1.96.0 with Clippy (no Cargo); exact versions are in
-[`docs/DEPENDENCIES.md`](docs/DEPENDENCIES.md).
+`analyze-test`), curl, QEMU and pinned Rust 1.96.0 with Clippy (no Cargo); exact versions are in
+[`docs/DEPENDENCIES.md`](docs/DEPENDENCIES.md). The first `make check` or `make run-tests` needs the
+network once: it fetches the pinned release of `slopcc` (D-278).
 
 ```
 make check-env   # verify the build host; name every missing required tool
