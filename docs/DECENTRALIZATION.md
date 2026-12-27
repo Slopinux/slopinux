@@ -338,8 +338,10 @@ runs the suites.
 Still open, in `slopcc`'s repository: its group B runs in a checkout of this repository
 (`slopinux.commit`) and puts `slopcc`'s files over it. That commit can stay where it is, before the
 removal. Before it is raised past the removal, `settings.mk` there has to add `slopcc` to
-`COMPONENTS` on the command line and to bring what was only here: the rule of `slopcc-libc-stage2`
-and `scripts/tests/stage2-suites-check.py`. Until that is done, `slopcc` is not tested on newer
+`COMPONENTS` on the command line and to bring what was only here: the rule of `slopcc-libc-stage2`,
+`slopcc-build-check-test` and `slopcc-libc-compare-test` in `SLOPCC_STAGE2_SUITES`, and
+`scripts/tests/stage2-suites-check.py`. Both sides then also have a rule for
+`build/slopcc-packages/`, so one needs another directory. Until that is done, `slopcc` is not tested on newer
 sources of the components there. What the components are as compiled by the released `slopcc` is
 tested here with every change.
 
