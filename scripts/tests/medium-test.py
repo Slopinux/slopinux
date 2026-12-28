@@ -288,12 +288,13 @@ def blank(name, size):
     return disk
 
 
-def refused(iso, label, disk, message, answer=None, **options):
-    """The installer ends without a change to the disk."""
+def refused(iso, label, disk, message, answer=None, after=0, **options):
+    """The installer ends without a change to the disk. It gets the answer some seconds after its question."""
     before = digest(disk)
     with Console(label, disk, iso=iso, **options) as console:
         if answer is not None:
             console.until("Type INSTALL vda to confirm: ")
+            time.sleep(after)
             # Ctrl-C has to work at once, also when no line end comes after it.
             console.send(answer, end="" if answer == "\x03" else "\n")
         output = console.rest()
@@ -405,6 +406,10 @@ def main():
     refused(iso, "wrong-answer", empty, "Not confirmed.", "install vda")
     refused(iso, "blank-answer", empty, "Not confirmed.", " INSTALL vda")
     refused(iso, "ctrl-c", empty, "", "\x03")
+    # The question can be there before the installer reads the answer. This Ctrl-C comes while it waits: an
+    # installer that uses `read` would go on waiting for the end of the line. Nothing on the medium shows
+    # that it waits, so the test gives it time.
+    refused(iso, "ctrl-c-waiting", empty, "", "\x03", after=2)
     later = datetime.datetime.now(datetime.UTC) + datetime.timedelta(days=40)
     refused(iso, "expired", empty, "The packages on this medium cannot be used. Is the date right?",
             date=later.strftime("%Y-%m-%dT%H:%M:%S"))
