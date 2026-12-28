@@ -180,9 +180,9 @@ and initramfs are unsigned. The `make run` development path boots directly.
 
 ### Stage 10: Slopinux Live
 
-`make live-iso KERNEL=/path/to/vmlinuz` builds `build/slopinux-live.iso`.
-The same file boots as an optical disc or as a raw USB image. The build
-needs the selected kernel's matching module tree for graphics and input.
+`make live-iso` builds `build/slopinux-live.iso`. The same file boots as an
+optical disc or as a raw USB image. With another kernel (`KERNEL=FILE`) the
+build also needs that kernel's module tree for graphics and input.
 Choose a session at the SlopBoot menu:
 
 | Key | Session |
@@ -210,7 +210,7 @@ For an experimental hardware boot, use x86-64 UEFI with Secure Boot off.
 Write the ISO in **raw/DD mode** to a spare USB stick. This erases the
 selected device; verify its identity first. Extracting the ISO files misses
 the EFI partition. Select the UEFI USB entry in the one-time boot menu.
-Only QEMU/OVMF has been tested. The kernel needs built-in EFI stub, gzip
+Only QEMU/OVMF has been tested. Another kernel needs built-in EFI stub, gzip
 initramfs, devtmpfs, VT, framebuffer console and keyboard drivers (including
 xHCI and USB HID for USB keyboards). Legacy BIOS is unsupported.
 
@@ -219,12 +219,12 @@ xHCI and USB HID for USB keyboards). Legacy BIOS is unsupported.
 Use a private serial console. The first person at the keyboard sets both
 passwords. This experimental build targets x86-64 QEMU with OVMF, Secure
 Boot off and one 512-byte-sector virtio disk. **Never pass a host device.**
-The kernel must have EFI stub, DOS partitions, virtio PCI/block, ext4,
+Another kernel must have EFI stub, DOS partitions, virtio PCI/block, ext4,
 serial console, devtmpfs automount and gzip initramfs support built in.
 See [dependencies](docs/DEPENDENCIES.md) for the extra media tools.
 
 ```sh
-make iso KERNEL=/path/to/vmlinuz
+make iso
 # Use a fresh directory; keep the installed disk separate from generated images.
 vm=$(mktemp -d build/vm.XXXXXXXX) || exit 1
 truncate -s 321M "$vm/disk.img"

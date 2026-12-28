@@ -226,6 +226,11 @@ only when a topic outgrows its section, and link it from here. Project-wide docs
 status in `STATUS.md`, tests in `TESTING.md`, decisions in `DECISIONS.md`), named after
 its top-level source directory.
 
+Once a component has moved, its documents are in `docs/<component>/` of `Slopinux/<component>`: read and
+edit them there, and make new decisions about it there. The column "Edit it in" of
+`docs/DECENTRALIZATION.md` says who has moved. What `docs/` here still has of such a component is an old copy
+or, in its `DECISIONS.md`, history. Only `docs/spam/LIVE-REPO.md` belongs here.
+
 | File | Contents |
 |---|---|
 | `README.md` | What Slopinux is, how to build/run, current state in one paragraph |
@@ -240,15 +245,15 @@ its top-level source directory.
 | `docs/<component>/STATUS.md` | Real state of one component, claims, known issues, next tasks |
 | `docs/STATUS-ARCHIVE.md` | Frozen evidence log up to 2026-12-22; read it only to look something up |
 | `docs/DECISIONS.md` | Project-wide decision records (date, problem, options, choice, why) and the index of every `D-NNN` |
-| `docs/<component>/DECISIONS.md` | Decisions that apply to one component only (sloplibc, slopinit (also for slopctl), sloplogd, slopbox, slopsh, slopuser (also for slopauth), slopcrypto, slopnet, spam, slopcc). `docs/slopfetch/DECISIONS.md` is only history: new decisions about slopfetch are made in `Slopinux/slopfetch` |
+| `docs/<component>/DECISIONS.md` | Decisions that apply to one component only: here `slopuser` (also for `slopauth`) and, until it has moved, `slopcrypto`. The others are history (see above); new ones about `slopctl` go into `Slopinux/slopinit` |
 | `docs/DEPENDENCIES.md` | Every build/test/runtime dependency and whether it is permitted |
-| `docs/slopsh/README.md` | slopsh language reference and per-phase implementation reports |
-| `docs/slopnet/README.md` | slopnet commands, output formats, configuration files and limits |
+| `docs/slopsh/README.md` in `Slopinux/slopsh` | slopsh language reference and per-phase implementation reports |
+| `docs/slopnet/README.md` in `Slopinux/slopnet` | slopnet commands, output formats, configuration files and limits |
 | `docs/slopuser/README.md` | what other packages rely on in slopuser: the `login-verify` interface and who may change it |
-| `docs/slopcc/README.md` | slopcc C compiler: owner decisions, plan and sub-items, design, supported language, tests, handoff |
-| `docs/spam/README.md` | SPAM package manager: the owners' specification and the implementation notes |
-| `docs/sloptls/README.md` | sloptls TLS library: API for the handshake and `spam`, limits, accepted algorithms, the RFC 5280 path-validation table, host names, trust-anchor files |
-| `docs/spam/HANDOFF.md` | Current SPAM session handoff: PR stack, CI blocker, next-item entry points and validation workflow |
+| `docs/slopcc-build/TESTING.md` | The suites that build the other components with the pinned `slopcc` |
+| `docs/spam/README.md` in `Slopinux/spam` | SPAM package manager: the owners' specification and the implementation notes |
+| `docs/sloptls/README.md` in `Slopinux/sloptls` | sloptls TLS library: API for the handshake and `spam`, limits, accepted algorithms, the RFC 5280 path-validation table, host names, trust-anchor files |
+| `docs/spam/HANDOFF.md` in `Slopinux/spam` | Current SPAM session handoff: PR stack, CI blocker, next-item entry points and validation workflow |
 | `docs/spam/LIVE-REPO.md` | The live test repository at `https://spam.piwo.ovh`: contents, root fingerprint, client and publisher commands, key location (no offline backup), expiry and the verified QEMU system install |
 
 These files were derived from an original project brief that is no longer kept in the

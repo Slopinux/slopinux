@@ -3622,8 +3622,8 @@ one and mark the old one `Superseded by D-NNN`.
   - No test compares the signatures of the functions with the header, as before. The suites of
     `sloptls` and `spam` call them.
   - The files cannot be removed here yet
-    ([what needs them](DECENTRALIZATION.md#what-still-ties-slopcrypto)), and `released_inputs.py` does
-    not compare them with a release yet.
+    ([what needs them](DECENTRALIZATION.md#what-still-ties-slopcrypto)). `released_inputs.py` compares
+    them with a release since 2026-12-28.
   - The library in the package is compiled by GCC. The owners' question in D-261, whether that one
     or `slopcc`'s is published, is the same here. The constant-time checks were read for each
     compiler's output separately.
@@ -4258,18 +4258,26 @@ one and mark the old one `Superseded by D-NNN`.
      file against the list in the archive and unpacks it to `build/kernel/`. It uses `fetch()` of `slopcc-pin.py`,
      because the same code is never in two places (D-266).
   2. `build/kernel/vmlinuz` is the default of `KERNEL` in the `Makefile`. What uses the kernel is in
-     `KERNEL_USERS` there and has the file as a prerequisite. So `make check`, which boots nothing, fetches
-     nothing. `run-test-images-test` looks in make's database for a rule that uses the kernel without it.
+     `KERNEL_USERS` there and has the file as a prerequisite. `run-test-images-test` looks in make's database
+     for a rule that uses the kernel without it. Each use compares the files in `build/kernel/` with the lock
+     and with their SHA-256 (0.1 s), because a changed lock can have an old time; a difference is unpacked again.
   3. `KERNEL=FILE` takes any other kernel, as before. Then nothing is fetched.
-  4. CI does not install Arch's kernel any more.
+  4. `make check` boots nothing and fetches no kernel. Its suites that build network images need only a
+     driver list and get a stand-in (`scripts/tests/kernelfixture.py`): `split-test-NAME`, `repro-check` and
+     `slopcc-libc-repro`. `run-test-spam-repo` and `run-test-spam-publish` were in `make check` as well as in
+     `make run-tests`, without a decision; they are only in `run-tests` now. `run-test-images-test` refuses a
+     way from `check` to the kernel, and the last two suites one in the makes that they start.
+  5. CI does not install Arch's kernel any more.
 - **Not changed:** `toolchain.mk` keeps `/boot/vmlinuz-linux-zen`, because the SDK has it too: another default there
   needs a new number of the SDK (D-280). So the components' own repositories still boot the build host's kernel.
   The next number after 4 can bring the lock and the program to them.
 - **Alternatives:** building the kernel here: about 5 minutes, more tools, and a copy of what
   Slopinux/kernel does. A submodule, as for SlopBoot: the same, and the images would not have the released file.
   Fetching it when `$(KERNEL)` is expanded: no list of rules, but `make -n` would download too.
-- **Limits:** the driver modules of the host are no longer tested by a boot here, only with stand-ins
-  (`kernel-module-test`), and by the components' repositories. It has not run on real hardware. The kept
+- **Limits:** no boot here loads a driver module any more. The network's modules are loaded in `slopnet`'s
+  repository, and `kernel-module-test` has stand-ins for them. For the graphics modules (`load-gpu-modules`, and
+  `/lib/modules` of the Live image) no test is left; they matter only for `KERNEL=FILE` with a modular kernel.
+  Whether such a kernel is still to be tested is open. It has not run on real hardware. The kept
   download has a name that begins with `slopcc-`, because `fetch()` gives it. Changing that would change the SDK.
 
 ---

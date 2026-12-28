@@ -194,21 +194,26 @@ include $(COMPONENTS:%=%/rules.mk)
 # ---------------------------------------------------------------------------
 # The pinned kernel (D-283)
 
-# What uses the kernel, so that it is fetched before. run-test-images-test finds what is missing here.
+# What uses the kernel, so that it is fetched before. run-test-images-test finds what is missing here,
+# and that nothing of `make check` is here: its images get a stand-in, tests/kernelfixture.py.
 KERNEL_USERS := $(QEMU_SUITES) $(SLOPCC_QEMU_SUITES) run run-vga run-vga-login run-gfx \
     run-login run-login-ubsan run-login-survivor run-login-slopcc run-login-ubsan-slopcc \
     run-slophello run-test-rust-std run-test-rust-native \
     $(GPU_KMODS)/selected-kernel $(GPU_KMODS)/load-order \
     $(NET_KMODS)/selected-kernel $(NET_KMODS)/load-order \
-    image iso live-iso image-locks locked-images run-test-locked-media run-test-medium $(SPLIT_TESTS)
+    image iso live-iso image-locks locked-images run-test-locked-media run-test-medium
 
 PINNED_KERNEL :=
 ifeq ($(origin KERNEL),file)
 PINNED_KERNEL := $(KERNEL)
 # Where kernel-module.py finds the lists of its drivers, also in a make that a suite starts.
 export MODULES_ROOT := $(BUILD_ABS)/kernel/lib/modules
-$(PINNED_KERNEL): scripts/kernel.lock scripts/kernel-pin.py scripts/slopcc-pin.py scripts/release.py
-	@$(PYTHON) -B scripts/kernel-pin.py $< "$(SLOPCC_DOWNLOADS)" $(BUILD_ABS)/kernel
+KERNEL_LOCK := scripts/kernel.lock
+# Always run: it compares the content, because a changed lock can have an old time. An unchanged
+# kernel keeps its time, so nothing that depends on it is built again.
+.PHONY: pinned-kernel-check
+$(PINNED_KERNEL): pinned-kernel-check
+	@$(PYTHON) -B scripts/kernel-pin.py "$(KERNEL_LOCK)" "$(SLOPCC_DOWNLOADS)" $(BUILD_ABS)/kernel
 endif
 $(KERNEL_USERS): $(PINNED_KERNEL)
 
@@ -223,7 +228,11 @@ all: $(ALL_TARGETS)
 # tightly (for example 1.4 to 2.0 s). Add new suites before the first .WAIT.
 CHECK_LAST := .WAIT slopsh-test slopsh-test-ubsan .WAIT $(SPLIT_TESTS_LAST) \
     .WAIT spam-http-run .WAIT spam-https-run
-check: $(CHECK_TARGETS) $(CHECK_LAST)
+# spam/rules.mk, a copy that is changed only in SPAM's repository, also has four targets there that
+# need the kernel (D-283). run-tests has the two suites, and repro-check builds the two images.
+CHECK_WITH_KERNEL := run-test-spam-repo run-test-spam-publish spam-http-initramfs \
+    spam-https-initramfs
+check: $(filter-out $(CHECK_WITH_KERNEL),$(CHECK_TARGETS)) $(CHECK_LAST)
 	@echo "check: PASS"
 
 # Every QEMU suite. Fails if any suite fails; a new suite goes into its component's
@@ -511,7 +520,7 @@ release-test: $(SLOPHELLO_AUDIT) $(BUILD)/.audit-spam $(SLOPLIBC_START) $(SLOPLI
 .PHONY: $(SPLIT_TESTS)
 $(SPLIT_TESTS): split-test-%: sdk-archive $(SDK_TEST_COMPONENTS) $(SLOPCC_PACKAGES)/SHA256SUMS
 	@BUILD="$(BUILD)" ARCHIVE="$(SDK_ARCHIVE)" MAKE="$(MAKE_COMMAND)" CC="$(CC)" LD="$(LD)" \
-	    PYTHON="$(PYTHON)" RUSTC="$(RUSTC)" KERNEL="$(KERNEL)" \
+	    PYTHON="$(PYTHON)" RUSTC="$(RUSTC)" \
 	    $(PYTHON) -B scripts/tests/split-test.py $*
 
 # Their test programs are compared too, linked with the library that is built there (D-260).
@@ -722,7 +731,7 @@ kernel-module-test: $(SLOPSH_INITRAMFS) $(SLOPNET_AUDIT)
 
 # The pinned kernel, with a curl that has no network (D-283).
 kernel-pin-test:
-	@BUILD="$(BUILD)" $(PYTHON) scripts/tests/kernel-pin-test.py
+	@BUILD="$(BUILD)" MAKE="$(MAKE_COMMAND)" $(PYTHON) -B scripts/tests/kernel-pin-test.py
 
 # Check the supported Rust versions using scratch compiler executables.
 rust-version-test:

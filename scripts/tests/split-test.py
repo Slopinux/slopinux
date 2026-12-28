@@ -60,6 +60,7 @@ def load(name, path):
 
 
 sdk_test = load("sdk_test", Path(__file__).with_name("sdk-test.py"))
+kernelfixture = load("kernelfixture", Path(__file__).with_name("kernelfixture.py"))
 ROOT, BUILD, ARCHIVE = sdk_test.ROOT, sdk_test.BUILD, sdk_test.ARCHIVE
 SCRIPT = ROOT / "scripts/split-component.py"
 split = load("split", SCRIPT)
@@ -86,6 +87,7 @@ exit 1
 """
 LIBRARIES = []  # write() sets these two
 HEADERS = []
+KERNEL = {}  # main() sets it
 # The libraries that have a package, and its files in lib/.
 PACKAGED = {"sloplibc": ("start.o", "libsloplibc.a"), "slopcrypto": ("libslopcrypto.a",)}
 # The test programs that are built without the SDK's own build of the library.
@@ -599,10 +601,10 @@ def test_refusals(work, lists):
 
 
 def make(out, *args, **options):
-    """A component without Rust sources must not need rustc. The kernel is the one of this
-    build (D-283); without KERNEL a repository takes the build host's."""
+    """A component without Rust sources must not need rustc. The kernel is a stand-in, because
+    only its drivers are used; without KERNEL a repository takes the build host's."""
     rust = any((out / out.parent.name).rglob("*.rs"))
-    kernel = [f"{n}={os.environ[n]}" for n in ("KERNEL", "MODULES_ROOT") if os.environ.get(n)]
+    kernel = [f"{name}={value}" for name, value in KERNEL.items()]
     return sdk_test.make(out, *(() if rust else ("RUSTC=/no/rustc",)), *kernel, *args, **USER,
                          **options)
 
@@ -644,7 +646,7 @@ def test_use(work, component, lists):
     selected = out / "build/kmods-net/selected-kernel"
     if selected.exists():
         kernel = json.loads(selected.read_text())["kernel"]
-        check(kernel == os.path.realpath(os.environ["KERNEL"]), f"the drivers are those of {kernel}")
+        check(kernel == os.path.realpath(KERNEL["KERNEL"]), f"the drivers are those of {kernel}")
     results = sdk_test.COMPONENTS[component][1]
     for name in results:
         check((out / "build" / name).read_bytes() == (BUILD / name).read_bytes(),
@@ -752,8 +754,6 @@ script = "./build.sh"
     pinned = (ROOT / "slopcc-build/slopcc.lock").read_text()
 
     def release(*args):
-        for name in ("release", "previous"):
-            shutil.rmtree(out / "build" / name, ignore_errors=True)
         return make(out, "-j2", *(args or ("release",)), f"SLOPCC_DOWNLOADS={downloads}")
 
     status, output = release()
@@ -877,8 +877,6 @@ def test_alone(work, component):
         "src/notes.orig", "include/notes.orig", "rust/lib.rs.rej")]
     for path in strays:
         path.write_text("not a source file\n")
-    for name in ("release", "previous"):
-        shutil.rmtree(out / "build" / name, ignore_errors=True)
     status, output = make(out, "-j2", "release")
     check(status == 0 and digest(release) == old, f"a stray file is in the release: {output}")
     for path in strays:
@@ -1474,8 +1472,6 @@ def test_other_build(out):
     status, output = make(out, "BUILD=build/candidate", str(target))
     check(status == 0 and target.read_bytes() != (out / "build/bin/slopbox").read_bytes(),
           f"no other program in another BUILD: {output}")
-    for name in ("previous", "release"):
-        shutil.rmtree(out / "build" / name)
 
     def files():
         return {path: path.lstat().st_mtime_ns for path in (out / "build").rglob("*")}
@@ -1513,14 +1509,16 @@ def test_missed(work):
             check(status != 0 and "slopbox uses a part that no" in output and part in output,
                   f"make {target} accepts a program with {part}: {output}")
         (out / name).write_text(text)
+    status, output = make(out, "release")
+    check(status == 0 and (out / "build/release/SHA256SUMS").exists(), output)
     status, output = make(out, "VERSION=9.9.9", "release")
-    check(status != 0 and "but this is version" in output, f"a wrong version: {output}")
+    check(status != 0 and "but this is version" in output
+          and not (out / "build/release").exists(), f"a wrong version: {output}")
     test_other_build(out)
     for name, target in (("LICENSE", "release"), ("scripts/tests/slopbox-test.sh", "check"),
                          ("recipe/build.sh.in", "release"), ("slopbox/common.h", "check"),
                          ("settings.mk", "check")):
         (out / name).rename(work / "away")
-        shutil.rmtree(out / "build/previous", ignore_errors=True)
         status, output = make(out, target)
         check(status != 0 and Path(name).name in output, f"not missed: {name}: {output}")
         (work / "away").rename(out / name)
@@ -1571,6 +1569,7 @@ def main():
     shutil.rmtree(work, ignore_errors=True)
     os.umask(0o022)
     work.mkdir(parents=True)
+    KERNEL.update(kernelfixture.write(work / "kernel"))
     write(work, component)
     lists = split.settings(work / "source", "HEAD", component)
     test_written(work, component, lists)

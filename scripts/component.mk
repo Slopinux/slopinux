@@ -206,6 +206,7 @@ ifdef RELEASE_LIBRARY
 # The archive alone, with the SDK and the libraries of the lock files, must give the same library.
 TRIAL := $(BUILD)/test/release
 release: $(RELEASE_LIBRARY:%=$(LIBDIR)/%)
+	@$(PYTHON) $(SDK)/release.py remove build/previous build/release
 	$(CHECK_VERSION)
 	@$(PYTHON) $(SDK)/release.py $(RELEASE_KIND) $(VERSION) build/release \
 	    --sources $(sort $(RELEASE_SOURCES)) $(RELEASE_PLACES)
@@ -243,6 +244,7 @@ RELEASE_FILES = $(if $(RELEASE_TEST_ONLY),--test-only) \
                     $(if $(filter $(program),$(RELEASE_LIBEXEC)),libexec,$(RELEASE_DIRECTORY))/$(strip \
                     $(program))=build/bin/$(program))
 release: $(RELEASE_PROGRAMS:%=$(BUILD)/.audit-%) sdk-parts-check
+	@$(PYTHON) $(SDK)/release.py remove build/previous build/release
 	$(CHECK_VERSION)
 	@$(PYTHON) $(SDK)/release.py prepare recipe 0.0.0 build/previous $(RELEASE_FILES)
 	@$(PYTHON) $(SDK)/release.py prepare recipe $(VERSION) build/release $(RELEASE_FILES)

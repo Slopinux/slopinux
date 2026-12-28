@@ -36,7 +36,8 @@ image as a prerequisite, or make keeps an old image after a change (#492).
 
 Last, every rule that uses $(KERNEL), also through a variable, must have the pinned kernel as a
 prerequisite, because the rule that fetches it may not have run (D-283). With KERNEL=FILE no rule
-may have it.
+may have it, and nothing that `make check` builds may ever have it. The two suites that build
+everything twice look for it themselves, because make does not see what their own makes do.
 
 Usage: run-test-images-test.py MAKE
 """
@@ -355,6 +356,23 @@ def kernel_users(variables, recipes):
             if named.search("\n".join(recipe))} - NO_KERNEL
 
 
+def way(start, end, prereqs):
+    """The targets from start to end, each a prerequisite of the one before; [] if there are none."""
+    before, left = {start: None}, [start]
+    while left:
+        target = left.pop()
+        if target == end:
+            found = [target]
+            while before[found[0]] is not None:
+                found.insert(0, before[found[0]])
+            return found
+        for name in prereqs.get(target, []):
+            if name not in before:
+                before[name] = target
+                left.append(name)
+    return []
+
+
 def kernel_problems(make):
     """(number of rules that use the kernel, those without the pinned one as a prerequisite)."""
     env = {name: value for name, value in os.environ.items()
@@ -369,6 +387,10 @@ def kernel_problems(make):
                             f"expected 60 or more, and a rule that makes {pinned}"]
     problems = [f"{target} uses the kernel, but is not in KERNEL_USERS"
                 for target in sorted(users) if pinned not in prereqs.get(target, [])]
+    if not way("run-tests", pinned, prereqs):
+        problems.append("run-tests does not need the pinned kernel; then the next check says nothing")
+    if found := way("check", pinned, prereqs):
+        problems.append(f"make check would fetch the pinned kernel: {' -> '.join(found)}")
     variables, prereqs, *_ = read_database(make, f"BUILD={build}", "KERNEL=/another/vmlinuz",
                                            env=env)
     if variables.get("PINNED_KERNEL") or pinned in " ".join(sum(prereqs.values(), [])):
@@ -430,7 +452,7 @@ def main():
           f"{len(TWIN_DEADLINES)} of them set apart by D-081; the two spam-build suites "
           f"require their own banners and images; the Stage 6 images are rebuilt when their "
           f"configuration changes; {users} rules that use the kernel have the pinned one as a "
-          f"prerequisite; no make warning, no audit stamp with %)")
+          f"prerequisite, and make check needs none; no make warning, no audit stamp with %)")
     return 0
 
 
