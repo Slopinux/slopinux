@@ -103,7 +103,7 @@ cc hello.c -o hello
 
 ## Contents of `core`
 
-The packages of the base system (targets version 4), signed with the publisher key `3a9dc2f8…` and
+The packages of the base system (targets version 6), signed with the publisher key `3a9dc2f8…` and
 there only as binaries: the recipes follow (D-275). Twelve were published as 0.1.0 on 2026-12-26, each
 made from the tag `NAME-v0.1.0` here, commit `9ef32c85`. On 2026-12-28 `slopsetup` and `slopinstall`
 0.1.0 followed, and 0.1.1 of the nine components that had their first release from their own
@@ -132,10 +132,11 @@ repository. These eleven are the same archives as in `dev`. Only `slopuser` has 
 | `slopuser` 0.1.0 | `9dfbfdf90ebf5a779ff28fcb8667cb308034e40d2040a6a3d10bc49cc4b232e8` |
 | `spam` 0.1.0 | `b89f2b06b35a85c79ef2ca7002b9998d82cb9692bfd2feb88863c5382bc30339` |
 | `spam` 0.1.1 | `8a5e5a4534fdaf43da64fdd5776fc203e2b605114cb9e40cbfcc8b60904f476b` |
-| `stage10-firstboot` 0.1.0 | `3f611444c556593a0657e9ad854d1a57a781a1a97ea121160287716625448ac5` |
-| `stage10-install` 0.1.0 | `62010afe199bc43c3a09ce5b76c4c5b35075c9e3b8e9460e2d219a685bc6dd53` |
 
-`stage10-firstboot` and `stage10-install` are the old names of `slopsetup` and `slopinstall` (D-279). No image uses them.
+`stage10-firstboot` and `stage10-install` 0.1.0, the old names of `slopsetup` and `slopinstall` (D-279), were there
+too. The owners removed them on 2026-12-28 with `spam repo unpublish`, because nothing uses them. The signed list
+names the reason, and these two versions can never be published again. Their records stay in
+`packages/released.txt`.
 
 All twelve were installed and verified from there with a `spam` client on the same day. As a
 trial, the disk, the installer and the Live image were built from them with Arch's kernel, and they
