@@ -65,6 +65,8 @@ COMPONENTS = {
     "test-crash-writer": (["test-crash-writer"], ["bin/test-crash-writer"]),
     "slopsetup": (["slopsetup"], ["bin/slopsetup"]),
     "slopinstall": (["slopinstall"], ["bin/slopinstall"]),
+    "slopuser": (["slopauth", "slopuser", "sloplogd/include", "scripts/check-no-test-hooks.sh"],
+                 ["bin/getty", "bin/login", "bin/login-verify", "bin/passwd", "bin/slopuser"]),
 }
 # Component: the directories its tests are in, and the programs that are compared: all those
 # that link the SDK's test part, and the other test programs in C.
@@ -89,6 +91,9 @@ TESTS = {
     "test-journal-record": (["tests/test-journal-record"], ["test-journal-record-at-path"]),
     "slopsetup": (["tests/slopsetup"], ["slopsetup-steps"]),
     "slopinstall": (["tests/slopinstall"], ["slopinstall-steps"]),
+    "slopuser": (["tests/slopuser"], ["slopuser-ubsan", "login-ubsan", "login-verify-ubsan",
+                                      "passwd-ubsan", "slopuser-test", "slopuser-test-ubsan",
+                                      "passwd-test", "passwd-test-ubsan", "slopuser-auth-test"]),
 }
 
 
@@ -123,11 +128,15 @@ def outside(directory, text):
 def repository(directory, sources, rules=""):
     """Make directory what the repository of a component will be: the sources, the unpacked
     archive as sdk/ and a Makefile, to which rules is added. A source without rules of its own is a
-    header of another component."""
+    header of another component, or a script."""
     shutil.rmtree(directory, ignore_errors=True)
     directory.mkdir(parents=True)
     for source in sources:
-        shutil.copytree(ROOT / source, directory / source)
+        if (ROOT / source).is_dir():
+            shutil.copytree(ROOT / source, directory / source)
+        else:
+            (directory / source).parent.mkdir(exist_ok=True)
+            shutil.copy2(ROOT / source, directory / source)
     with tarfile.open(ARCHIVE) as archive:
         archive.extractall(directory, filter="data")
     (directory / "Makefile").write_text("include sdk/sdk.mk\n" + "".join(

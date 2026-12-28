@@ -468,7 +468,7 @@ def test_written(work, component, lists):
           | {f"{name}.header" for name in lists.get("headers", [])} == new.keys(),
           f"a file was lost or added: {sorted(new)}")
     changed = {name for name in moved if moved[name] != new[name]}
-    check(all(name.startswith(f"docs/{component}/") and name.endswith(".md")
+    check(all(name.startswith("docs/") and name.endswith(".md")
               for name in changed), f"changed: {changed}")
     inside = {parent for name in new for parent in (out / name, *(out / name).parents)
               if parent.is_relative_to(out)}
@@ -702,6 +702,20 @@ done
 /deps/slopcc/bin/sloparc rcs "$DESTDIR/lib/libslopcrypto.a" "$@"
 cp slopcrypto/include/slopcrypto.h "$DESTDIR/include/slopcrypto.h"
 """
+
+
+def crypto_package(work):
+    """The files of slopcrypto's package, from its recipe, for a recipe that asks for it."""
+    source, own = work / "slopcrypto-recipe", work / "slopcrypto"
+    (source / "sources").mkdir(parents=True)
+    shutil.copy(source_archive(work.name, "slopcrypto"), source / "sources")
+    (source / "build.sh").write_text(RECIPE)
+    deps = own / "recipe/deps"
+    (deps / "sloplibc").mkdir(parents=True)
+    (deps / "sloplibc/include").symlink_to(BUILD / "sdk/include")
+    (deps / "slopcc").symlink_to(BUILD / "slopcc-packages/packages/slopcc/payload")
+    run_recipe(own, source)
+    return own / "recipe/build"
 
 
 def test_library_recipe(work):
@@ -1050,12 +1064,14 @@ def test_recipe(work, programs, suite):
     tools = recipe / "deps/slopcc"
     (tools / "bin").mkdir(parents=True)
     (tools / "lib").mkdir()
-    for name in ("slopcc", "slopas", "slopld"):
+    for name in ("slopcc", "slopas", "slopld", "sloparc"):
         (tools / "bin" / name).symlink_to(
             BUILD / "slopcc-packages/packages/slopcc/payload/bin" / name)
     for name in ("start.o", "libsloplibc.a"):
         (tools / "lib" / name).symlink_to(BUILD / "sdk/lib" / name)
     (tools / "include").symlink_to(BUILD / "sdk/include")
+    if "/deps/slopcrypto/" in (out / "recipe/build.sh.in").read_text():
+        (recipe / "deps/slopcrypto").symlink_to(crypto_package(work))
     run_recipe(work, out / "build/release/recipe", f"{work.name}/added.c")
     payload = modes(out / "build/release/tree/payload")
     check(modes(recipe / "build") == payload,

@@ -80,6 +80,8 @@ exit 0
         # login-verify refuses to run without root.
         status = 2 if name.startswith("login-verify") else 0
         write_exec(build / "bin" / name, f"#!/bin/sh\nexit {status}\n")
+    write_exec(build / "bin/getty",
+               "#!/bin/sh\necho 'getty: stdin is not a terminal' >&2\nexit 1\n")
     for name in ("slopuser-test", "passwd-test",
                  "slopuser-test-ubsan", "passwd-test-ubsan"):
         write_exec(build / "bin" / name, "#!/bin/sh\n# SLOPUSER_TEST_KILL_AT\n")

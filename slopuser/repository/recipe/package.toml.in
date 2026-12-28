@@ -1,0 +1,21 @@
+# The slopuser package and its recipe. release.py fills in the version and the SHA-256 of
+# the source archive.
+[package]
+name = "slopuser"
+version = "@VERSION@"
+description = "User accounts, passwords and login"
+license = "MIT"
+maintainer = "Slopinux"
+architecture = ["x86_64"]
+
+[dependencies]
+runtime = []
+build = ["slopcc@>=0.1.2,<0.2.0", "slopcrypto@>=0.1.0,<0.2.0"]
+optional = []
+
+[source]
+file = "slopuser-@VERSION@.tar.gz"
+sha256 = "@SHA256@"
+
+[build]
+script = "./build.sh"

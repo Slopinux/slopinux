@@ -11,7 +11,7 @@ ways and exits 1, one that is killed, one that hangs, a test image without a scr
 that prints the expected text in a longer line. A program slopinit must run as /init: with this
 build's slopinit a boot test passes, with slophello in its place it fails.
 
-Environment: that of sdk-test.py, and KERNEL, TIMEOUT and optionally QEMU_ACCEL.
+Environment: that of sdk-test.py, and KERNEL and optionally TIMEOUT and QEMU_ACCEL.
 """
 from concurrent.futures import ThreadPoolExecutor
 import importlib.util

@@ -1,0 +1,31 @@
+# What goes from Slopinux/slopinux to slopuser's own repository: split-component.py describes
+# the first four keys and split-test.py the others. The library slopauth goes with the five programs
+# (D-271).
+moves = [
+    "docs/slopauth",
+    "docs/slopuser",
+    "scripts/check-no-test-hooks.sh",
+    "scripts/tests/passwd-test.sh",
+    "scripts/tests/slopuser-auth-test.sh",
+    "scripts/tests/slopuser-test.sh",
+    "slopauth",
+    "slopuser",
+    "tests/slopuser",
+]
+copies = ["LICENSE"]
+# The images with the console login have the programs of many components (D-282), and slopuserdb.h is
+# sloplibc's.
+stays = [
+    "login-images",
+    "sloplibc/include/slopuserdb.h",
+    "tests/login-images",
+]
+headers = ["sloplogd"]
+suites = [
+    "passwd-test-run",
+    "passwd-test-ubsan-run",
+    "slopuser-auth-test-run",
+    "slopuser-test-run",
+    "slopuser-test-ubsan-run",
+]
+recipe-suite = "slopuser-auth-test-run"

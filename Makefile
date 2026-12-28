@@ -121,7 +121,9 @@ SDK_TEST_PROGRAMS  := slopbox-ubsan slopbox-guard-test slopbox-ps-race-test \
     sloplogd-ubsan journal-test ratelimit-test ratelimit-test-ubsan journal-fuzz journal-fuzz-ubsan \
     journal-fuzz-debug \
     slopinit-ubsan slopinit-test logfwd-test slopinit-control-test \
-    slopctl-ubsan slopctl-at-path slopctl-at-path-ubsan
+    slopctl-ubsan slopctl-at-path slopctl-at-path-ubsan \
+    slopuser-ubsan login-ubsan login-verify-ubsan passwd-ubsan slopuser-test \
+    slopuser-test-ubsan passwd-test passwd-test-ubsan slopuser-auth-test
 # The spam in it, which tries the components' releases. When spam has moved to its own
 # repository, this is the program of its pinned package (D-254).
 SDK_SPAM           := $(BIN)/spam
@@ -451,7 +453,8 @@ SDK_TEST_COMPONENTS := $(LIBDIR)/start.o $(SLOPLIBC_LIB) $(SLOPLIBC_UBSAN_LIB) $
     $(SLOPCRYPTO_RLIB) $(SLOPTLS_RLIB) $(BUILD)/.audit-spam \
     $(SLOPINIT_AUDIT) $(SLOPCTL_AUDIT) $(SLOPLOGD_AUDIT) $(SLOPLOG_AUDIT) \
     $(TEST_JOURNAL_RECORD_AUDIT) $(TEST_CRASH_WRITER_AUDIT) \
-    $(SLOPSETUP_AUDIT) $(SLOPINSTALL_AUDIT)
+    $(SLOPSETUP_AUDIT) $(SLOPINSTALL_AUDIT) \
+    $(GETTY_AUDIT) $(LOGIN_AUDIT) $(LOGIN_VERIFY_AUDIT) $(PASSWD_AUDIT) $(SLOPUSER_AUDIT)
 
 # One component at a time built from its own directory and the SDK: the same bytes.
 sdk-test: sdk-archive $(SDK_TEST_COMPONENTS) \
@@ -463,11 +466,12 @@ sdk-test: sdk-archive $(SDK_TEST_COMPONENTS) \
 run-recipe-test: sdk
 	@BUILD="$(BUILD)" $(PYTHON) -B scripts/tests/run-recipe-test.py
 
-# Boot tests as a component's repository runs them, and what must make them fail (D-240).
+# Boot tests as a component's repository runs them, and what must make them fail (D-240). Without a
+# TIMEOUT here, each has the one of its repository.
 run-test-sdk: sdk-archive
 	@BUILD="$(BUILD)" ARCHIVE="$(SDK_ARCHIVE)" MAKE="$(MAKE_COMMAND)" CC="$(CC)" LD="$(LD)" \
-	    PYTHON="$(PYTHON)" RUSTC="$(RUSTC)" KERNEL="$(KERNEL)" TIMEOUT="$(TIMEOUT)" \
-	    $(PYTHON) scripts/tests/sdk-boot-test.py
+	    PYTHON="$(PYTHON)" RUSTC="$(RUSTC)" KERNEL="$(KERNEL)" \
+	    TIMEOUT="$(call qemu_timeout,)" $(PYTHON) scripts/tests/sdk-boot-test.py
 
 # A trial release of slophello with scripts/release.py, in copies of a repository of its own
 # (D-241).

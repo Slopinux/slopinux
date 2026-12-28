@@ -1,0 +1,28 @@
+#!/bin/slopsh
+# slopsh-version: 1
+set -eu
+
+cd /build/src/slopuser-@VERSION@
+mkdir -p "$DESTDIR/bin" "$DESTDIR/libexec"
+for source in slopauth/src/*.c slopuser/*.c; do
+    /deps/slopcc/bin/slopcc -c -I/deps/slopcc/include -Islopuser -Islopauth/include -Isloplogd/include \
+        -I/deps/slopcrypto/include -o "$source.o" "$source"
+done
+# An archive, so that each program, above all passwd, gets only what it uses of the library.
+/deps/slopcc/bin/sloparc rcs slopauth/libslopauth.a slopauth/src/*.o
+
+# link PROGRAM OBJECT...
+link() {
+    program=$1
+    shift
+    /deps/slopcc/bin/slopld -static -o "$program" "$@" slopauth/libslopauth.a \
+        /deps/slopcrypto/lib/libslopcrypto.a /deps/slopcc/lib/start.o /deps/slopcc/lib/libsloplibc.a
+}
+link "$DESTDIR/bin/getty" slopuser/getty.c.o
+link "$DESTDIR/bin/login" slopuser/login.c.o
+link "$DESTDIR/bin/slopuser" slopuser/main.c.o
+# An image has a copy of it that is set-user-ID root; the package may not (D-243).
+link "$DESTDIR/libexec/passwd" slopuser/passwd.c.o
+# The other files are login-verify's.
+rm slopuser/getty.c.o slopuser/login.c.o slopuser/main.c.o slopuser/passwd.c.o
+link "$DESTDIR/bin/login-verify" slopuser/*.o

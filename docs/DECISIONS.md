@@ -3507,7 +3507,7 @@ one and mark the old one `Superseded by D-NNN`.
   3. New releases of every recipe that names `/deps/slopcc/lib` or `/deps/slopcc/include`
      (`slophello`, `slopfetch`, `slopbox`, `slopsh`, `slopgfx`, `slopnet`,
      `slopsetup`, `slopinstall`, `test-journal-record`, `test-crash-writer`,
-     `sloplogd`, `sloplog`, `slopinit`, `slopctl`):
+     `sloplogd`, `sloplog`, `slopinit`, `slopctl`, `slopuser`):
      `build = ["slopcc@>=0.1.2", "sloplibc"]` and `/deps/sloplibc/...`, the paths and the
      dependencies in one change, not before `sloplibc` is in the channel. The limit `<0.2.0` of
      D-277 goes in the same change. They work with the old and the new `slopcc`.
