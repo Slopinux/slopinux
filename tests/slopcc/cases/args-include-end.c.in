@@ -1,3 +1,0 @@
-/* Macro arguments do not continue past the end of an included file (as GCC). */
-#include "inc/args-open.h"
-b)

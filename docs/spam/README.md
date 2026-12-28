@@ -107,7 +107,7 @@ item 12 adds history and rollback; it does not make an unsafe database safe late
 
 Items 13 and 14 are the last of the stage. The compiler is original Slopinux code
 (D-064), so the dependency rule (AGENTS.md §3) stays as it is; its scope (language
-subset, assembler, linker) was agreed with the owner on 2026-12-06 (D-095, docs/slopcc/README.md).
+subset, assembler, linker) was agreed with the owner on 2026-12-06 (D-095, [slopcc's README](https://github.com/Slopinux/slopcc/blob/main/docs/slopcc/README.md)).
 
 
 ### Local CLI and atomic database (Stage 8 #5, D-097)
@@ -1165,10 +1165,9 @@ runs a script), the `recipe` cases of `spam-unit`, three `spam-fuzz` families
 (recipes, `--option` arguments, file names) and `make run-test-spam-build` (QEMU: the
 real sandbox). See TESTING.md.
 
-Recipes of the project itself are in `spam/recipes/`: `slopcc`, the C compiler, and
-`slophello`, built with it (Stage 8 #14n, D-219, docs/slopcc/README.md §20). `make
-slopcc-packages` completes them in `build/slopcc-packages/recipes/`, and `make
-run-test-slopcc-package` builds both in QEMU.
+The recipe of `slophello`, built with `slopcc`, is in `spam/recipes/`; `make slophello-package`
+completes it in `build/slophello-package/build/release/recipe/`. The recipe of `slopcc` itself comes
+with its pinned release (D-219, D-278). `make run-test-slopcc-package` builds both in QEMU.
 
 ### Build dependencies from repositories (Stage 8 #11 part 4, D-139)
 

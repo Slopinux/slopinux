@@ -1,11 +1,17 @@
 # Variables of the slopcc build: the C components of this repository compiled by slopcc, their
-# suites and their images. slopcc/ has the compiler and its own suites, and moves to a
-# repository of its own; these files stay here (D-253).
+# suites and their images. slopcc has a repository of its own (D-253, D-278); "README" here and in
+# rules.mk is its docs/slopcc/README.md there.
 
-# These two suites also run on stage 2's tools (14m, slopcc/rules.mk).
-SLOPCC_STAGE2_SUITES += slopcc-build-check-test slopcc-libc-compare-test
+# The release of slopcc that slopcc.lock pins (D-278), unpacked by scripts/slopcc-pin.py. A make
+# that a test starts with a BUILD of its own takes the downloaded file from the first one's.
+SLOPCC_LOCK      := slopcc-build/slopcc.lock
+export SLOPCC_DOWNLOADS ?= $(BUILD)/downloads
+SLOPCC_PACKAGES  := $(BUILD)/slopcc-packages
+# slophello's package and recipe, made with that slopcc (D-219), in release/.
+SLOPHELLO_PACKAGE         := $(BUILD)/slophello-package
+SLOPHELLO_PACKAGE_VERSION := 0.1.0
 
-# The slopcc build (Stage 8 #14i, D-145, docs/slopcc/README.md §15): sloplibc's
+# The slopcc build (Stage 8 #14i, D-145, README §15): sloplibc's
 # start.o and libsloplibc.a (default and debug allocator) and libc-test built by
 # slopcc, slopas, sloparc and slopld alone, in their own tree SLOPB beside the GCC
 # build, which is unchanged. `make slopcc-libc` runs scripts/slopcc-libc.mk through
@@ -16,13 +22,12 @@ SLOPCC_STAGE2_SUITES += slopcc-build-check-test slopcc-libc-compare-test
 # build/slop-O1, with its own run tree, audit stamps and images (each name gets -O1);
 # empty, the default, is the unoptimised build of 14i and 14j.
 # SLOPB_TOOLS is the slopcc to use: the directory of slopcc, slopas, sloparc and slopld. It
-# is the only place where these files name the compiler (D-253): BIN's by default, bin/ of
-# an installed slopcc package, or stage 2's for slopcc-libc-stage2 (14m, D-152), which also
-# sets SLOPB to a tree of its own. This tree's tools must have passed their ELF audit.
-SLOPB_TOOLS    ?= $(BIN)
-SLOPB_TOOLS_READY := $(addprefix $(SLOPB_TOOLS)/,slopcc slopas sloparc slopld) \
-    $(if $(filter $(BIN),$(abspath $(SLOPB_TOOLS))),\
-        $(addprefix $(BUILD)/.audit-,slopcc slopas slopld sloparc))
+# is the only place where these files name the compiler (D-253): bin/ of the pinned package by
+# default, or of any other one, for example a candidate. Then every tool has to be there.
+SLOPB_PINNED_TOOLS := $(SLOPCC_PACKAGES)/packages/slopcc/payload/bin
+SLOPB_TOOLS    ?= $(SLOPB_PINNED_TOOLS)
+SLOPB_TOOLS_READY := $(if $(filter $(SLOPB_PINNED_TOOLS),$(abspath $(SLOPB_TOOLS))),\
+    $(SLOPCC_PACKAGES)/SHA256SUMS,$(addprefix $(SLOPB_TOOLS)/,slopcc slopas sloparc slopld))
 SLOPB_OPT      ?=
 ifneq ($(filter-out -O1,$(SLOPB_OPT)),)
 $(error SLOPB_OPT is empty or -O1, not $(SLOPB_OPT))

@@ -9,9 +9,9 @@
 # (`slopcc-components-images`; the stage 6 root image needs fakeroot, like the default
 # build's in repro-check). Since Stage 8 #14k (D-150) also the UBSan builds: their start.o
 # and four archives, their programs (in slop/bin with the others) and the four UBSan
-# images (`slopcc-components-ubsan-images`). Since Stage 8 #14n (D-219) also the prepared
-# packages and recipes of `slopcc-packages` (with stage 2 they are made from), by their
-# SHA256SUMS, which lists every file of theirs.
+# images (`slopcc-components-ubsan-images`). Since Stage 8 #14n (D-219) also slophello's package
+# and recipe, by their SHA256SUMS, which lists every file of theirs; the program in it must be
+# that of the slopcc build, which has other rules. Both builds use the pinned slopcc (D-278).
 # Kept apart from repro-test.sh (make repro-check) and run last in make check (D-145
 # choice 13), so that a failure of the slopcc build cannot stop make check before a
 # target of the default build.
@@ -52,11 +52,11 @@ fail() {
 }
 
 if ! make --no-print-directory BUILD="$B1" slopcc-libc slopcc-libc-initramfs \
-        slopcc-components-images slopcc-components-ubsan-images slopcc-packages >"$log1" 2>&1; then
+        slopcc-components-images slopcc-components-ubsan-images slophello-package >"$log1" 2>&1; then
     fail "first build failed; log: $log1"
 fi
 if ! make --no-print-directory BUILD="$B2" slopcc-libc slopcc-libc-initramfs \
-        slopcc-components-images slopcc-components-ubsan-images slopcc-packages >"$log2" 2>&1; then
+        slopcc-components-images slopcc-components-ubsan-images slophello-package >"$log2" 2>&1; then
     fail "second build failed; log: $log2"
 fi
 
@@ -105,14 +105,13 @@ for f in slopcc-initramfs.cpio slopcc-slopinit-initramfs.cpio slopcc-login-initr
          slopcc-slopnet-initramfs.cpio slopcc-stage6-root.img \
          slopcc-libc-test-ubsan-initramfs.cpio slopcc-slopinit-ubsan-initramfs.cpio \
          slopcc-login-ubsan-initramfs.cpio slopcc-stage6-root-ubsan.img \
-         slopcc-packages/SHA256SUMS; do
+         slophello-package/build/release/SHA256SUMS; do
     compare_pair "$f" "$B1/$f" "$B2/$f"
 done
 
-# Exercise an interpreter with an argument during the real package transitions.
-if ! PYTHON="${PYTHON:-python3} -B" sh scripts/tests/slopcc-package-order.sh "$B1" >>"$log1" 2>&1; then
-    fail "incremental packages differ from the slophello recipe; log: $log1"
-fi
+cmp -s "$B1/slop/bin/slophello" \
+    "$B1/slophello-package/build/release/tree/payload/bin/slophello" ||
+    fail "slophello in its package is not the slopcc build's"
 
 if [ "$failures" -eq 0 ]; then
     result=PASS
@@ -123,7 +122,7 @@ fi
     echo "test: reproducibility of the slopcc build of sloplibc"
     echo "when: $stamp"
     echo "builds: $B1, $B2"
-    echo "checks: slop/ start.o, libsloplibc.a, libsloplibc-debug.a, libc-test, libc-test-debug and the two slopcc-libc-test initramfs archives; since 14j libslopcrypto.a, libslopauth.a, the $slop_programs component programs of slop/bin and the five slopcc component images; since 14k the UBSan start.o, the four UBSan archives and the four UBSan images; since 14n the SHA256SUMS of slopcc-packages are byte-identical"
+    echo "checks: slop/ start.o, libsloplibc.a, libsloplibc-debug.a, libc-test, libc-test-debug and the two slopcc-libc-test initramfs archives; since 14j libslopcrypto.a, libslopauth.a, the $slop_programs component programs of slop/bin and the five slopcc component images; since 14k the UBSan start.o, the four UBSan archives and the four UBSan images; since 14n the SHA256SUMS of slophello's package are byte-identical; its slophello is the slopcc build's"
     echo "result: $result"
     if [ -s "$NOTES" ]; then
         sed 's/^/failure: /' "$NOTES"

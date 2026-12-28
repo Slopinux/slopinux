@@ -22,10 +22,8 @@ packages of sloplibc and slopcrypto must have exactly their headers, the library
 start.o (D-261).
 A component that links one gets its source as such an archive, made here from the library's
 files, and curl serves that too, as it does the header of another program (D-272). spam's suites must refuse a sloptls without the files for tests.
-slopcc's release has two packages, which must be those of `make slopcc-packages`, and the
-recipe's result must be the package itself (D-255).
 sloplibc must be built and tested without the SDK's own sloplibc: its test programs have the same
-bytes when everything in the SDK that is or contains it is spoiled. slopbox and slopcc with a
+bytes when everything in the SDK that is or contains it is spoiled. slopbox with a
 sloplibc.lock must link that sloplibc, and may not find the SDK's headers (D-260). The same holds
 for slopcrypto, with sloptls as the component that has a slopcrypto.lock (D-263). With a
 sloplibc.lock sloplogd leaves out the fuzz build that needs the debug allocator (D-273).
@@ -470,11 +468,7 @@ def test_written(work, component, lists):
           f"a file was lost or added: {sorted(new)}")
     changed = {name for name in moved if moved[name] != new[name]}
     check(all(name.startswith(f"docs/{component}/") and name.endswith(".md")
-              for name in changed - {"slopinux.commit"}), f"changed: {changed}")
-    if "slopinux.commit" in new:
-        check((out / "slopinux.commit").read_text()
-              == f"{git(source, 'rev-parse', 'HEAD').strip()} {split.SLOPINUX}\n",
-              "slopinux.commit was not filled in")
+              for name in changed), f"changed: {changed}")
     inside = {parent for name in new for parent in (out / name, *(out / name).parents)
               if parent.is_relative_to(out)}
     for name in new:
@@ -667,9 +661,6 @@ def test_use(work, component, lists):
             test_library_package(component, out / "build/release/tree/payload", output)
         return
     check("updated from 0.0.0 and rolled back" in output, output)
-    if component == "slopcc":
-        test_slopcc_release(work)
-        return
     payload = out / "build/release/tree/payload"
     programs = sorted(contents(payload))  # each with its directory, such as bin/slopbox
     package = split.tomllib.loads((ROOT / "packages/base.toml").read_text())[component]
@@ -702,100 +693,6 @@ def contents(top):
 
 def modes(top):
     return {name: f"{stat.S_IMODE(mode):04o}" for name, (mode, _) in contents(top).items()}
-
-
-def test_slopcc_release(work):
-    release = work / "repository/build/release"
-    here = BUILD / "slopcc-packages"
-    for made, ordinary_one in (("slopcc/tree", "packages/slopcc"),
-                               ("slopcc/recipe", "recipes/slopcc"),
-                               ("slopcc-bootstrap/tree", "packages/slopcc-bootstrap")):
-        there = contents(here / ordinary_one)
-        check(there and contents(release / made) == there,
-              f"{made} is not what make slopcc-packages writes here")
-    tools = work / "recipe/deps/slopcc-bootstrap"
-    shutil.copytree(release / "slopcc-bootstrap/tree/payload", tools)
-    run_recipe(work, release / "slopcc/recipe")
-    check(contents(work / "recipe/build") == contents(release / "slopcc/tree/payload"),
-          "the recipe does not build the package")
-    test_slopcc_version(work, release)
-
-
-def test_slopcc_version(work, release):
-    """Only make-slopcc-packages.py says which version a release has. SLOPCC_VERSION, by which
-    the trial gets its 0.0.0, changes nothing (#552)."""
-    out, good = work / "repository", contents(release)
-    version = split.tomllib.loads((release / "slopcc/tree/package.toml").read_text())[
-        "package"]["version"]
-
-    def again(*args, **variables):
-        for name in ("release", "previous", "slopcc-packages", "previous-packages"):
-            shutil.rmtree(out / "build" / name, ignore_errors=True)
-        return make(out, f"VERSION={version}", *args, variables=variables)
-
-    other = "SLOPCC_VERSION=0.1.99"
-    for args, variables in (((), {"SLOPCC_VERSION": "0.1.99"}), ((other,), {}),
-                            (("-e",), {"SLOPCC_VERSION": "0.1.99"})):
-        status, output = again("release", *args, **variables)
-        check(status == 0 and "updated from 0.0.0 and rolled back" in output
-              and contents(release) == good,
-              f"{args} and {variables} change the release {version}: {output}")
-    status, output = again("release", "VERSION=0.1.99", "RELEASE_VERSION=0.1.99")
-    check(status != 0 and f"but this is version {version}" in output and not release.exists(),
-          f"RELEASE_VERSION is not that of the script: {output}")
-    # Packages made before with another version are noticed in what is released.
-    status, output = again("slopcc-packages", "release", other)
-    check(status != 0 and f"slopcc/tree/package.toml does not have version {version}" in output,
-          f"a release of packages with another version: {output}")
-
-
-def test_slopcc_rules(work):
-    """A change of the build rules gives new programs of the release, here only asked with -q."""
-    out = work / "repository"
-    built = f"{out}/build/slop-stage2-O0/.built"
-    status, output = make(out, "-q", built)
-    check(status == 0, f"after make release stage 2 is old: {output}")
-    for name in ("Makefile", "settings.mk", "sdk/SHA256SUMS", "slopcc/vars.mk", "slopcc/rules.mk",
-                 "sloplibc/objects.mk"):
-        times = (out / name).stat()
-        os.utime(out / name)
-        status, output = make(out, "-q", built)
-        check(status == 1, f"a newer {name} does not make stage 2 again: {output}")
-        os.utime(out / name, ns=(times.st_atime_ns, times.st_mtime_ns))
-
-
-def test_slopcc_copy(work):
-    """slopcc's copy of sloplibc follows the SDK, and make clean deletes it."""
-    out = work / "repository"
-    listed = out / "sdk/source/sloplibc/objects.mk"
-    sums, old = out / "sdk/SHA256SUMS", digest(listed)
-    listed.write_text(listed.read_text() + "# a newer SDK\n")
-    sums.write_text(sums.read_text().replace(old, digest(listed)))
-    check(not (out / "sloplibc/objects.mk").read_text().endswith("# a newer SDK\n"),
-          "the copy is the SDK's own file")
-    status, output = make(out, "sloplibc-copy-test")
-    check(status == 0 and "sloplibc-copy-test: PASS" in output
-          and (out / "sloplibc/objects.mk").read_text().endswith("# a newer SDK\n"),
-          f"the copy of sloplibc is old: {output}")
-    check(git(out, "status", "--porcelain") == "", "git sees a generated file")
-    status, output = make(out, "clean")
-    check(status == 0 and not any((out / name).exists() for name in ("build", "sdk", "sloplibc")),
-          f"make clean left something: {output}")
-
-    # With a sloplibc.lock that sloplibc is compiled and linked instead.
-    archive = source_archive("slopcc", "sloplibc")
-    candidate(out, archive)
-    status, output = make(out, "sloplibc-copy-test")  # without -j the order is always the same
-    with tarfile.open(archive) as tar:
-        listed = {member.name for member in tar if member.isfile()}
-    found = {path.relative_to(out).as_posix() for path in (out / "sloplibc").rglob("*")
-             if path.is_file()} - {"sloplibc/.unpacked"}
-    check(status == 0 and found == listed, f"sloplibc/ is not the candidate: {output}")
-    status, output = make(out, "-j2", "sloplibc-copy-test", f"{out}/build/.audit-slopas")
-    check(status == 0 and "sloplibc-copy-test: PASS" not in output
-          and (out / "sloplibc/library.mk").exists() and ordinary(out / "build/bin", ["slopas"]),
-          f"slopcc with a sloplibc.lock: {output}")
-    links_candidate(out, "slopas")
 
 
 def candidate(out, archive, change=None):
@@ -1067,7 +964,8 @@ def test_recipe(work, programs, suite):
     (tools / "bin").mkdir(parents=True)
     (tools / "lib").mkdir()
     for name in ("slopcc", "slopas", "slopld"):
-        (tools / "bin" / name).symlink_to(BUILD / "bin" / name)
+        (tools / "bin" / name).symlink_to(
+            BUILD / "slopcc-packages/packages/slopcc/payload/bin" / name)
     for name in ("start.o", "libsloplibc.a"):
         (tools / "lib" / name).symlink_to(BUILD / "sdk/lib" / name)
     (tools / "include").symlink_to(BUILD / "sdk/include")
@@ -1393,7 +1291,8 @@ def test_candidate(work, suite):
 
 def test_clean(work):
     """`make clean` and .gitignore spare the sources of a component that has the name of another
-    one's generated directory, as sloplibc has of slopcc's."""
+    one's generated directory, as sloplibc has of slopcc's, and not a directory that split.toml
+    names as generated. The commit of this repository is written into a slopinux.commit."""
     source, out = work / "clean-source", work / "clean"
     git(work / "source", "clone", "--quiet", ".", source)
     added = source / "sloplibc/repository"
@@ -1412,18 +1311,25 @@ def test_clean(work):
         git(source, "commit", "--quiet", "--message", "a repository for sloplibc", env=IDENTITY)
         return run_script(source, "sloplibc", directory)
 
-    status, output = written(out)
+    (added / "slopinux.commit").write_text("COMMIT\n")
+    status, output = written(out, generated=["copied"])
     check(status == 0, output)
+    check((out / "slopinux.commit").read_text()
+          == f"{git(source, 'rev-parse', 'HEAD').strip()} {split.SLOPINUX}\n",
+          "slopinux.commit was not filled in")
     edited, new = "sloplibc/src/string.c", "sloplibc/src/new.c"
     text = (out / edited).read_text() + "/* an edit */\n"
     (out / edited).write_text(text)
     (out / new).write_text("/* a new file */\n")
-    for name in ("build", "sdk"):
+    for name in ("build", "sdk", "copied"):
         (out / name).mkdir()
+        (out / name / "file").touch()
+    check(git(out, "status", "--porcelain") == f" M {edited}\n?? {new}\n",
+          "git sees a generated directory")
     result = subprocess.run([os.environ["MAKE"], "clean"], cwd=out, env=sdk_test.environment(),
                             text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     check(result.returncode == 0 and not (out / "build").exists()
-          and not (out / "sdk").exists(), result.stdout)
+          and not (out / "sdk").exists() and not (out / "copied").exists(), result.stdout)
     check((out / edited).exists() and (out / edited).read_text() == text and (out / new).exists(),
           "make clean deleted sources of sloplibc")
     check(git(out, "status", "--porcelain") == f" M {edited}\n?? {new}\n",
@@ -1559,9 +1465,6 @@ def main():
     test_pins(work)
     if component == "spam":
         test_candidate(work, lists["suites"][0])
-    if component == "slopcc":
-        test_slopcc_rules(work)
-        test_slopcc_copy(work)
     if component == "sloptls":
         test_library_release(work)
     if component == "sloplogd":

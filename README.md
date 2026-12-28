@@ -82,8 +82,9 @@ for the system scope, on every login `PATH`. Repositories remain later work item
 ## Building and running
 
 Requires an x86_64 Linux host with GCC, GNU binutils, make, Python 3, cpio (for
-`analyze-test`), QEMU and pinned Rust 1.96.0 with Clippy (no Cargo); exact versions are in
-[`docs/DEPENDENCIES.md`](docs/DEPENDENCIES.md).
+`analyze-test`), curl, QEMU and pinned Rust 1.96.0 with Clippy (no Cargo); exact versions are in
+[`docs/DEPENDENCIES.md`](docs/DEPENDENCIES.md). The first `make check` or `make run-tests` needs the
+network once: it fetches the pinned release of `slopcc` (D-278).
 
 ```
 make check-env   # verify the build host; name every missing required tool
@@ -143,7 +144,7 @@ module tree (as the network test images do). No root privileges or host network
 changes are needed. Internet ping also depends on the host's ping socket permissions
 and the destination accepting ICMP; see [docs/slopnet/README.md](docs/slopnet/README.md#development-boot).
 
-Every pull request and every push to `main` runs `make check`, `make run-tests` and
+Every pull request and every push to `main` runs `make check`, `make run-tests`, `make run-tests-media` and
 `make slopcc-components-test` on GitHub Actions (`.github/workflows/ci.yml`, D-085).
 
 If `/etc/passwd`, `/etc/group` or `/etc/shadow` is damaged or has unsafe permissions,
@@ -260,7 +261,7 @@ before `make clean`, which removes `build/`. `make image` builds just the pristi
 | spam | SPAM (Slop PAckage Manager): packages, repositories, profiles; see docs/spam/README.md |
 | slopcrypto | Hashing, signatures, randomness for package verification |
 | slopnet | Interfaces, addresses, routes, DNS resolver, DHCP client and diagnostics |
-| slopcc | Original C compiler (Stage 8 #14, in progress: so far the preprocessor, `slopcc -E`, the parser, `slopcc --dump-tree`, semantic analysis, `slopcc -fsyntax-only` and `--dump-types`, code generation for integer, pointer and floating-point code, variadic functions, structures by value, builtins and `__asm__`, `slopcc -S` and `slopcc -c`, the assembler `slopas`, the static linker `slopld` and the archiver `sloparc`, which together build sloplibc, libc-test and every other C component; the command `cc` runs them to turn C files into a program); see docs/slopcc/README.md |
+| slopcc | Original C compiler (Stage 8 #14, in progress: so far the preprocessor, `slopcc -E`, the parser, `slopcc --dump-tree`, semantic analysis, `slopcc -fsyntax-only` and `--dump-types`, code generation for integer, pointer and floating-point code, variadic functions, structures by value, builtins and `__asm__`, `slopcc -S` and `slopcc -c`, the assembler `slopas`, the static linker `slopld` and the archiver `sloparc`, which together build sloplibc, libc-test and every other C component; the command `cc` runs them to turn C files into a program); see [its README](https://github.com/Slopinux/slopcc/blob/main/docs/slopcc/README.md) in its own repository; a pinned release compiles the components here for tests |
 
 Details: [`docs/VISION.md`](docs/VISION.md), [`docs/ROADMAP.md`](docs/ROADMAP.md),
 [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).

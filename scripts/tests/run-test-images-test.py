@@ -22,7 +22,7 @@ not stop on: any `warning:` make prints while reading the makefiles (for example
 "overriding recipe for target" when two rules give one target a recipe, as the slopcc
 build's account-tool audit stamps had after a merge, D-149), and an ELF-audit stamp
 (`.audit-*`) listed with a `%` in its name (a pattern rule that `make -pq` shows like a
-target, which slopcc-diff and slopld-diff then try to build, D-145).
+target, which slopcc-diff and slopld-diff in slopcc's repository then try to build, D-145).
 
 It also compares every QEMU suite of the slopcc build with the default build's suite of
 the same name without `-slopcc`: the boot command must be the same, variable by variable,

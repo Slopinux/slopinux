@@ -13,8 +13,9 @@ both into a repository of the user's, then the script reads and runs them at
 root onto a tmpfs.
 
 With the argument `slopcc-package` it builds the image of run-test-slopcc-package instead
-(D-219): the same programs without sandbox-probe, and in /fixtures what `make
-slopcc-packages` made (the self-test runs its second suite when it finds that), the package that
+(D-219): the same programs without sandbox-probe, and in /fixtures the packages and the recipe of
+the pinned slopcc release (the self-test runs its second suite when it finds them) and those of
+slophello, which `make slopcc-packages slophello-package` write, the package that
 sloplibc's own repository prepares, and in /fixtures/reference the slophello that a recipe must
 give with that library (D-261).
 """
@@ -144,6 +145,9 @@ if slopcc:
     SCRIPTS = {}
     for name in ["packages", "recipes"]:
         shutil.copytree(build / "slopcc-packages" / name, work / "fixtures" / name)
+    for name, part in [("packages", "tree"), ("recipes", "recipe")]:
+        shutil.copytree(build / "slophello-package/build/release" / part,
+                        work / "fixtures" / name / "slophello")
     shutil.copytree(build / "sloplibc-package/tree", work / "fixtures/packages/sloplibc")
     (work / "fixtures/reference").mkdir(mode=0o755)
     shutil.copy(build / "sloplibc-package/slophello", work / "fixtures/reference/slophello")

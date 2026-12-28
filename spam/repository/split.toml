@@ -53,7 +53,7 @@ copies = [
     "LICENSE",
     "slophello/slophello.c",
 ]
-# LIVE-REPO.md describes the repository of all packages, spam/recipes are slopcc's packages, and
+# LIVE-REPO.md describes the repository of all packages, spam/recipes has slophello's recipe, and
 # the path test is one of slopsh.
 stays = ["docs/spam/LIVE-REPO.md", "scripts/tests/slopsh-spam-path-test.py", "spam/recipes"]
 libraries = ["sloptls"]

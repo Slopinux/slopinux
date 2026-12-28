@@ -1,1 +1,0 @@
-tests/slopcc/cases/pragma-once.c.in:1: error: #pragma once is not supported; use an include guard

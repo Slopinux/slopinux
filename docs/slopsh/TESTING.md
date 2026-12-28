@@ -64,7 +64,7 @@ package.
 | `run-test-slopsh` (`scripts/tests/slopsh-console-test.py`) | the `make run` image: `slopinit`, `sloplog`, `slopuser`, `slopbox`, `slopnet` |
 | `smoke.sl`, `posix.sl` and the other slopsh checks of `run-test-slopinit` and its variants | `slopinit` and its self-test; `posix.sl` also runs in `slopsh-test` |
 | `slopsh-left-out-test`, `slopsh-spam-path-test` | the rules of `slopcc`'s slopsh suites, which they check |
-| `slopsh-test-slopcc`, `slopsh-test-ubsan-slopcc`, `slopsh-fuzz-ubsan-slopcc`, `slopcc-slopsh-opt-test`, the `slopcc` builds and comparisons | `slopcc`; phase 3C of [DECENTRALIZATION.md](../DECENTRALIZATION.md) decides where they run |
+| `slopsh-test-slopcc`, `slopsh-test-ubsan-slopcc`, `slopsh-fuzz-ubsan-slopcc`, `slopcc-slopsh-opt-test`, the `slopcc` builds and comparisons | the pinned `slopcc`; they are [`slopcc-build/`](../slopcc-build/TESTING.md)'s |
 | the slopsh limits in `component-limits-test` | the `slopcc` targets |
 | the `spam` sandbox and build suites | `spam`, `slopbox` |
 | the login, network, graphics, Stage 6 and Stage 10 suites | the images |

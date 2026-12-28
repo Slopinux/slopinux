@@ -1,11 +1,10 @@
-# Continuous integration (D-085, D-087, D-149, D-152, D-244): `make check`, `make
-# run-tests`, `make run-tests-media`, `make slopcc-components-test`, `make
-# slopcc-stage2-suites` and `make slopcc-stage2-opt-suites` on every pull request and every
-# push to main, on GitHub's x86_64 Linux runners.
+# Continuous integration (D-085, D-087, D-149, D-244): `make check`, `make run-tests`, `make
+# run-tests-media` and `make slopcc-components-test` on every pull request and every push to
+# main, on GitHub's x86_64 Linux runners.
 #
 # The build host is the one docs/DEPENDENCIES.md describes: an Arch Linux container
 # whose packages come from one fixed Arch Linux Archive snapshot, so a CI result names
-# exact tool versions and does not change when Arch updates. Nine jobs run in parallel:
+# exact tool versions and does not change when Arch updates. Five jobs run in parallel:
 # `make check` and `make run-tests` as an ordinary user (`slop`), as on a developer host,
 # where suites that need root or extra capabilities report SKIP exactly as they do
 # locally; and `make check` again as root (D-087), with Docker's default capability
@@ -14,17 +13,13 @@
 # `make check` as root on a developer host. `make run-tests` is not repeated as root,
 # because the QEMU suites already run their checks as root inside the guest. `make
 # slopcc-components-test` runs the components' host suites once more, on the programs
-# built by slopcc's tools (D-149 choice 1). `make slopcc-stage2-suites` and
-# `make slopcc-stage2-opt-suites` run slopcc's own suites once more, on the slopcc, slopas,
-# slopld and sloparc that slopcc's tools built (D-152 choices 7 and 12): two jobs, because
-# one would come close to the time limit on a slow runner. `make run-tests-media` boots the
-# disk, the installer and Live through UEFI firmware and SlopBoot (D-244). Only that job
-# installs the tools for it and checks out SlopBoot, and it builds nothing else.
+# built by the pinned slopcc (D-149 choice 1, D-278), which make downloads from its release page.
+# slopcc's own suites run in its repository. `make run-tests-media` boots the disk, the installer
+# and Live through UEFI firmware and SlopBoot (D-244). Only that job installs the tools for it and
+# checks out SlopBoot, and it builds nothing else.
 #
-# Each `make check` above is two jobs, `make check-rest` and `make check-slopcc-opt`,
-# which together run every suite of `make check` (D-236; make check-parts-test). A pull
-# request that changes documentation only runs none of these jobs, only the short one
-# that also checks the commit credits.
+# A pull request that changes documentation only runs none of these jobs, only the short one
+# that also checks the commit credits (D-236).
 #
 # Changing a tool version means changing ARCH_SNAPSHOT here (or RUST_VERSION in
 # scripts/toolchain.mk, which this workflow reads), then updating docs/DEPENDENCIES.md with the
@@ -99,10 +94,8 @@ jobs:
     # clear "true" they run: on a push, and when the first job failed or was skipped.
     needs: attribution
     if: ${{ !cancelled() && needs.attribution.outputs.docs_only != 'true' }}
-    # The ordinary-user jobs are named after their target ("make check-rest", "make
-    # check-slopcc-opt", "make run-tests", "make run-tests-media",
-    # "make slopcc-components-test", "make slopcc-stage2-suites",
-    # "make slopcc-stage2-opt-suites").
+    # The ordinary-user jobs are named after their target ("make check", "make
+    # run-tests", "make run-tests-media", "make slopcc-components-test").
     name: make ${{ matrix.target }}${{ matrix.user == 'root' && ' (root)' || '' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 120
@@ -115,10 +108,7 @@ jobs:
         # build: what to build before the target runs, if not everything (all).
         # packages, submodules: tools and Git submodules that only this job needs.
         include:
-          - target: check-rest
-            user: slop
-            dir: /home/slop/slopinux
-          - target: check-slopcc-opt
+          - target: check
             user: slop
             dir: /home/slop/slopinux
           - target: run-tests
@@ -133,16 +123,7 @@ jobs:
           - target: slopcc-components-test
             user: slop
             dir: /home/slop/slopinux
-          - target: slopcc-stage2-suites
-            user: slop
-            dir: /home/slop/slopinux
-          - target: slopcc-stage2-opt-suites
-            user: slop
-            dir: /home/slop/slopinux
-          - target: check-rest
-            user: root
-            dir: /root/slopinux
-          - target: check-slopcc-opt
+          - target: check
             user: root
             dir: /root/slopinux
     container:
@@ -185,12 +166,12 @@ jobs:
           # -uu also downgrades: every package ends up at the snapshot's version.
           install -Syy archlinux-keyring
           install -Suu \
-              gcc binutils make python git cpio diffutils grep sed gawk findutils \
+              gcc binutils make python git curl cpio diffutils grep sed gawk findutils \
               coreutils e2fsprogs fakeroot qemu-system-x86 qemu-system-x86-firmware \
-              qemu-user linux-zen rustup openssl ${{ matrix.packages }}
+              linux-zen rustup openssl ${{ matrix.packages }}
           # linux-zen's mkinitcpio hook installs D-010's default kernel path.
           test -f /boot/vmlinuz-linux-zen
-          pacman -Q gcc binutils python qemu-system-x86 qemu-user linux-zen fakeroot rustup \
+          pacman -Q gcc binutils python qemu-system-x86 linux-zen fakeroot rustup \
               openssl ${{ matrix.packages }}
 
       - uses: actions/checkout@v7
@@ -316,7 +297,7 @@ jobs:
 
       # sdk-test made and tested it. The tag sdk-N publishes this file (sdk-release.yml).
       - name: Keep the SDK archive
-        if: github.event_name == 'push' && matrix.target == 'check-rest' && matrix.user != 'root'
+        if: github.event_name == 'push' && matrix.target == 'check' && matrix.user != 'root'
         uses: actions/upload-artifact@v7
         with:
           name: sdk
@@ -327,8 +308,8 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          # The name of the job's target, for example check-rest-reports and, for the
-          # root jobs, check-rest-root-reports.
+          # The name of the job's target, for example check-reports and, for the root job,
+          # check-root-reports.
           name: ${{ matrix.target }}${{ matrix.user == 'root' && '-root' || '' }}-reports
           path: |
             ${{ matrix.dir }}/build/reports/

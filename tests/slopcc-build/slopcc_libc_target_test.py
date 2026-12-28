@@ -61,9 +61,6 @@ def make_variables():
                   b"print-paths:\n"
                   b"\t@printf 'stamp %s\\n' \"$(SLOPB_STAMP)\"\n"
                   b"\t@printf 'audit %s\\n' $(SLOPB_AUDITS) $(SLOPB_TOOLS_RECORD)\n"
-                  b"\t@printf 'audit %s\\n' $(BUILD)/.audit-slopcc "
-                  b"$(BUILD)/.audit-slopas $(BUILD)/.audit-slopld "
-                  b"$(BUILD)/.audit-sloparc\n"
                   b"\t@printf 'tool %s\\n' \"$(SLOPB_TOOLS)/slopcc\" "
                   b"\"$(SLOPB_TOOLS)/slopas\" \"$(SLOPB_TOOLS)/sloparc\" "
                   b"\"$(SLOPB_TOOLS)/slopld\"\n")

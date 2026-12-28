@@ -103,7 +103,6 @@ The host compiler below is a separate build dependency.
 | GNU awk (`gawk`) | 5.4.1 | `passwd-test` shadow fixtures | yes | yes 2026-12-05 |
 | `cpio` | 2.15 | `analyze-test` scratch-tree copy; initramfs images now use `scripts/mkcpio.py` (D-020) | yes | yes 2026-12-01 |
 | qemu-system-x86_64 | 11.1.4 | Kernel/initramfs boot tests; `-accel kvm` where KVM starts, `-accel tcg` otherwise (`scripts/qemu-accel.sh`, D-081); QMP (`-qmp unix:`) for VGA keys and framebuffer screenshots; optional GTK/SDL display for `make run-vga`/`run-gfx` (D-123, D-126) | yes, from Stage 1 | yes 2026-12-01; with KVM 2026-12-06 in CI (runs 47644461746, 47646208347); QMP/`-display none` VGA and framebuffer tests 2026-12-10 |
-| `qemu-x86_64` (QEMU user mode, Arch package `qemu-user`) and its TCG plugin interface | 11.1.4 | Counts the user-space instructions a program executes (Stage 8 #14l, D-151): `scripts/count-insns.sh` runs a command under `qemu-x86_64 -plugin build/tools/qemu-insn-count.so`, the plugin being original Slopinux code (`scripts/qemu-insn-count.c`, a build-time tool compiled by GCC with `-shared -nostdlib`, never in an image); used by `make qemu-insn-count-test` and `make slopcc-opt-gain` (part of `make check`; criterion 12.6). `make qemu-insn-count-check` also compiles the plugin against QEMU's own `qemu-plugin.h` (package `qemu-common`, which includes glib's headers: `glib2`, both installed with qemu-system-x86) to check its declarations. CI installs `qemu-user`; the dev container image `slopinux-dev:qemu-user` has it | yes, from Stage 8 #14l | yes 2026-12-13 (dev container `slopinux-dev:qemu-user`: counts deterministic over repeated runs and fresh containers, docs/slopcc/README.md §18) |
 | rustc and Clippy (rustup) | **stable 1.96.0 or newer**, with Clippy matching the selected compiler (D-099). Defaults use `~/.cargo/bin`; override `RUSTC`/`CLIPPY` to select another toolchain. CI installs the minimum 1.96.0. Cargo is not used (D-065) | Rust components: SPAM, from Stage 8 #1 | yes from Stage 8 #1 | yes 2026-12-05 (1.96.0); 2026-12-06 (1.99.1, D-099) |
 
 Clang builds SlopBoot only; everything else is built with GCC (D-009).
@@ -116,7 +115,7 @@ Stage 9 was built and tested on an arm64 Mac, not on the host above.
 |---|---|---|---|
 | Docker Desktop | 29.10.1 (Rosetta x86_64 emulation) | Runs the x86_64 `slopinux-dev` container | yes 2026-12-05 |
 | `slopinux-dev` image (Arch Linux x86_64) | GCC 16.2.1 20260810, GNU make 4.4.1, Python 3.14.10, QEMU 11.1.4, kernel package 7.3.6-zen1-2-zen | Compiling, build-side checks and `make run-tests`; a QEMU guest booted from it runs the host suites | yes 2026-12-05 |
-| `slopinux-dev:qemu-user` image | the image above plus `qemu-x86_64` (QEMU user mode) 11.1.4 | Running x86-64 test programs such as libc-test where Rosetta crashes them (Stage 8 #14f, #14i; its known artefacts, seven libc-test checks, are listed in docs/slopcc/README.md §15), and since Stage 8 #14l the instruction counts of `make qemu-insn-count-test` and `make slopcc-opt-gain` (D-151) | yes 2026-12-13 |
+| `slopinux-dev:qemu-user` image | the image above plus `qemu-x86_64` (QEMU user mode) 11.1.4 | Running x86-64 test programs such as libc-test where Rosetta crashes them (Stage 8 #14f, #14i; its known artefacts, seven libc-test checks, are listed in [slopcc's README](https://github.com/Slopinux/slopcc/blob/main/docs/slopcc/README.md) §15). No suite here needs it; `slopcc`'s repository also counts instructions with it (D-151) | yes 2026-12-13 |
 
 The image is defined by `scripts/dev-container/` on the `rust-rewrite` branch (D-047),
 not on `main`.
@@ -128,10 +127,11 @@ not on `main`.
 | GitHub-hosted runner | `ubuntu-24.04`, x86_64 | Runs the CI container; `/dev/kvm` is passed in, and `make run-tests` requires QEMU to use it (`QEMU_ACCEL=kvm`, D-081) | yes 2026-12-05 (run 47577471456, `/dev/kvm` present) |
 | `archlinux` container image | `base-20261129.0.632636` (Docker Hub) | Base of the CI build host | yes 2026-12-05 |
 | Arch Linux Archive | snapshot 2026/12/05 | The only package source in CI: the versions in the build-host table above, plus `linux-zen` 7.3.6-zen1-2 and `rustup` 1.29.3. The job `make run-tests-media` alone adds `clang`, `lld`, `dosfstools`, `mtools`, `libisoburn` and `edk2-ovmf` (D-244); its log prints their versions | yes 2026-12-05 (snapshot databases, and `pacman -Q` in run 47577471456) |
+| `qemu-x86_64` (Arch package `qemu-user`) | the snapshot's | `component.yml` installs it for `slopcc`'s CI, which counts instructions with it (D-151). Nothing in this repository runs it | yes 2026-12-28 (`slopcc`'s CI) |
 | rustup toolchain | 1.96.0, profile `minimal`, `clippy` | Rust in CI (D-065) | yes 2026-12-05 (`check-env` in run 47577471456) |
 | `actions/checkout`, `actions/cache`, `actions/upload-artifact` | v7, v6, v7 | Checkout, package and toolchain cache, report upload | yes 2026-12-05 |
 | `gh` | the runner image's | `sdk-release.yml` publishes the SDK archive that CI tested (D-242) | no: it runs with the first `sdk-N` tag |
-| `curl` | the snapshot's | `component.yml`: a component's Makefile fetches its pinned SDK (D-242) | no: it runs with the first component that calls the workflow |
+| `curl` | the snapshot's in CI; the host's elsewhere | Fetches the pinned release of `slopcc` that `slopcc-build/` uses, once per change of `slopcc-build/slopcc.lock` (D-278); in `component.yml` a component's Makefile fetches its pinned SDK (D-242) | yes 2026-12-27 (`make slopcc-packages`, curl 8.24.0 on the host) |
 
 CI builds/tests a copy of the repository under `/home/slop/slopinux` (D-088),
 using the existing `cp`/`chown` tools. The shared `/__w` ancestors belong to uid

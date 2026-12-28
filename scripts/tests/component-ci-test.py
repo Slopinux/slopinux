@@ -22,10 +22,9 @@ import tempfile
 import textwrap
 
 WORKFLOWS = Path(__file__).resolve().parents[2] / ".github" / "workflows"
-SETTINGS = Path(__file__).resolve().parents[2] / "slopcc/repository/settings.mk"
 TOOLCHAIN = Path(__file__).resolve().parents[1] / "toolchain.mk"
-PARTS = ["check, run-tests and release",
-         *re.search(r"^\.PHONY: system (system-.*)$", SETTINGS.read_text(), re.M)[1].split()]
+# The last three are the system- targets of settings.mk in slopcc's repository (D-255).
+PARTS = ["check, run-tests and release", "system-check", "system-stage2", "system-stage2-opt"]
 # The steps of sdk-release.yml, however its lines are broken: which run's archive it takes,
 # what stops it and what it publishes. Change it here too, after a review.
 RELEASE = """
@@ -141,7 +140,7 @@ def check(ci, component, release):
     if "secrets" in code or "github.token" in code:
         problems.append("component.yml uses a secret")
     kept = re.search(r"^      - name: Keep the SDK archive\n"
-                     r"        if: github\.event_name == 'push' && matrix\.target == 'check-rest'"
+                     r"        if: github\.event_name == 'push' && matrix\.target == 'check'"
                      r" && matrix\.user != 'root'\n        uses: .*\n        with:\n"
                      r" +name: sdk\n +path: \S+ \S+ \S+/(slopinux-sdk-\*\.tar\.gz)\n", ci, re.M)
     if not kept or "--name sdk --dir sdk" not in release or \
@@ -184,7 +183,7 @@ def main():
         (1, "name == 'slopcc'\n", "name != 'slopcc'\n", "has the jobs"),
         (1, "startsWith(matrix.part, 'system-')", "false", "in the wrong job"),
         (0, "github.event_name == 'push' && matrix.target", "matrix.target", "does not publish"),
-        (0, "== 'check-rest' && matrix.user != 'root'", "== 'check-rest'", "does not publish"),
+        (0, "== 'check' && matrix.user != 'root'", "== 'check'", "does not publish"),
         (2, "--workflow ci.yml ", "", "not the reviewed ones"),
         (2, "--event push ", "", "not the reviewed ones"),
         (2, "--branch main ", "", "not the reviewed ones"),

@@ -28,7 +28,7 @@ ROOTFS  := $(BUILD)/rootfs
 .DEFAULT_GOAL := all
 
 COMPONENTS := sloplibc slopcrypto slopauth slopuser slophello slopinit \
-              slopinit-selftest slopctl sloplogd sloplog slopbox slopgfx slopnet slopsh sloptls spam slopcc slopcc-build \
+              slopinit-selftest slopctl sloplogd sloplog slopbox slopgfx slopnet slopsh sloptls spam slopcc-build \
               stage6-crash-writer stage6-journal-record stage10-firstboot stage10-install stage10 \
               rust-port
 # Every file the build rules are read from; the slopcc builds depend on it.
@@ -114,9 +114,8 @@ SDK_TEST_FILES      = $(SLOPLIBC_UBSAN_LIB) $(SLOPLIBC_DEBUG_LIB) $(SLOPCRYPTO_U
 SDK_TEST_PROGRAMS  := slopbox-ubsan slopbox-guard-test slopbox-ps-race-test \
     slopbox-find-race-test slopsh-ubsan slopsh-fault-test-ubsan slopsh-fault-test \
     slopnet-parser-test \
-    slopgfx-ubsan slopgfx-test-ubsan slopgfx-test slopcc-ubsan slopas-ubsan slopld-ubsan \
-    sloparc-ubsan cc-ubsan slopcc-pp-fuzz slopcc-parse-fuzz slopcc-sema-fuzz slopas-fuzz \
-    slopld-fuzz slopcrypto-test slopcrypto-test-ubsan slopcrypto-rust-test sloptls-test-ubsan \
+    slopgfx-ubsan slopgfx-test-ubsan slopgfx-test \
+    slopcrypto-test slopcrypto-test-ubsan slopcrypto-rust-test sloptls-test-ubsan \
     sloptls-trace-ubsan sloptls-trace spam-https-test-ubsan \
     sandbox-probe stage6-journal-record-at-path stage10-firstboot-steps stage10-install-steps \
     sloplogd-ubsan journal-test ratelimit-test ratelimit-test-ubsan journal-fuzz journal-fuzz-ubsan \
@@ -161,7 +160,7 @@ UBSAN_COMPONENT_AUDITS := $(SLOPINIT_UBSAN_AUDIT) $(SLOPCTL_UBSAN_AUDIT) \
     run-test-userdb-recovery clean elf-audit-test clippy-toolchain-probe-rust clippy \
     kernel-module-test rust-version-test run-network-test attribution-test stage6-journal-test \
     journal-chain-test journal-chain-test-ubsan \
-    check-slopcc-opt check-rest check-parts-test docs-only-test stage6-packages-test \
+    check-parts-test docs-only-test stage6-packages-test \
     locked-image-test image-report-test run-test-stage6-packages packages base-commands-test sdk sdk-archive \
     sdk-test run-test-sdk component-ci-test release-test split-test released-inputs-test \
     released-records-check \
@@ -200,15 +199,6 @@ CHECK_LAST := .WAIT slopsh-test slopsh-test-ubsan .WAIT $(SPLIT_TESTS_LAST) \
     .WAIT spam-http-run .WAIT spam-https-run
 check: $(CHECK_TARGETS) $(CHECK_LAST)
 	@echo "check: PASS"
-
-# The same suites in two halves of about the same work, which CI runs as separate jobs
-# (D-236): slopcc's suites that run without and with -O1, and everything else.
-CHECK_SLOPCC_OPT := slopcc-opt-suites $(SLOPCC_OPT_SUITES)
-check-slopcc-opt: $(CHECK_SLOPCC_OPT)
-	@echo "check-slopcc-opt: PASS"
-
-check-rest: $(filter-out $(CHECK_SLOPCC_OPT),$(CHECK_TARGETS)) $(CHECK_LAST)
-	@echo "check-rest: PASS"
 
 # Every QEMU suite. Fails if any suite fails; a new suite goes into its component's
 # QEMU_SUITES. The suites are prerequisites, so `make -j4 run-tests` boots several guests
@@ -458,9 +448,7 @@ $(SDK_IMAGE): $(SDK_IMAGE_PROGRAMS:%=$(BUILD)/.audit-%) scripts/make-sdk-image.p
 # The ordinary build of the components that build with the SDK.
 SDK_TEST_COMPONENTS := $(LIBDIR)/start.o $(SLOPLIBC_LIB) $(SLOPLIBC_UBSAN_LIB) $(SLOPLIBC_RLIB) \
     $(SLOPHELLO_AUDIT) $(SLOPBOX_AUDIT) $(SLOPSH_AUDIT) \
-    $(SLOPNET_AUDIT) $(SLOPGFX_AUDIT) $(BUILD)/.audit-slopcc $(BUILD)/.audit-slopas \
-    $(BUILD)/.audit-slopld \
-    $(BUILD)/.audit-sloparc $(BUILD)/.audit-cc $(SLOPCRYPTO_LIB) $(SLOPCRYPTO_UBSAN_LIB) \
+    $(SLOPNET_AUDIT) $(SLOPGFX_AUDIT) $(SLOPCRYPTO_LIB) $(SLOPCRYPTO_UBSAN_LIB) \
     $(SLOPCRYPTO_RLIB) $(SLOPTLS_RLIB) $(BUILD)/.audit-spam \
     $(SLOPINIT_AUDIT) $(SLOPCTL_AUDIT) $(SLOPLOGD_AUDIT) $(SLOPLOG_AUDIT) \
     $(STAGE6_JOURNAL_RECORD_AUDIT) $(STAGE6_CRASH_WRITER_AUDIT) \
@@ -468,7 +456,7 @@ SDK_TEST_COMPONENTS := $(LIBDIR)/start.o $(SLOPLIBC_LIB) $(SLOPLIBC_UBSAN_LIB) $
 
 # One component at a time built from its own directory and the SDK: the same bytes.
 sdk-test: sdk-archive $(SDK_TEST_COMPONENTS) \
-          $(SDK_TEST_PROGRAMS:%=$(BUILD)/.audit-%) $(SLOPCC2)-O0/.built
+          $(SDK_TEST_PROGRAMS:%=$(BUILD)/.audit-%)
 	@BUILD="$(BUILD)" SDK_SPAM="$(SDK_SPAM)" ARCHIVE="$(SDK_ARCHIVE)" MAKE="$(MAKE_COMMAND)" \
 	    CC="$(CC)" LD="$(LD)" PYTHON="$(PYTHON)" RUSTC="$(RUSTC)" $(PYTHON) scripts/tests/sdk-test.py
 
@@ -485,10 +473,10 @@ release-test: $(SLOPHELLO_AUDIT) $(BUILD)/.audit-spam $(SLOPLIBC_START) $(SLOPLI
 	    $(PYTHON) -B scripts/tests/release-test.py
 
 # The future repository of each component that has a split.toml, written by
-# scripts/split-component.py and tested and released there (D-246, D-249). slopsh and slopcc
-# build the release's recipe.
+# scripts/split-component.py and tested and released there (D-246, D-249). slopsh and the
+# pinned slopcc build the release's recipe.
 .PHONY: $(SPLIT_TESTS)
-$(SPLIT_TESTS): split-test-%: sdk-archive $(SDK_TEST_COMPONENTS)
+$(SPLIT_TESTS): split-test-%: sdk-archive $(SDK_TEST_COMPONENTS) $(SLOPCC_PACKAGES)/SHA256SUMS
 	@BUILD="$(BUILD)" ARCHIVE="$(SDK_ARCHIVE)" MAKE="$(MAKE_COMMAND)" CC="$(CC)" LD="$(LD)" \
 	    PYTHON="$(PYTHON)" RUSTC="$(RUSTC)" $(PYTHON) -B scripts/tests/split-test.py $*
 
@@ -496,9 +484,6 @@ $(SPLIT_TESTS): split-test-%: sdk-archive $(SDK_TEST_COMPONENTS)
 split-test-sloplibc: $(LIBC_TEST_AUDIT) $(LIBC_TEST_UBSAN_AUDIT) $(RUST_TEST_AUDIT)
 split-test-slopcrypto: slopcrypto-test $(BUILD)/.audit-slopcrypto-rust-test \
     $(BUILD)/.audit-sloptls-trace
-
-# Its release is compared with the packages that are made here (D-255).
-split-test-slopcc: $(SLOPCC_PACKAGES)/SHA256SUMS
 
 split-test: $(filter-out $(SPLIT_TESTS_LAST),$(SPLIT_TESTS)) .WAIT $(SPLIT_TESTS_LAST)
 	@echo "split-test: PASS ($(words $(SPLIT_TESTS)) components)"

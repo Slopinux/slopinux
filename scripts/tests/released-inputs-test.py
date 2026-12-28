@@ -17,7 +17,6 @@ import hashlib
 import io
 import os
 from pathlib import Path
-import re
 import shutil
 import subprocess
 import sys
@@ -358,11 +357,8 @@ refused(run({"slopinit": "0.1.2"}, [record("slopinit", "0.1.2", here({}, {
 
 # A package made here has the tag NAME-vX.Y.Z (D-267). Before it is signed, --tag checks the same
 # without a record; a run of it prints the commit, which is what the record has to name.
-MAKER = "scripts/make-slopcc-packages.py"
-maker = (ROOT / MAKER).read_text()
-cc_version = re.search(r'"slopcc": "([0-9.]+)"', maker)[1]
-BOX, CC_TAG = "slopbox-v0.1.0", f"slopcc-v{cc_version}"
-made = here({"scripts/toolchain.mk": QEMU, MAKER: maker}, {**NEXT, "slopbox": "0.1.0"})
+BOX, SH_TAG = "slopbox-v0.1.0", "slopsh-v0.2.0"
+made = here({"scripts/toolchain.mk": QEMU}, {**NEXT, "slopbox": "0.1.0", "slopsh": "0.2.0"})
 BOX_HERE = [record("slopbox", "0.1.0", made, "slopinux")]
 
 
@@ -421,16 +417,18 @@ git("slopinux", "checkout", "--quiet", "main")
 git("slopinux", "tag", "--delete", "slopbox-v0.1.2", "slopbox-v0.1.3")
 git("slopinux", "branch", "--quiet", "--delete", "--force", "candidate")
 here({}, {**NEXT, "slopbox": "0.1.0"})
-# slopcc has its version in another file. Its package contains sloplibc.
-CC_HERE = record("slopcc", cc_version, made, "slopinux")
-refused(run({"slopbox": "0.1.0"}, [*BOX_HERE, CC_HERE]),
-        f"slopcc {cc_version}: the record says commit {made}, but the tag {CC_TAG} of slopinux is "
+# A second package made here, which is in no image.
+SH_HERE = record("slopsh", "0.2.0", made, "slopinux")
+refused(run({"slopbox": "0.1.0"}, [*BOX_HERE, SH_HERE]),
+        f"slopsh 0.2.0: the record says commit {made}, but the tag {SH_TAG} of slopinux is "
         "missing")
-git("slopinux", "tag", CC_TAG, made)
-passed(run({"slopbox": "0.1.0"}, [*BOX_HERE, CC_HERE]), f"in no image: slopcc {cc_version})")
-passed(tagged(BOX, CC_TAG), f"  {BOX} {side}\n  {CC_TAG} {made}\n")
+git("slopinux", "tag", SH_TAG, made)
+passed(run({"slopbox": "0.1.0"}, [*BOX_HERE, SH_HERE]), "in no image: slopsh 0.2.0)")
+passed(tagged(BOX, SH_TAG), f"  {BOX} {side}\n  {SH_TAG} {made}\n")
+# slopcc is not made here any more (D-278).
 git("slopinux", "tag", "slopcc-v9.0.0", made)
-refused(tagged("slopcc-v9.0.0"), f"slopcc 9.0.0: {MAKER} of slopinux does not have this version")
+refused(tagged("slopcc-v9.0.0"),
+        "slopcc 9.0.0: packages/base.toml of slopinux does not have this version")
 # A library that none of these packages contains, as a misspelt name would be.
 refused(tagged(BOX, more=("--library", "slopssl=0.1.1")), "no package contains the library slopssl")
 # The libraries are compared before signing too.

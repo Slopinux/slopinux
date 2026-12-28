@@ -45,4 +45,4 @@ the UBSan builds of the components that are still there (D-249).
 | the `spam` sandbox and build suites | `spam`, `slopsh` |
 | the login, network, graphics, Stage 6 and Stage 10 suites | the images |
 | `base-commands-test` (commands, links and packages) | the images |
-| `slopbox-test-slopcc`, `slopbox-test-ubsan-slopcc`, the `slopcc` builds and comparisons | `slopcc`; phase 3C of [DECENTRALIZATION.md](../DECENTRALIZATION.md) decides where they run |
+| `slopbox-test-slopcc`, `slopbox-test-ubsan-slopcc`, the `slopcc` builds and comparisons | the pinned `slopcc`; they are [`slopcc-build/`](../slopcc-build/TESTING.md)'s |

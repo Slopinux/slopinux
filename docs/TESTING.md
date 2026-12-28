@@ -46,7 +46,7 @@ never end up in a runtime image, and the ELF audit enforces that.
 
 ## Running tests
 
-Tests of one component are described in its own file (D-234): [sloplibc](sloplibc/TESTING.md), [slopinit](slopinit/TESTING.md), [slopctl](slopctl/TESTING.md), [sloplogd](sloplogd/TESTING.md), [sloplog](sloplog/TESTING.md), [slopbox](slopbox/TESTING.md), [slopsh](slopsh/TESTING.md), [slopuser and slopauth](slopuser/TESTING.md), [slopcrypto](slopcrypto/TESTING.md), [sloptls](sloptls/TESTING.md), [slopnet](slopnet/TESTING.md), [spam](spam/TESTING.md), [slopgfx](slopgfx/TESTING.md), [slopcc](slopcc/TESTING.md), [rust-port](rust-port/TESTING.md), [stage10](stage10/TESTING.md), [stage10-firstboot](stage10-firstboot/TESTING.md), [stage10-install](stage10-install/TESTING.md), [stage6-journal-record](stage6-journal-record/TESTING.md), [stage6-crash-writer](stage6-crash-writer/TESTING.md).
+Tests of one component are described in its own file (D-234): [sloplibc](sloplibc/TESTING.md), [slopinit](slopinit/TESTING.md), [slopctl](slopctl/TESTING.md), [sloplogd](sloplogd/TESTING.md), [sloplog](sloplog/TESTING.md), [slopbox](slopbox/TESTING.md), [slopsh](slopsh/TESTING.md), [slopuser and slopauth](slopuser/TESTING.md), [slopcrypto](slopcrypto/TESTING.md), [sloptls](sloptls/TESTING.md), [slopnet](slopnet/TESTING.md), [spam](spam/TESTING.md), [slopgfx](slopgfx/TESTING.md), [the components as compiled by slopcc](slopcc-build/TESTING.md), [rust-port](rust-port/TESTING.md), [stage10](stage10/TESTING.md), [stage10-firstboot](stage10-firstboot/TESTING.md), [stage10-install](stage10-install/TESTING.md), [stage6-journal-record](stage6-journal-record/TESTING.md), [stage6-crash-writer](stage6-crash-writer/TESTING.md).
 This section keeps the tests of shared tools and of whole images. Describe a new test in
 the file of the component it tests.
 
@@ -157,9 +157,7 @@ the file of the component it tests.
   | slopcc's `libc-test-ubsan` (D-150) | `slopcc-ubsan` | 23.5 s | 120 s |
   | slopcc's `libc-test-ubsan-debug` (D-150) | `slopcc-ubsan-debug` | 488.7 s | 1,980 s |
 
-  `libc-test-ubsan-slopcc` and `slopcc-ubsan-libc` pass the last two tags; the latter also
-  bounds each whole run of the script, on GCC's and slopcc's UBSan builds, by 5,190 s (1,292
-  s measured there).
+  `libc-test-ubsan-slopcc` passes the last two tags.
 
   `make libc-test-limits` (`scripts/tests/libc-test-limits.sh`, part of `make check`) pins
   the table: with a stand-in for `timeout` that only records its limit, every run of every
@@ -253,8 +251,8 @@ the file of the component it tests.
   any `warning:` make prints while reading the makefiles (such as "overriding recipe
   for target", which two rules giving the slopcc build's account-tool audit stamps a
   recipe caused after a merge) and on an `.audit-*` stamp listed with a `%` (a pattern
-  rule that `make -pq` shows like a target, which `slopcc-diff` and `slopld-diff` would
-  try to build); it failed on both trees before their fixes (D-149). Last, every QEMU suite
+  rule that `make -pq` shows like a target, which `slopcc-diff` and `slopld-diff` in
+  `slopcc`'s repository would try to build); it failed on both trees before their fixes (D-149). Last, every QEMU suite
   of the slopcc build must boot like the default suite of the same name without `-slopcc`
   (`run-test-libc-slopcc-debug`: like `run-test-libc`): same script, same variables and
   values (banner, failure patterns, processors), except the image, `LABEL`, `RUN_TARGET` and
@@ -394,7 +392,7 @@ the file of the component it tests.
   packages` wrote must be the programs of `build/bin` byte for byte, with the right modes and
   `SHA256SUMS`, and pass the ELF audit.
 - `make sdk-test` (part of `check`) — builds `sloplibc`, `slopcrypto`, `slophello`, `slopbox`,
-  `slopsh`, `slopgfx`, `slopcc` (with `slopas`, `slopld`, `sloparc` and `cc`), `sloptls`, `spam`,
+  `slopsh`, `slopgfx`, `sloptls`, `spam`,
   `stage10-firstboot`, `stage10-install`, `stage6-journal-record` and `stage6-crash-writer` one at a
   time in `build/test/sdk/`, from a copy of the component's directory and the unpacked archive of
   `make sdk-archive` (D-238, D-240).
@@ -405,8 +403,8 @@ the file of the component it tests.
   `sloptls/`. No production build may use the SDK's `test/` or `source/`.
   Then the component's directory in `tests/` is added and its test programs are compared in
   the same way: every one that links the SDK's test part, UBSan builds above all, and the
-  other C ones. `slopcc` also compiles itself with the SDK's source of `sloplibc` (stage 2,
-  `-O0`) and the SDK's copy of the build driver, and the five tools must equal those of `make slopcc-stage2` (D-248).
+  other C ones. The SDK's source of `sloplibc` and its copy of the driver of the `slopcc` build are
+  used by `slopcc`'s repository, where `slopcc` compiles itself (D-248, D-255).
   The test then requires a failure for: a private `sloplibc` header, a header
   and an object of another component, a header and a command that reach out of the
   directory, `spam` without `sloptls`, a production program that uses the SDK's test or
@@ -423,7 +421,7 @@ the file of the component it tests.
   new repository, with a stand-in for `curl` that serves the archive of `make sdk-archive`, the
   programs must equal the ordinary build's, and `make release` must make and try a release. The
   suites that `suites` in `split.toml` names must pass; `spam` builds only what these need.
-  The recipe's commands, run on this host with `slopsh` and `slopcc`, must install the files of
+  The recipe's commands, run on this host with `slopsh` and the pinned `slopcc`, must install the files of
   the package with their modes and no others, so that a recipe cannot hide a command of the
   system either (D-243), and its programs must pass the suite `recipe-suite` there, also with a
   source file more. That suite must fail with a broken program in the place of the recipe's, or it
@@ -438,10 +436,6 @@ the file of the component it tests.
   changed, that another file lies beside or that arrives with other bytes must be refused, and another
   one with its own pin must make the program again.
   `spam`'s suite must also fail with an archive that lacks one of the files in `sloptls/testing/`.
-  slopcc's release must have the files of `make slopcc-packages`, and its recipe, run with the
-  starting package, must give the `slopcc` package byte for byte (D-255). `SLOPCC_VERSION` in the
-  environment or as an argument of make must not change a file of that release, and packages that
-  were made before with another version must be refused (#552).
   `sloplibc` is built there without the SDK's own `sloplibc` (D-260): when every file of the SDK
   that is or contains it is replaced by a line that no tool accepts, `libc-test`, `libc-test-ubsan`
   and `rust-test` still have the ordinary bytes, and `make analyze` must name all C sources of the
@@ -466,7 +460,7 @@ the file of the component it tests.
   broken download, a changed archive, and a wrong SDK, version, commit or output directory. As root it
   runs make as user 65534, because `spam package` refuses root. CI checks out one commit, so
   there only the made-up history has more than one. A component takes about 4 s
-  to 12 s, `sloplibc` 30 s, `spam` 45 s and `slopcc` 60 s, side by side with `make -j`. `slopsh` takes 40 s, mostly pauses of `slopsh-test`, and
+  to 12 s, `sloplibc` 30 s and `spam` 45 s, side by side with `make -j`. `slopsh` takes 40 s, mostly pauses of `slopsh-test`, and
   `make check` runs it alone after that suite, because it also builds. The whole `make check` of a new repository, with the static
   analysis, a second build and every UBSan suite, runs there and not here.
 - `make run-test-sdk` (part of `run-tests`) — boots components without this repository, in
@@ -517,7 +511,7 @@ the file of the component it tests.
   `spam/recipes/`. The recipes of the components here must ask for exactly the packages they use,
   and step 3 of D-261 must name each one that takes the C library from `slopcc`'s package. The twelve that D-277 names must
   ask for the versions of `slopcc` given there; `recipe-compiler-test`
-  ([slopcc](slopcc/TESTING.md)) tries that.
+  ([slopcc-build](slopcc-build/TESTING.md)) tries that.
 - `make stage6-journal-test` (part of `check`) replays a delayed logger and
   a failed write with stale console echo. Both Stage 6 suites retry missing
   or refused connections for up to 30 seconds within the boot deadline.
@@ -866,7 +860,7 @@ the file of the component it tests.
     minimum. No x86_64 TCG run yet; a slower one raises it by the rule.
   - The suites of the slopcc build (Stage 8 #14j, D-149 question C), whose programs are not
     optimised, by their own measurements: the Mac under TCG in the dev container,
-    2026-12-20, one suite at a time (docs/slopcc/README.md §17 has every time). The
+    2026-12-20, one suite at a time ([slopcc's README](https://github.com/Slopinux/slopcc/blob/main/docs/slopcc/README.md) §17 has every time). The
     default build's suites keep the values above.
 
     | Suite | Governing time | 4 x | Deadline |
@@ -882,7 +876,7 @@ the file of the component it tests.
     No x86_64 TCG run yet; a slower one raises them by the rule. The cost of a hang is up
     to 58 minutes in the console login and 33 in a Stage 6 boot, of the CI job's 120.
   - The UBSan suites of the slopcc build (Stage 8 #14k, D-150's second open question), the
-    same way, 2026-12-20 (docs/slopcc/README.md §16). GCC's UBSan suites keep 60, 120, 660,
+    same way, 2026-12-20 (the same README, §16). GCC's UBSan suites keep 60, 120, 660,
     270 and 70 s.
 
     | Suite | Governing time | 4 x | Deadline |
@@ -914,7 +908,7 @@ job reports each offending commit by ID and reason. See AGENTS.md §6 for accept
 The regression suite builds disposable Git histories under `BUILD` and also
 runs in `make check`. The job does not edit history or verify signatures.
 
-`.github/workflows/ci.yml` (D-085, D-087, D-149) runs nine parallel jobs on every pull
+`.github/workflows/ci.yml` (D-085, D-087, D-149) runs five parallel jobs on every pull
 request and every push to `main`, on GitHub's x86_64 Linux runners, in an Arch Linux
 container pinned to one Arch Linux Archive snapshot (the versions in DEPENDENCIES.md).
 Within each job the suites run side by side, `make -j$(nproc) -k -Otarget` (D-189): every
@@ -928,20 +922,19 @@ A manual TCG run keeps
 
 | Job | Runs | As | Artifact |
 |---|---|---|---|
-| `make check-rest` | `make -j all`, then `make check-rest`: every suite of `make check` that the next job does not run | ordinary user `slop` (with the supplementary group `slopextra`, D-083) | `check-rest-reports` |
-| `make check-slopcc-opt` | `make -j all`, then `make check-slopcc-opt`: the slopcc suites that run without and with `-O1` | ordinary user `slop` (with `slopextra`) | `check-slopcc-opt-reports` |
+| `make check` | `make -j all`, then `make check` | ordinary user `slop` (with the supplementary group `slopextra`, D-083) | `check-reports` |
 | `make run-tests` | `make -j all`, then `make run-tests` with `QEMU_ACCEL=kvm` | ordinary user `slop` (with `slopextra`) | `run-tests-reports` |
 | `make run-tests-media` | `make -j iso live-iso`, then `make run-tests-media` with `QEMU_ACCEL=kvm`: `run-test-stage10`, `run-test-live` and `run-test-locked-media` side by side ([stage10](stage10/TESTING.md)). Only this job installs the media tools and checks out SlopBoot (D-244) | ordinary user `slop` (with `slopextra`) | `run-tests-media-reports` |
 | `make slopcc-components-test` | `make -j all`, then `make slopcc-components-test`: the slopcc build, then every component's host suite on it and slopsh's on the `-O1` build (D-151 choice 28), each with a `suite-time:` line (D-149 choice 1); six suites have longer time limits than on GCC's build (D-149 question C) | ordinary user `slop` (with `slopextra`) | `slopcc-components-test-reports` (with `reports/` and `logs/` of `build/slop-run`, `slop-ubsan`, `slop-O1-run` and `slop-O1-ubsan`) |
-| `make check-rest (root)`, `make check-slopcc-opt (root)` | the same two halves of `make check` | root, Docker's default capabilities | `check-rest-root-reports`, `check-slopcc-opt-root-reports` |
+| `make check (root)` | the same | root, Docker's default capabilities | `check-root-reports` |
 
-The two halves together are `make check` (D-236): `make check-parts-test` fails if a suite
-is in neither or in both, or if a half has no job for one of the users. It also fails if
+`make check-parts-test` fails if a suite is in `make check` twice, if one that depends on timing does
+not run after the others, or if `make check` has no job for one of the users. It also fails if
 `make run-tests-media` leaves out one of its three suites, has no job, or may run without KVM,
 and if a Makefile uses a variable before its definition, because a target added to a list that
 way is never made (#495).
 A pull request that changes documentation only (`scripts/docs-only.py`: Markdown in `docs/`,
-at the top of the repository or a component's `README.md`) skips all nine jobs. The attribution job decides
+at the top of the repository or a component's `README.md`) skips all five jobs. The attribution job decides
 this and also runs `scripts/check-decisions.py`, the only check that reads documentation.
 A push to `main` always runs everything.
 
@@ -969,8 +962,8 @@ copy's `build/reports/` and `build/logs/` as its artifact.
 
 - A green run is evidence for the commit it ran on, like a local run, and STATUS.md may
   cite it by its run URL. Read the reports for SKIP lines before claiming a test ran;
-  a check skipped in one job may run in the other (the `check-*-reports` and
-  `check-*-root-reports` together cover both users).
+  a check skipped in one job may run in the other (`check-reports` and
+  `check-root-reports` together cover both users).
 - A red run is a failing test (AGENTS.md §5): find the cause, do not re-run until it
   passes. A failure that only happens in CI is still a failure; record it in STATUS.md
   if it is not fixed in the same PR.
