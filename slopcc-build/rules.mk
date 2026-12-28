@@ -278,8 +278,9 @@ slopcc-pinned-test: $(SLOPB_AUDITS) $(SLOPCC_INITRAMFS) $(SLOPCC_PACKAGES)/SHA25
 	@BUILD="$(BUILD)" IMAGE="$(SLOPCC_INITRAMFS)" MAKE="$(MAKE_COMMAND)" \
 	    $(PYTHON) -B tests/slopcc-build/pinned_test.py
 
-# The components' recipes with the pinned slopcc package, and with older ones (D-277).
-recipe-compiler-test: $(SLOPCC_PACKAGES)/SHA256SUMS $(SLOPSH_AUDIT) $(BUILD)/.audit-spam \
+# The components' recipes with the pinned slopcc package, and with older ones (D-277). The SDK has the
+# headers for slopcrypto's package, which a recipe asks for.
+recipe-compiler-test: sdk $(SLOPCC_PACKAGES)/SHA256SUMS $(SLOPSH_AUDIT) $(BUILD)/.audit-spam \
         $(BUILD)/.audit-spam-build-fixture
 	@BUILD="$(BUILD)" MAKE="$(MAKE_COMMAND)" ARCHIVE="$(SDK_ARCHIVE)" \
 	    $(PYTHON) -B tests/slopcc-build/recipe_compiler_test.py
