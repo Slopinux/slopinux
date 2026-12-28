@@ -130,7 +130,7 @@ def main():
                          ("build/link/new", "goes through a link"),
                          # The first is build/package, but its text without the link is package.
                          ("build/deep/../../package", "goes through a link"),
-                         ("build/deep/../dir", "goes through a link"), ("build/file", "exists already")):
+                         ("build/deep/../dir", "goes through a link"), ("build/file", "not a directory")):
         refused(f"the place {out}", run(GOOD, out=out), message)
         check(all((path / "marker").read_text() == "kept\n" for path in kept.values())
               and (WORK / "build/link").is_symlink() and (WORK / "build/file").is_file()

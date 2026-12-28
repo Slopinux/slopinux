@@ -153,7 +153,7 @@ FAULTY = {"sloplibc/a.c": "faulty\n", "slopcrypto/b.c": "good\n", "sloptls/c.rs"
           "scripts/toolchain.mk": "CFLAGS := -O2\n", "scripts/sdk-version": "2\n"}
 FIRST = {"slopinit": "0.1.0", "spam": "0.1.0"}
 sdk_2 = here(FAULTY, FIRST, "sdk-2", "slopinit-v0.1.0", "spam-v0.1.0")
-for name in ("sloplibc", "sloptls"):
+for name in ("sloplibc", "slopcrypto", "sloptls"):
     commit(name, {"README.md": "no release yet\n"})
 fetch_old = commit("slopfetch", pins(OLD), "v0.1.3")
 OLD_VERSIONS = {"slopfetch": "0.1.3", **FIRST}
@@ -326,6 +326,17 @@ status, output = run({"slophello": "0.2.0"}, [record("slophello", "0.2.0", commi
     "slophello", {**pins(OLD), **LIBC_LOCK}, "v0.2.0"))])
 check(status == 1 and UNCOPIED in output and "slophello" not in output, output)
 git("sloplibc", "tag", "--delete", "v0.1.1")
+# The same for slopcrypto, which had no release until here.
+commit("slopcrypto", {"slopcrypto/b.c": "good\n"}, "v0.1.0")
+passed(run(VERSIONS, GOOD))
+passed(tagged("slopinit-v0.1.1"))
+commit("slopcrypto", {"slopcrypto/b.c": "better\n"}, "v0.1.1")
+UNCOPIED_CRYPTO = "sdk-3: slopcrypto is not that of its release 0.1.1"
+refused(run(VERSIONS, GOOD), UNCOPIED_CRYPTO)
+refused(tagged("slopinit-v0.1.1"), UNCOPIED_CRYPTO)
+passed(run(VERSIONS, GOOD, "--library", "slopcrypto=0.1.0"))
+stopped(run(VERSIONS, GOOD, "--library", "slopcrypto=0.1.2"), "slopcrypto has no tag v0.1.2")
+git("slopcrypto", "tag", "--delete", "v0.1.0", "v0.1.1")
 
 # A new SDK. If it changes nothing that a package contains, its number is no reason to release the
 # package again. A fix in slopcrypto is one only for the packages that link it.

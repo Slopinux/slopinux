@@ -344,6 +344,35 @@ def test_source():
         check(tree(top) == before, f"{message}: something was written")
 
 
+def test_remove():
+    """What `make release` left is removed, and nothing else. A name through a link could mean another
+    directory. If one of the names is refused, nothing is removed."""
+    top = component("remove")
+    for name in ("build/release/recipe", "build/previous", "build/kept/release", "kept"):
+        (top / name).mkdir(parents=True)
+        (top / name / "file").write_text("a file\n")
+    (top / "build/file").write_text("a file\n")
+    (top / "build/link").symlink_to("kept")
+    (top / "build/out").symlink_to("../kept")
+    (top / "build/deep").symlink_to("kept/release")
+    before = tree(top)
+    for name, message in (("build/link", "goes through a link"),
+                          ("build/link/release", "goes through a link"),
+                          ("build/deep/../release", "goes through a link"),
+                          ("build/out", "not below the build/"), ("build/out/file", "not below"),
+                          ("kept", "not below the build/"), ("build", "not below the build/"),
+                          ("build/../kept", "not below the build/"), ("", "not below the build/"),
+                          ("build/file", "not a directory")):
+        status, output = release(top, "remove", "build/previous", name)
+        check(status == 1 and message in output and tree(top) == before,
+              f"remove {name!r}, expected {message!r}, exit {status}: {output}")
+    status, output = release(top, "remove", "build/previous", "build/release", "build/missing")
+    check(status == 0 and not output, f"remove: {output}")
+    left = {name: entry for name, entry in before.items()
+            if not name.startswith(("build/previous", "build/release"))}
+    check(tree(top) == left, f"remove left other files: {sorted(tree(top))}")
+
+
 def test_without_recipe():
     """A package that cannot be built on Slopinux says so and is released all the same."""
     top = component("binary")
@@ -594,10 +623,11 @@ def test_program_release():
     script = top / "recipe/build.sh.in"
     in_bin = script.read_text()
 
-    def make(more, *args, environment=(), **options):
-        """The status, the output and the prepared files, without the previous version."""
+    def make(more, *args, environment=(), again=False):
+        """The status, the output and the prepared files, without the previous version. With again,
+        what an earlier release left is still there."""
         (top / "settings.mk").write_text(settings + more)
-        for name in ("release", "previous"):
+        for name in () if again else ("release", "previous"):
             shutil.rmtree(top / "build" / name, ignore_errors=True)
         if USER:
             for path in (top, *top.rglob("*")):
@@ -619,6 +649,13 @@ def test_program_release():
             status, output, files = make(more, environment=environment)
             check(status == 0 and "rolled back" in output
                   and f"tree/payload/{place}/slophello" in files, f"{place}, {environment}: {output}")
+        prepared = tree(top / OUT)
+        for name in ("release", "previous"):  # an earlier one, or a part of it
+            (top / "build" / name / "SHA256SUMS").unlink()
+            (top / "build" / name / "old").write_text("of an earlier release\n")
+        status, output, files = make(more, again=True)
+        check(status == 0 and "rolled back" in output and tree(top / OUT) == prepared
+              and not (top / "build/previous/old").exists(), f"a second release: {output}")
         (top / OUT / "tree/payload" / place / "slophello").chmod(0o644)  # a transport lost it
         status, output = release(top, "try", OUT, "sdk/bin/spam")
         check(status == 1 and f"payload/{place}/slophello: not executable" in output, output)
@@ -882,8 +919,8 @@ if args[1] == "create":
 def main():
     shutil.rmtree(WORK, ignore_errors=True)
     HOME.mkdir(parents=True)
-    for test in (test_prepare, test_prepare_refusals, test_source, test_without_recipe,
-                 test_recipes, test_library, test_library_refusals, test_program_release,
+    for test in (test_prepare, test_prepare_refusals, test_source, test_remove,
+                 test_without_recipe, test_recipes, test_library, test_library_refusals, test_program_release,
                  test_component_release, test_try):
         try:
             test()

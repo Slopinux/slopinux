@@ -176,8 +176,11 @@ the file of the component it tests.
   that the archive's list names, use the kept download again, and take the other kernel when the lock
   changes. It must refuse a wrong SHA-256, a file that is changed, missing, twice there or in no list,
   a link, a device, a path that leaves the directory, a damaged archive, and a directory that it did
-  not make; what was there before then stays. `make run-test-images-test` checks that every rule that
-  uses the kernel has it as a prerequisite, and that `KERNEL=FILE` fetches nothing.
+  not make; what was there before then stays. Four runs at a time must end with one whole tree. Then
+  `make` itself chooses the drivers for the kernels of
+  two locks: a changed lock or a damaged tree must count also with an old time, and without a change
+  nothing may be built again. `make run-test-images-test` checks that every rule that uses the kernel
+  has it as a prerequisite, that nothing in `make check` has it, and that `KERNEL=FILE` fetches nothing.
 - `make run-qemu-test` (part of `make check`, no boot) — the QEMU runner refuses a
   missing or unset `KERNEL` with a message naming `KERNEL=`, the bzImage version reader
   is unit-tested (D-010), the runner works from another repository's `sdk/` with only its
@@ -522,7 +525,9 @@ the file of the component it tests.
   removes headers, and one that is left, missing or old after the update or the rollback must be
   noticed. Two files at one place, a place outside, a missing file, a program that is not
   executable, prepared files or directories with other modes and a manifest that promises a
-  missing recipe must be refused. `make release` runs in the stand-in with the real
+  missing recipe must be refused. `make release` starts by removing what an earlier or a stopped one left in
+  `build/previous` and `build/release`: a second release must be the same as the first. No other
+  directory, and none that is reached through a link, may be removed. `make release` runs in the stand-in with the real
   `component.mk`, with and without `RELEASE_PACKAGE`, and refuses another `BUILD` whose library
   differs from that in `build/`. About 40 s. As root it runs `release.py` as user 65534, because `spam package` refuses root. It does not build the recipe:
   `run-test-slopcc-package` builds `slophello` with `slopcc` in the sandbox, from the recipe in

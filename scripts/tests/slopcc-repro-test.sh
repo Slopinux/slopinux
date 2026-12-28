@@ -51,14 +51,23 @@ fail() {
     failures=$((failures + 1))
 }
 
-if ! make --no-print-directory BUILD="$B1" slopcc-libc slopcc-libc-initramfs \
+# The drivers in some of the images are a stand-in's: make check fetches no kernel (D-283).
+"${PYTHON:-python3}" -B scripts/tests/kernelfixture.py "$TMP/kernel" || exit 1
+MODULES_ROOT=$TMP/kernel/modules
+export MODULES_ROOT
+
+if ! make --no-print-directory BUILD="$B1" KERNEL="$TMP/kernel/vmlinuz" slopcc-libc slopcc-libc-initramfs \
         slopcc-components-images slopcc-components-ubsan-images slophello-package >"$log1" 2>&1; then
     fail "first build failed; log: $log1"
 fi
-if ! make --no-print-directory BUILD="$B2" slopcc-libc slopcc-libc-initramfs \
+if ! make --no-print-directory BUILD="$B2" KERNEL="$TMP/kernel/vmlinuz" slopcc-libc slopcc-libc-initramfs \
         slopcc-components-images slopcc-components-ubsan-images slophello-package >"$log2" 2>&1; then
     fail "second build failed; log: $log2"
 fi
+
+for build in "$B1" "$B2"; do
+    [ ! -e "$build/kernel" ] || fail "a clean build fetched the pinned kernel"
+done
 
 compare_pair() {
     if [ -f "$2" ] && [ -f "$3" ]; then
