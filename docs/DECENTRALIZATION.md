@@ -741,9 +741,9 @@ change before they are removed (step 9):
   and `analyze.sh` name its programs or files, and in `slopcc`'s repository `diff_gcc.py`,
   `ld_diff.py` and `test_arc.py`. `ubsan-check.sh` refuses a UBSan program that links the plain `libslopcrypto.a`, by that
   name.
-- **`released_inputs.py`** compares `slopcrypto/` here with the SDK's commit (D-259). It does not yet
-  compare it with a release of `slopcrypto`, as it does for `sloplibc`. The repository exists now: add that
-  before the first release.
+- **`released_inputs.py`** compares `slopcrypto/` here with the SDK's commit, and that commit with the newest
+  release of `slopcrypto`, as for `sloplibc` (D-259). Then it has to compare the pin of `slopcrypto`
+  instead of its directory.
 
 ## Rules
 
