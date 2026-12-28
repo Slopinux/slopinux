@@ -249,8 +249,8 @@ class Console:
         self.pending = after.encode()
         return before
 
-    def send(self, line):
-        self.process.stdin.write(line.encode() + b"\n")
+    def send(self, line, end="\n"):
+        self.process.stdin.write((line + end).encode())
         self.process.stdin.flush()
 
     def rest(self):
@@ -294,7 +294,8 @@ def refused(iso, label, disk, message, answer=None, **options):
     with Console(label, disk, iso=iso, **options) as console:
         if answer is not None:
             console.until("Type INSTALL vda to confirm: ")
-            console.send(answer)
+            # Ctrl-C has to work at once, also when no line end comes after it.
+            console.send(answer, end="" if answer == "\x03" else "\n")
         output = console.rest()
     check(message in output, f"{label}: no {message!r} in {output}")
     check("Installation aborted. The disk was not changed." in output, f"{label}: {output}")
