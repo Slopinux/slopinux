@@ -51,8 +51,6 @@ import subprocess
 import sys
 import tarfile
 
-import kernelfixture
-
 
 def load(name, path):
     spec = importlib.util.spec_from_file_location(name, path)
@@ -62,6 +60,7 @@ def load(name, path):
 
 
 sdk_test = load("sdk_test", Path(__file__).with_name("sdk-test.py"))
+kernelfixture = load("kernelfixture", Path(__file__).with_name("kernelfixture.py"))
 ROOT, BUILD, ARCHIVE = sdk_test.ROOT, sdk_test.BUILD, sdk_test.ARCHIVE
 SCRIPT = ROOT / "scripts/split-component.py"
 split = load("split", SCRIPT)

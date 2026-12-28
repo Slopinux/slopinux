@@ -4273,6 +4273,8 @@ one and mark the old one `Superseded by D-NNN`.
 - **Alternatives:** building the kernel here: about 5 minutes, more tools, and a copy of what
   Slopinux/kernel does. A submodule, as for SlopBoot: the same, and the images would not have the released file.
   Fetching it when `$(KERNEL)` is expanded: no list of rules, but `make -n` would download too.
-- **Limits:** the driver modules of the host are no longer tested by a boot here, only with stand-ins
-  (`kernel-module-test`), and by the components' repositories. It has not run on real hardware. The kept
+- **Limits:** no boot here loads a driver module any more. The network's modules are loaded in `slopnet`'s
+  repository, and `kernel-module-test` has stand-ins for them. For the graphics modules (`load-gpu-modules`, and
+  `/lib/modules` of the Live image) no test is left; they matter only for `KERNEL=FILE` with a modular kernel.
+  Whether such a kernel is still to be tested is open. It has not run on real hardware. The kept
   download has a name that begins with `slopcc-`, because `fetch()` gives it. Changing that would change the SDK.

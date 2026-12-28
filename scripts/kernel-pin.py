@@ -16,6 +16,7 @@ and is never removed.
 
 An OUT that is what its `pinned` says, with this LOCK, stays untouched. Its files are read for that:
 a changed lock or file can have an old time, so make runs this program for each use of the kernel.
+Of several runs at a time, the others wait for the first (file_set.py).
 """
 import gzip
 import hashlib
@@ -29,6 +30,7 @@ import sys
 import tarfile
 import zlib
 
+import file_set
 import release
 
 # slopcc-pin.py has a dash in its name, so it is loaded by path. Its fetch() is used here too.
@@ -106,8 +108,12 @@ def main():
     pin = release.PIN.fullmatch(lock)
     if not pin:
         refuse(f"{path} is not one line with a SHA-256 and an https address")
-    if unchanged(out, lock):
-        return
+    with file_set.alone():
+        if not unchanged(out, lock):
+            replace(out, lock, pin, downloads)
+
+
+def replace(out, lock, pin, downloads):
     digest, url = (part.decode() for part in pin.groups())
     files, kernel = read(slopcc_pin.fetch(digest, url, downloads))
     count = len(files)

@@ -79,11 +79,16 @@ def serve(content, name="kernel.tar.gz", digest=None):
     LOCK.write_text(f"{digest or hashlib.sha256(content).hexdigest()} {SITE}/{name}\n")
 
 
-def run():
-    result = subprocess.run([sys.executable, "-B", ROOT / "scripts/kernel-pin.py", LOCK, DOWNLOADS, OUT],
+def start():
+    return subprocess.Popen([sys.executable, "-B", ROOT / "scripts/kernel-pin.py", LOCK, DOWNLOADS, OUT],
                             env=dict(os.environ, PATH=f"{WORK / 'bin'}:{os.environ['PATH']}"),
-                            capture_output=True, text=True, check=False)
-    return result.returncode, result.stdout + result.stderr
+                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+
+
+def run(process=None):
+    process = process or start()
+    output, _ = process.communicate()
+    return process.returncode, output
 
 
 def tree():
@@ -218,6 +223,14 @@ def main():
     status, output = run()
     check(status == 0 and calls() == 2 and (OUT / "vmlinuz").read_bytes() == b"another kernel\n",
           f"another lock did not give the other kernel: {output}")
+
+    # Several runs at the same time: one unpacks, and all end well with a whole tree.
+    whole = tree()
+    for attempt in range(8):
+        (OUT / "config").write_text(str(attempt))
+        ended = [run(process) for process in [start() for _ in range(4)]]
+        check([status for status, _ in ended] == [0] * 4 and tree() == whole and
+              sum("files of" in output for _, output in ended) == 1, f"four runs at a time: {ended}")
 
     broken = "is not what its SHA256SUMS says"
     link = entry("kernel-7.4-1/link", tarfile.SYMTYPE, "/etc/passwd")
