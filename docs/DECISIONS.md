@@ -300,6 +300,7 @@ one and mark the old one `Superseded by D-NNN`.
 | D-280 | The SDK runs the recipe of a library's package, and a published number is not used again (amends D-240, D-261) | project (this file) |
 | D-281 | A package may have programs in `bin/` and in `libexec/` (amends D-264) | project (this file) |
 | D-282 | How the account programs get their repository; the images with the console login stay here | project (this file) |
+| D-285 | A component may consist of `slopsh` scripts (completes D-240, D-265) | project (this file) |
 
 ---
 
@@ -4245,3 +4246,21 @@ one and mark the old one `Superseded by D-NNN`.
     and nothing compares `spam` and the programs of the test image.
 - **Evidence:** with these rules in a copy of `sloplibc`'s repository, `make release` gave the same `SHA256SUMS` as the
   published 0.1.0, for all 54 files of the package, the recipe and the source.
+
+---
+
+## D-285 — A component may consist of `slopsh` scripts (completes D-240, D-265)
+
+- **Date:** 2026-12-28 · **Status:** the owners want `slopinstall` as a script (#580); the rules are proposed for
+  review.
+- **Problem:** `component.mk` expected at least one source in C or Rust and a linker map for each released
+  program. A script has neither, so `make check` failed in a component that has only scripts.
+- **Choice:** `RELEASE_SCRIPTS` in `settings.mk` names those of the `RELEASE_PROGRAMS` that are scripts.
+  1. The first 14 bytes of each must be exactly `#!/bin/slopsh` and the line feed, as `stage10.py` requires for an
+     image. A compiled program cannot pass as a script and so avoid the checks of its linker map.
+  2. `analyze` accepts that there is no source only if every released program is a script and there is no library.
+  3. `make check` fails for a name that is not in `RELEASE_PROGRAMS`.
+- **Alternatives:** no name for scripts and a look at each file: a program that lost its map would then be checked
+  as nothing at all. A separate `component.mk` for scripts: the same release rules in two places (D-266).
+- **Limits:** a script has no `analyze` of its own. `slopsh -n` finds only wrong syntax, so a component with scripts
+  needs tests that run them.
