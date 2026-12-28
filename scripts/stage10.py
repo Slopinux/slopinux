@@ -76,14 +76,14 @@ ROOT_ACCOUNT = {"etc/passwd": "root:x:0:0:root:/root:/bin/slopsh\n",
 
 STAGE6 = Image(
     init="slopinit",
-    programs=BASE_PROGRAMS + " stage6-journal-record stage6-crash-writer",  # two test programs
+    programs=BASE_PROGRAMS + " test-journal-record test-crash-writer",  # two test programs
     units=("services-stage6/available/logger.conf", "services-stage6/available/getty.conf",
            "services-stage6/available/userdemo.conf"),
     overlay="stage6-overlay",  # the accounts root and alice, with public passwords
     fifos=("home/alice/userdemo.fifo",),
     modes={"bin/passwd": 0o4755, "home/alice": 0o700, "home/alice/userdemo.fifo": 0o600})
 DISK = Image(
-    init="stage10-firstboot",  # replaced by slopinit when the accounts are made
+    init="slopsetup",  # replaced by slopinit when the accounts are made
     programs="slopinit " + BASE_PROGRAMS + " slopnet spam",
     units=("services-stage6/available/logger.conf", "services-stage6/available/getty.conf"),
     text=ROOT_ACCOUNT,
@@ -344,7 +344,7 @@ def iso(work, build, kernel, loader, profile=None):
     tree = work / "installer"
     (tree / "dev").mkdir(parents=True)
     (tree / "dev").chmod(0o755)
-    installer = program("stage10-install", profile.tree if profile else build / "bin",
+    installer = program("slopinstall", profile.tree if profile else build / "bin",
                         profile is not None)
     copy_file(installer, tree / "init", 0o755)
     report = Report(build, profile)

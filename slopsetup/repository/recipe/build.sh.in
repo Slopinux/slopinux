@@ -1,0 +1,11 @@
+#!/bin/slopsh
+# slopsh-version: 1
+set -eu
+
+cd /build/src/slopsetup-@VERSION@
+mkdir -p "$DESTDIR/libexec"
+for source in slopsetup/*.c; do
+    /deps/slopcc/bin/slopcc -c -I/deps/slopcc/include -o "$source.o" "$source"
+done
+/deps/slopcc/bin/slopld -static -o "$DESTDIR/libexec/slopsetup" slopsetup/*.o \
+    /deps/slopcc/lib/start.o /deps/slopcc/lib/libsloplibc.a

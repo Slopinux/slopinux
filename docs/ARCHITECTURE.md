@@ -731,8 +731,8 @@ carries `/init` (slopinit), `/bin` with the audited tools and slopbox symlinks,
 getty and the alice `userdemo` service), `/etc/slop/sloplog.conf`, `/var/log/slop`,
 `/var/lib/slop`, `/home/alice` and `/root`. Boot 1 adds bob and his home through
 `slopuser`; the image itself contains only fixed fixture accounts and is reproducible.
-The test-only `/bin/stage6-journal-record` writes a managed record for the two-boot
-suite, and the test-only `/bin/stage6-crash-writer` appends fsynced records for the
+The test-only `/bin/test-journal-record` writes a managed record for the two-boot
+suite, and the test-only `/bin/test-crash-writer` appends fsynced records for the
 unclean power-off suite; neither is part of a production layout.
 
 ## 8. Build system
@@ -860,9 +860,9 @@ Targets, created as the stages need them:
 | `make run-test-slopnet` / `run-test-slopnet-dhcp` | Boot a network image with a virtio card on QEMU user networking; check addresses, routes, ping, TCP to a host server, DNS and `/etc/hosts` (static), or the DHCP lease and the same checks | 9 |
 | `make run-tests` | Run every QEMU suite; fails if any suite fails | 2 |
 | `make stage6-disk-test` / `stage6-disk-image` / `run-test-stage6-disk` | Build/audit the ext4 persistence probe, build its image and boot it twice | 6 |
-| `make stage6-journal-record` | Build/audit the test-only managed-record writer used by the two-boot suite | 6 |
-| `make stage6-crash-writer` | Build/audit the test-only fsync writer/verifier used by the unclean power-off suite | 6 |
-| `make stage6-journal-record-test` / `stage6-crash-writer-test` | Compare the record that the first sends / kill the second while it writes, and check what its `verify` finds in good and damaged files (D-265, run by `make check`) | 6 |
+| `make test-journal-record` | Build/audit the test-only managed-record writer used by the two-boot suite | 6 |
+| `make test-crash-writer` | Build/audit the test-only fsync writer/verifier used by the unclean power-off suite | 6 |
+| `make test-journal-record-test` / `test-crash-writer-test` | Compare the record that the first sends / kill the second while it writes, and check what its `verify` finds in good and damaged files (D-265, run by `make check`) | 6 |
 | `make stage6-root-image` | Build the real 256 MiB ext4 root tree and image (with the ext4 journal) with fixed UUID/hash seed and mtimes | 6 |
 | `make stage6-root-image-ubsan` | Build the same image with the UBSan trap builds, for `run-test-stage6-system-ubsan` | 6 |
 | `make stage6-packages-test` | Build that image from installed packages and require the same bytes (D-237) | 6 |
@@ -880,8 +880,8 @@ Targets, created as the stages need them:
 | `make run-test-stage6-packages` | Install, update and roll back the `slopuser` package on the root image; `passwd` must stay the set-user-ID `/bin/passwd` and work (D-243) | 6 |
 | `make run-test-stage6-crash` | Kill the VM with SIGKILL during fsynced writes three times; every next boot must replay the journal, mount `/` read-write, log in and keep every acknowledged record | 6 |
 | `make run-test-userdb-recovery` | Boot a copy of the root image five times: unsafe account files refused by login and a `user =` unit, a damaged `/etc/passwd` reported as `FILE:LINE`, repaired from a `slop.rescue` shell, then normal logins | 6 |
-| `make stage10-firstboot` / `stage10-install` | Build/audit the program of the first boot / the installer | 10 |
-| `make stage10-firstboot-test` / `stage10-install-test` | Run their source without its effects: the input checks and the order of the steps (D-264, run by `make check`) | 10 |
+| `make slopsetup` / `slopinstall` | Build/audit the program of the first boot / the installer | 10 |
+| `make slopsetup-test` / `slopinstall-test` | Run their source without its effects: the input checks and the order of the steps (D-264, run by `make check`) | 10 |
 | `make image` | Bootable disk image | 10 |
 | `make iso` | Bootable ISO | 10 |
 | `make live-iso` | Bootable ISO that runs in RAM | 10 |
@@ -914,8 +914,8 @@ builds twice through `scripts/tests/repro-test.sh` with different `BUILD=` direc
 compares every runtime/test binary, both Stage 6 disk images and all ten initramfs
 archives byte for byte (the console-login archive included). Stage 6 #5b adds `getty`,
 `login`, the setuid `passwd`, `passwd-test`, `slopuser-auth-test` and
-`login-initramfs.cpio` to those comparisons; #9 adds `stage6-journal-record`,
-`stage6-root.img` and the #1 probe image; #64 adds `stage6-crash-writer` (the root
+`login-initramfs.cpio` to those comparisons; #9 adds `test-journal-record`,
+`stage6-root.img` and the #1 probe image; #64 adds `test-crash-writer` (the root
 image now carries the ext4 journal and stays byte-identical). The network images are
 not compared: they contain the booting kernel's modules and are built by
 `make run-tests` or the interactive `make run` path (D-071, D-098). A host-only
@@ -1022,7 +1022,7 @@ network drivers are requested (D-100).
   cannot reach a shell. Boot 1 is driven through a root login with the fixed test
   password, so creating a user still needs credentials. The image's fixture passwords and
   salts are public test data and not a deployment recipe (D-054). The test-only
-  `/bin/stage6-journal-record` uses the root-only ingest socket and is not installed by a
+  `/bin/test-journal-record` uses the root-only ingest socket and is not installed by a
   normal image target.
 - **Account databases (D-047, D-075, D-076, D-077, D-083):** a malformed line anywhere
   in `/etc/passwd`, `/etc/group` or `/etc/shadow` fails every lookup in that file
@@ -1179,8 +1179,8 @@ slopinit-selftest/  the image that tests slopinit with the programs of many comp
 sloptls/     TLS library in Rust: X.509, chain validation, host names (D-115, docs/sloptls/README.md)
 slopauth/    library that the account programs share: passwords, attempts, account files (D-270)
 slopuser/    account tool, getty, login, login-verify and passwd (Stage 6)
-stage10/     rules of the bootable media; stage10-firstboot/ and stage10-install/ are their two programs
-stage6-journal-record/  stage6-crash-writer/   test programs of the Stage 6 image (D-265)
+stage10/     rules of the bootable media; slopsetup/ and slopinstall/ are their two programs
+test-journal-record/  test-crash-writer/   test programs of the Stage 6 image (D-265)
 slopgfx/     framebuffer drawing, desktop, private display channel, Counter, Palette, Bars and terminal
 tests/       cross-component and system (QEMU) tests
 config/      files installed into the image's /etc: unit sets under config/slop/ (services/

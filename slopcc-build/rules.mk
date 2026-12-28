@@ -712,8 +712,8 @@ $(SLOPB_UBSAN_BIN_STAMP): $(SLOPB_AUDITS)
 	@for p in slopinit slopctl sloplogd slopbox slopsh login login-verify passwd slopuser; do \
 	    ln -s $(SLOPB)/bin/$$p-ubsan $(SLOPB_UBSAN_BIN)/$$p || exit 1; \
 	done
-	@for p in sloplog getty slopinit-selftest slopinit-test-service stage6-journal-record \
-	          stage6-crash-writer; do \
+	@for p in sloplog getty slopinit-selftest slopinit-test-service test-journal-record \
+	          test-crash-writer; do \
 	    ln -s $(SLOPB)/bin/$$p $(SLOPB_UBSAN_BIN)/$$p || exit 1; \
 	done
 	@touch $@

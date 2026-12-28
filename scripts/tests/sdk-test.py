@@ -60,11 +60,11 @@ COMPONENTS = {
     "slopctl": (["slopctl", "slopinit/include"], ["bin/slopctl"]),
     "sloplogd": (["sloplogd"], ["bin/sloplogd"]),
     "sloplog": (["sloplog", "sloplogd/include"], ["bin/sloplog"]),
-    "stage6-journal-record": (["stage6-journal-record", "sloplogd/include"],
-                              ["bin/stage6-journal-record"]),
-    "stage6-crash-writer": (["stage6-crash-writer"], ["bin/stage6-crash-writer"]),
-    "stage10-firstboot": (["stage10-firstboot"], ["bin/stage10-firstboot"]),
-    "stage10-install": (["stage10-install"], ["bin/stage10-install"]),
+    "test-journal-record": (["test-journal-record", "sloplogd/include"],
+                              ["bin/test-journal-record"]),
+    "test-crash-writer": (["test-crash-writer"], ["bin/test-crash-writer"]),
+    "slopsetup": (["slopsetup"], ["bin/slopsetup"]),
+    "slopinstall": (["slopinstall"], ["bin/slopinstall"]),
 }
 # Component: the directories its tests are in, and the programs that are compared: all those
 # that link the SDK's test part, and the other test programs in C.
@@ -86,9 +86,9 @@ TESTS = {
     "sloplogd": (["tests/sloplogd"], ["sloplogd-ubsan", "journal-test", "ratelimit-test",
                                       "ratelimit-test-ubsan", "journal-fuzz",
                                       "journal-fuzz-ubsan", "journal-fuzz-debug"]),
-    "stage6-journal-record": (["tests/stage6-journal-record"], ["stage6-journal-record-at-path"]),
-    "stage10-firstboot": (["tests/stage10-firstboot"], ["stage10-firstboot-steps"]),
-    "stage10-install": (["tests/stage10-install"], ["stage10-install-steps"]),
+    "test-journal-record": (["tests/test-journal-record"], ["test-journal-record-at-path"]),
+    "slopsetup": (["tests/slopsetup"], ["slopsetup-steps"]),
+    "slopinstall": (["tests/slopinstall"], ["slopinstall-steps"]),
 }
 
 

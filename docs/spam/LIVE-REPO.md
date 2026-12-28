@@ -103,6 +103,8 @@ version 0.1.0 and are signed with the publisher key `3a9dc2f8…`. Each was made
 | `stage10-firstboot` | `3f611444c556593a0657e9ad854d1a57a781a1a97ea121160287716625448ac5` |
 | `stage10-install` | `62010afe199bc43c3a09ce5b76c4c5b35075c9e3b8e9460e2d219a685bc6dd53` |
 
+The last two are called `slopsetup` and `slopinstall` here since 2026-12-28 (D-279).
+
 All twelve were installed and verified from there with a `spam` client on the same day. As a
 trial, the disk, the installer and the Live image were built from them with Arch's kernel, and they
 passed their boot tests.

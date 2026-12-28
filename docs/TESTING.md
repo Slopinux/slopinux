@@ -46,7 +46,7 @@ never end up in a runtime image, and the ELF audit enforces that.
 
 ## Running tests
 
-Tests of one component are described in its own file (D-234): [sloplibc](sloplibc/TESTING.md), [slopinit](slopinit/TESTING.md), [slopctl](slopctl/TESTING.md), [sloplogd](sloplogd/TESTING.md), [sloplog](sloplog/TESTING.md), [slopbox](slopbox/TESTING.md), [slopsh](slopsh/TESTING.md), [slopuser and slopauth](slopuser/TESTING.md), [slopcrypto](slopcrypto/TESTING.md), [sloptls](sloptls/TESTING.md), [slopnet](slopnet/TESTING.md), [spam](spam/TESTING.md), [slopgfx](slopgfx/TESTING.md), [the components as compiled by slopcc](slopcc-build/TESTING.md), [rust-port](rust-port/TESTING.md), [stage10](stage10/TESTING.md), [stage10-firstboot](stage10-firstboot/TESTING.md), [stage10-install](stage10-install/TESTING.md), [stage6-journal-record](stage6-journal-record/TESTING.md), [stage6-crash-writer](stage6-crash-writer/TESTING.md).
+Tests of one component are described in its own file (D-234): [sloplibc](sloplibc/TESTING.md), [slopinit](slopinit/TESTING.md), [slopctl](slopctl/TESTING.md), [sloplogd](sloplogd/TESTING.md), [sloplog](sloplog/TESTING.md), [slopbox](slopbox/TESTING.md), [slopsh](slopsh/TESTING.md), [slopuser and slopauth](slopuser/TESTING.md), [slopcrypto](slopcrypto/TESTING.md), [sloptls](sloptls/TESTING.md), [slopnet](slopnet/TESTING.md), [spam](spam/TESTING.md), [slopgfx](slopgfx/TESTING.md), [the components as compiled by slopcc](slopcc-build/TESTING.md), [rust-port](rust-port/TESTING.md), [stage10](stage10/TESTING.md), [slopsetup](slopsetup/TESTING.md), [slopinstall](slopinstall/TESTING.md), [test-journal-record](test-journal-record/TESTING.md), [test-crash-writer](test-crash-writer/TESTING.md).
 This section keeps the tests of shared tools and of whole images. Describe a new test in
 the file of the component it tests.
 
@@ -300,8 +300,8 @@ the file of the component it tests.
   the real 256 MiB Stage 6 ext4 root, with the ext4 journal and `errors=remount-ro`
   (D-080): slopinit, slopuser, getty/login, sloplogd,
   slopbox/slopsh, the root/alice fixtures from `config/slop/stage6-overlay`, the
-  `services-stage6` units and the test-only `stage6-journal-record` and
-  `stage6-crash-writer` programs, put together by `scripts/stage10.py` (D-247). It uses a
+  `services-stage6` units and the test-only `test-journal-record` and
+  `test-crash-writer` programs, put together by `scripts/stage10.py` (D-247). It uses a
   fixed UUID/hash seed, mode/ownership fixes inside fakeroot and `SOURCE_DATE_EPOCH=0`;
   two clean builds are byte-identical.
 - `make stage6-packages-test` (part of `check`) — packs all packages of
@@ -393,7 +393,7 @@ the file of the component it tests.
   `SHA256SUMS`, and pass the ELF audit.
 - `make sdk-test` (part of `check`) — builds `sloplibc`, `slopcrypto`, `slophello`, `slopbox`,
   `slopsh`, `slopgfx`, `sloptls`, `spam`,
-  `stage10-firstboot`, `stage10-install`, `stage6-journal-record` and `stage6-crash-writer` one at a
+  `slopsetup`, `slopinstall`, `test-journal-record` and `test-crash-writer` one at a
   time in `build/test/sdk/`, from a copy of the component's directory and the unpacked archive of
   `make sdk-archive` (D-238, D-240).
   Every program must pass the audit there and equal the ordinary build's byte for byte;
@@ -426,13 +426,13 @@ the file of the component it tests.
   system either (D-243), and its programs must pass the suite `recipe-suite` there, also with a
   source file more. That suite must fail with a broken program in the place of the recipe's, or it
   tests something else. The two programs of Stage 10 and `slopinit` may not run on the host,
-  `stage6-journal-record` needs `sloplogd` and `slopctl` needs PID 1, so they have no such suite
+  `test-journal-record` needs `sloplogd` and `slopctl` needs PID 1, so they have no such suite
   (D-264, D-265, D-274): there the recipe's program is only built. A release must have the file `TEST-ONLY` exactly if `packages/base.toml` says `test-only`.
   A library has no recipe; its `make release` builds it from the released archive (D-254).
   `spam` has none either, and gets the source of `sloptls` as such an archive, made here. That
   archive must be refused when it is changed, and the unpacked source when its lock is newer or
   changed, or when a file in it was edited or added.
-  `stage6-journal-record` pins the header of `sloplogd` (D-272): one that was edited, whose pin
+  `test-journal-record` pins the header of `sloplogd` (D-272): one that was edited, whose pin
   changed, that another file lies beside or that arrives with other bytes must be refused, and another
   one with its own pin must make the program again.
   `spam`'s suite must also fail with an archive that lacks one of the files in `sloptls/testing/`.
@@ -545,7 +545,7 @@ the file of the component it tests.
   the copy four times. Each boot must reach the login prompt; root logs in and `dmesg`
   must show `/dev/vda` mounted read-write, after a kill also `recovery complete` (the
   journal replay), and no ext4 error, "unchecked fs", "fs with errors", read-only
-  remount or root-mount failure line; `/` must be writable, `stage6-crash-writer verify`
+  remount or root-mount failure line; `/` must be writable, `test-crash-writer verify`
   must accept every earlier cycle's log and state file and find at least the number of
   records the writer had acknowledged before the kill, and `sloplogd` must accept a
   record that `sloplog` returns. Login can precede the journal socket: retry
@@ -555,7 +555,7 @@ the file of the component it tests.
   `WRITE_TIMEOUT` like the durable acknowledgements. `make stage6-journal-test`
   replays a slow root write, startup, empty and failed queries, write failure,
   a wrong service and a shell history echo containing the marker.
-  Boots 1-3 then start `stage6-crash-writer write`
+  Boots 1-3 then start `test-crash-writer write`
   (64-byte records, fsync every 16, a temporary state file renamed into place and the
   directory fsynced, then a `durable N` line) and SIGKILL QEMU at a fixed pattern:
   after 1, 4 and 12 `durable` lines plus 0, 0.5 and 1.5 s. The writer must still be

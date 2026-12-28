@@ -60,7 +60,7 @@ IMAGES = {
                    "mke2fs mkfs.fat mcopy"),
     # It carries the disk, which is built again for it from the same inputs.
     "installer": Locked("slopinux.iso", stage10.DISK,
-                        programs(stage10.DISK) + " stage10-install",
+                        programs(stage10.DISK) + " slopinstall",
                         "mke2fs mkfs.fat mcopy xorriso python zlib"),
     "live": Locked("slopinux-live.iso", stage10.LIVE, programs(stage10.LIVE),
                    "mkfs.fat mcopy xorriso python zlib"),

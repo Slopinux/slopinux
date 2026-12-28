@@ -77,7 +77,7 @@ class Layout(unittest.TestCase):
                          *(tree / "lib/modules").iterdir(), *enabled.iterdir()]:
                 self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o644, path)
             self.assertFalse((tree / "disk.img").exists())
-            self.assertFalse(list(tree.rglob("stage10-*")))
+            self.assertFalse([*tree.rglob("slopsetup*"), *tree.rglob("slopinstall*")])
 
     def test_root_tree(self):
         build = stage10.ROOT / "build"
@@ -92,7 +92,7 @@ class Layout(unittest.TestCase):
                     binaries = work / "bin"
                     binaries.mkdir()
                     for name in ("slopinit slopctl sloplogd sloplog slopbox slopsh getty login "
-                                 "passwd slopuser slopnet spam stage10-firstboot").split():
+                                 "passwd slopuser slopnet spam slopsetup").split():
                         (binaries / name).touch(mode=0o777)
                     conf = work / "config/slop"
                     units = conf / "services-stage6/available"
@@ -152,7 +152,7 @@ class Layout(unittest.TestCase):
                 sources = {name: work / "programs" / name for name in programs}
                 if installed:
                     sources = {name: work / "programs/bin" / name for name in programs}
-                    for name in programs & {"passwd", "stage10-firstboot"}:
+                    for name in programs & {"passwd", "slopsetup"}:
                         sources[name] = work / "programs/libexec" / name
                 for name, source in sources.items():
                     source.parent.mkdir(parents=True, exist_ok=True)
@@ -218,7 +218,7 @@ class Layout(unittest.TestCase):
                 patch.object(image_report, "audit", lambda path: "-"):
             build = Path(tmp)
             (build / "bin").mkdir()
-            for path in ("bin/stage10-install", "kernel", "loader"):
+            for path in ("bin/slopinstall", "kernel", "loader"):
                 (build / path).touch()
             text = disk_report(build)
 

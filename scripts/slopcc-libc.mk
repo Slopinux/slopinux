@@ -110,10 +110,10 @@ $(O)/slophello/%.o: slophello/%.c
 $(O)/tests/stage6/%.o: tests/stage6/%.c
 	$(call COMPILE,-S,)
 
-$(O)/stage6-crash-writer/%.o: stage6-crash-writer/%.c
+$(O)/test-crash-writer/%.o: test-crash-writer/%.c
 	$(call COMPILE,-S,)
 
-$(O)/stage6-journal-record/%.o: stage6-journal-record/%.c
+$(O)/test-journal-record/%.o: test-journal-record/%.c
 	$(call COMPILE,-S,-Isloplogd/include)
 
 $(O)/slopinit/%.o: slopinit/%.c

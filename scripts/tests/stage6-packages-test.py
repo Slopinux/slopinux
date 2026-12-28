@@ -30,7 +30,7 @@ import base_packages
 PACKAGES = {name: package["programs"] for name, package in base_packages.PACKAGES.items()}
 IN_IMAGE = (  # the packages with programs of the Stage 6 image
     "slopinit", "slopctl", "sloplogd", "sloplog", "slopbox", "slopsh", "slopuser",
-    "stage6-journal-record", "stage6-crash-writer")
+    "test-journal-record", "test-crash-writer")
 BUILD = Path(os.environ.get("BUILD", ROOT / "build")).resolve()
 IMAGE = Path(os.environ.get("IMAGE", BUILD / "stage6-root.img")).resolve()
 BIN = BUILD / "bin"
@@ -134,15 +134,15 @@ def test():
     restore()
 
     # Another program in a valid package reaches the image.
-    base_packages.write(scratch / "changed", "stage6-crash-writer", BIN, "2.0.0")
-    shutil.copy(BIN / "slophello", scratch / "changed/payload/bin/stage6-crash-writer")
+    base_packages.write(scratch / "changed", "test-crash-writer", BIN, "2.0.0")
+    shutil.copy(BIN / "slophello", scratch / "changed/payload/bin/test-crash-writer")
     repository.publish(scratch / "changed")
     spam("repo", "update", "--root", state)
-    spam("install", "stage6-crash-writer@2.0.0", "--root", state)
+    spam("install", "test-crash-writer@2.0.0", "--root", state)
     changed = scratch / "changed.img"
     build(state, changed)
     check(digest(changed) != normal, "the image ignores the installed programs")
-    run(["debugfs", "-R", f"dump /bin/stage6-crash-writer {scratch / 'dumped'}", changed],
+    run(["debugfs", "-R", f"dump /bin/test-crash-writer {scratch / 'dumped'}", changed],
         scratch)
     check(digest(scratch / "dumped") == digest(BIN / "slophello"),
           "the image does not hold the installed program")
@@ -150,7 +150,7 @@ def test():
     # Another version of the package with this program becomes the default one during the build:
     # after `list` gave the versions, before it and back afterwards, or when the files are copied
     # already.
-    name = next(name for name in PACKAGES if "bin/stage6-crash-writer" in PACKAGES[name])
+    name = next(name for name in PACKAGES if "bin/test-crash-writer" in PACKAGES[name])
     spam("install", f"{name}@1.0.0", "--root", state)
     spam("rollback", "--root", state)
     spam("rollback", "--root", state)  # 1.0.0 again

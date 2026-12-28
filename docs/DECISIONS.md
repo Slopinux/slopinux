@@ -296,6 +296,7 @@ one and mark the old one `Superseded by D-NNN`.
 | D-275 | ZBager signs the base packages for `core`; binaries first, recipes later (amends D-266) | project (this file) |
 | D-277 | Which `slopcc` the recipes of the components ask for (amends D-261) | project (this file) |
 | D-278 | `slopcc` is pinned to a release, and its files here are gone (amends D-236, D-253, D-255) | project (this file) |
+| D-279 | No program is named after a stage of the roadmap (amends D-264, D-265) | project (this file) |
 
 ---
 
@@ -3503,7 +3504,7 @@ one and mark the old one `Superseded by D-NNN`.
      profile it is refused beside the old `slopcc`, which has these files itself.
   3. New releases of every recipe that names `/deps/slopcc/lib` or `/deps/slopcc/include`
      (`slophello`, `slopfetch`, `slopbox`, `slopsh`, `slopgfx`, `slopnet`,
-     `stage10-firstboot`, `stage10-install`, `stage6-journal-record`, `stage6-crash-writer`,
+     `slopsetup`, `slopinstall`, `test-journal-record`, `test-crash-writer`,
      `sloplogd`, `sloplog`, `slopinit`, `slopctl`):
      `build = ["slopcc@>=0.1.2", "sloplibc"]` and `/deps/sloplibc/...`, the paths and the
      dependencies in one change, not before `sloplibc` is in the channel. The limit `<0.2.0` of
@@ -4116,3 +4117,44 @@ one and mark the old one `Superseded by D-NNN`.
     commit of each.
   - From 0.2.0 on `slopcc` has no C library in its package (D-261). Then the pin needs `sloplibc`'s package
     beside it, and `run-test-slopcc-package` another plan: more than one line.
+
+---
+
+## D-279 — No program is named after a stage of the roadmap (amends D-264, D-265)
+
+- **Date:** 2026-12-28 · **Status:** the owner (ZBager) approved the four names; the details are proposed for
+  review.
+- **Problem:** four programs had the number of the stage in which they were written in their names. That says
+  nothing about what they do, and the name of a repository and a package stays. Agents had chosen these names,
+  and no decision was recorded.
+- **Choice:**
+
+  | Until now | Name |
+  |---|---|
+  | `stage10-firstboot` | `slopsetup` |
+  | `stage10-install` | `slopinstall` |
+  | `stage6-journal-record` | `test-journal-record` |
+  | `stage6-crash-writer` | `test-crash-writer` |
+
+  1. Directory, program, package, `make` targets and variables all change. The source files keep their names, so
+     `slopsetup` and `slopinstall` have the same bytes as before. The two test programs print their own name, so
+     they change.
+  2. A program that is only for tests begins with `test-`.
+  3. `former` in `split.toml` also has the old directories, so the history in the new repositories is complete.
+  4. The first version of `slopsetup` and `slopinstall` is 0.1.0. `core` has 0.1.0 of both under the old names.
+     These stay as they were published, and nothing uses them: no image was made from locks yet. An owner
+     may take them out of the channel.
+  5. An exception from D-259, whose check takes the newest record of every package: no later release can
+     ever follow these two records, so they would stop the first image locks for good. So
+     `released_inputs.py` leaves out the newest record of an old name as soon as `slopsetup` or
+     `slopinstall` has one. A lock that names the old package is checked as before, and until then so
+     is the old record.
+  6. The stages themselves keep their numbers, and so do the images, their suites and `stage10/`, which has the
+     rules of the media: `run-test-stage10` and `stage6-root.img` are tests and builds of this repository, not
+     programs that somebody installs.
+- **Alternatives:** renaming after the move costs more: a repository, a package and pins with the old name would
+  exist already. Keeping the old names for the test programs, which nobody installs, would leave the same
+  question for the next one.
+- **Consequences:** older entries and [STATUS-ARCHIVE.md](STATUS-ARCHIVE.md) have the old names, except step 3 of
+  D-261: that is a list of work that is still open, and `release-test` reads it. The old names are also in
+  `packages/released.txt` and [LIVE-REPO.md](spam/LIVE-REPO.md) for what was published.
