@@ -110,7 +110,25 @@ def main():
     check(status == 0 and (WORK / "build/package/tree/include/tool.h").read_text()
           == "slopcc-bootstrap\n", f"the starting package: {output}")
     refused("another dependency", run(GOOD, f'{NEEDS}, "slopnet"'), "needs slopnet, which is neither")
-    refused("a place outside build/", run(GOOD, out="package"), "not below the build/")
+    # What is refused as the place of the result must be there afterwards as it was.
+    outside = "not below the build/"
+    refused("a place outside build/", run(GOOD, out="package"), outside)
+    check(not (WORK / "package").exists(), "a refused place was made")
+    kept = {name: WORK / name for name in ("package", "other/package", "build/kept")}
+    for directory in kept.values():
+        directory.mkdir(parents=True)
+        (directory / "marker").write_text("kept\n")
+    (WORK / "build/link").symlink_to("kept")
+    (WORK / "build/out").symlink_to("../other")
+    (WORK / "build/file").write_text("kept\n")
+    for out, message in (("package", outside), (str(WORK / "package"), outside),
+                         ("build/../package", outside), ("build", outside), ("build/.", outside),
+                         ("build/out/package", outside), ("build/link", "goes through a link"),
+                         ("build/link/new", "goes through a link"), ("build/file", "exists already")):
+        refused(f"the place {out}", run(GOOD, out=out), message)
+        check(all((path / "marker").read_text() == "kept\n" for path in kept.values())
+              and (WORK / "build/link").is_symlink() and (WORK / "build/file").is_file()
+              and (WORK / "build/slopcc-packages").is_dir(), f"the place {out}: something is gone")
     print(f"run-recipe-test: PASS ({checks} checks)")
 
 

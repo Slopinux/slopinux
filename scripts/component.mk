@@ -116,8 +116,16 @@ SLOPCC_PACKAGES := $(BUILD)/slopcc-packages
 $(SLOPCC_PACKAGES)/SHA256SUMS: slopcc-pin slopcc.release
 	@$(PYTHON) -B $(SDK)/slopcc-pin.py slopcc.release "$(SLOPCC_DOWNLOADS)" $(SLOPCC_PACKAGES)
 
-$(BUILD)/package/.built: $(SLOPCC_PACKAGES)/SHA256SUMS settings.mk $(SDK)/SHA256SUMS \
-        recipe/build.sh.in recipe/package.toml.in $(RELEASE_SOURCES)
+# All that the package is made from, by content: when a source is removed, no file is newer than the
+# package, but this list changes.
+RECIPE_INPUTS = $(SLOPCC_PACKAGES)/SHA256SUMS $(SDK)/SHA256SUMS $(wildcard $(LIBRARIES:%=%.lock)) \
+                settings.mk recipe/build.sh.in recipe/package.toml.in $(sort $(RELEASE_SOURCES))
+.PHONY: recipe-inputs
+$(BUILD)/package.inputs: recipe-inputs $(RECIPE_INPUTS)
+	@{ echo "$(RELEASE_VERSION) $(RELEASE_RECIPE)" && sha256sum $(RECIPE_INPUTS); } >$@.new
+	@if cmp -s $@.new $@; then rm $@.new; else mv $@.new $@; fi
+
+$(BUILD)/package/.built: $(BUILD)/package.inputs
 	@$(PYTHON) -B $(SDK)/run-recipe.py $(COMPONENT) $(RELEASE_VERSION) $(BUILD)/package \
 	    --sources $(sort $(RELEASE_SOURCES)) --packages $(SLOPCC_PACKAGES) \
 	    --sloplibc $(SLOPLIBC_INCLUDE) --files $(RELEASE_RECIPE)

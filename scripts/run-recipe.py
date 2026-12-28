@@ -4,9 +4,9 @@
 usage: run-recipe.py NAME VERSION OUT --sources FILE... --packages DIR --sloplibc INCLUDE
                      --files PLACE...
 
-Run it in the directory of the library NAME, below whose build/ OUT is. OUT/recipe/ is then the
-recipe as a release has it, written from recipe/ and the SOURCES (release.py). Its script gets
-nothing else but the packages that package.toml names under `build`:
+Run it in the directory of the library NAME, below whose build/ OUT is. What is there already is
+removed. OUT/recipe/ is then the recipe as a release has it, written from recipe/ and the SOURCES
+(release.py). Its script gets nothing else but the packages that package.toml names under `build`:
   slopcc, slopcc-bootstrap  from DIR, which slopcc-pin.py wrote
   sloplibc                  only its headers, from INCLUDE: a library is compiled, but not linked
 It must write exactly the FILES, with the mode 0644, which are then in OUT/tree/.
@@ -82,9 +82,14 @@ def main():
     args = parser.parse_args()
 
     os.umask(0o022)
-    if Path(args.out).is_dir():
-        shutil.rmtree(args.out)
-    out = release.new_directory(args.out).resolve()
+    # An earlier result is removed, so the place is checked first. A link in it could lead to another
+    # directory of build/.
+    out = Path(os.path.abspath(release.below_build(args.out)))
+    if out != Path(os.path.realpath(out)):
+        release.refuse(f"{args.out}: goes through a link")
+    if out.is_dir():
+        shutil.rmtree(out)
+    release.new_directory(out)
     manifest = release.write_recipe(out / "recipe", Path("recipe"), args.version,
                                     release.library_sources(args.name, args.sources),
                                     directory=args.name)
