@@ -199,7 +199,7 @@ Shared build, test, CI and image issues. Component issues are in the component's
     `sloptls`, `sloplibc`, `slopnet` and `sloplogd` are changed only in their own repositories since
     2026-12-27, `spam`, `sloplog`, `slopinit` and `slopctl` since 2026-12-28. All of them are released
     from there. `slopsetup`, `slopinstall`, `test-journal-record` and `test-crash-writer` (D-279) have moved on
-    2026-12-28, and their first releases are next. `slopcrypto` has moved too (D-263); its first
+    2026-12-28 and are released from there too, as 0.1.0. `slopcrypto` has moved too (D-263); its first
     release needs a recipe, for which SDK 4 has the rules (D-280). `slopuser` is the only one that is still here. After that come the SDK from a
     pinned release and `slopcc`'s package without the library
     ([#523](https://github.com/Slopinux/slopinux/issues/523)). The twelve programs that need `slopcc` 0.1.2 (D-277) no longer wait for it. `slopcc` is changed only in its own
