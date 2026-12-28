@@ -145,6 +145,7 @@ copy goes when its condition is met:
 | `tests/slopsh/posix.sl`, `config/slop/slopsh-root.conf` | `slopsh`; here for `slopinit`'s self-test, and as the example of a root configuration | the images take `slopsh` from its package, and both files come from the same release. It does not have them yet; how they get here is open |
 | `slophello/` here, which only follows its own repository | `slophello` | the Stage 1 image, the Rust package's test image and the tests here take it from a pinned release |
 | `slophello/slophello.c`, `spam/recipes/slophello` | `spam`, `slopcc` | `slophello` has a release made with the SDK: then they pin that |
+| `run-recipe.py`, its test and the rules for it in `settings.mk` | `sloplibc`; here in the SDK (D-280) | `sloplibc` pins `sdk-4` or a later one and sets `RELEASE_RECIPE` |
 | the files of `sloplibc` in `slopcc`'s package | `slopcc` | `slopcc` depends on the package `sloplibc`: step 4 of D-261 ([#523](https://github.com/Slopinux/slopinux/issues/523)) |
 
 ## Phase 0 — shared files and measurements
@@ -320,7 +321,7 @@ shared CI, and the tag `sdk-N` publishes an archive that CI on `main` tested (D-
 one is [`sdk-2`](https://github.com/Slopinux/slopinux/releases/tag/sdk-2), of 2026-12-26. The newest is
 [`sdk-3`](https://github.com/Slopinux/slopinux/releases/tag/sdk-3), of 2026-12-27: its test image has the
 `slopctl` that refuses incomplete answers, and `sdk/test/` has `sloplibc` with the debug allocator, for
-`sloplogd` (D-273). Still
+`sloplogd` (D-273). Number 4 is next: it can make a library's package with its recipe (D-280). Still
 open: change `slophello`'s own repository to the SDK, the generator and the shared CI.
 
 **3B, `slopfetch`.** It has its own repository with its history. Its first release from there,
@@ -398,6 +399,8 @@ build on its own.
    git tag sdk-N COMMIT
    git push origin sdk-N
    ```
+
+   **Agent:** then add its line to `scripts/sdk-published`, which `make sdk-test` prints (D-280).
 
 3. **Agent**, once the owner has made an empty repository `Slopinux/NAME`: in a checkout of
    `COMMIT`, write the repository, push both branches and open a pull request from
@@ -490,7 +493,8 @@ has an older `sloplibc`, which nothing there uses. Any component can be tried wi
 before its release: `sloplibc.lock` replaces the SDK's library, headers and Rust crate. Delete
 `build/` before the lock is added or removed. Step 9 has to wait for
 [the list below](#what-still-ties-sloplibc). The release also has the SPAM package with the
-headers, `start.o` and `libsloplibc.a`. There `slopcc` compiles these with the recipe (sloplibc-001). The
+headers, `start.o` and `libsloplibc.a`. There `slopcc` compiles these with the recipe (sloplibc-001); from `sdk-4` on the SDK has the rules for
+that (D-280). The
 copy in `sloplibc/repository/` here still has the package without a recipe, compiled by GCC, and
 `run-test-slopcc-package` tests that one until the pinned release takes its place.
 [D-261](DECISIONS.md) has the order in which the package and `slopcc` are published.
@@ -498,7 +502,8 @@ copy in `sloplibc/repository/` here still has the package without a recipe, comp
 `slopcrypto` is the third library and works like `sloplibc` (D-263), so it has no column of its own
 in the table. Its first version is 0.1.0, `RELEASE_VERSION` in `settings.mk`; only `LICENSE` is
 copied; its boot test is `boot.sl`. The archive has the C source and the crate with the Rust
-declarations, the package `include/slopcrypto.h` and `lib/libslopcrypto.a`, without a recipe. A
+declarations, the package `include/slopcrypto.h` and `lib/libslopcrypto.a`. Before the first release the
+package gets a recipe there and pins `sdk-4` (D-280), and the pull request decides about `-O1` (D-266). A
 `slopcrypto.lock` tries a candidate in any component. Its suites on the build by `slopcc` stay here.
 Step 9 has to wait for [its own list](#what-still-ties-slopcrypto).
 

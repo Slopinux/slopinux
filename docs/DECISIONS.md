@@ -297,6 +297,7 @@ one and mark the old one `Superseded by D-NNN`.
 | D-277 | Which `slopcc` the recipes of the components ask for (amends D-261) | project (this file) |
 | D-278 | `slopcc` is pinned to a release, and its files here are gone (amends D-236, D-253, D-255) | project (this file) |
 | D-279 | No program is named after a stage of the roadmap (amends D-264, D-265) | project (this file) |
+| D-280 | The SDK runs the recipe of a library's package, and a published number is not used again (amends D-240, D-261) | project (this file) |
 
 ---
 
@@ -4158,3 +4159,41 @@ one and mark the old one `Superseded by D-NNN`.
 - **Consequences:** older entries and [STATUS-ARCHIVE.md](STATUS-ARCHIVE.md) have the old names, except step 3 of
   D-261: that is a list of work that is still open, and `release-test` reads it. The old names are also in
   `packages/released.txt` and [LIVE-REPO.md](spam/LIVE-REPO.md) for what was published.
+
+## D-280 — The SDK runs the recipe of a library's package, and a published number is not used again (amends D-240, D-261)
+
+- **Date:** 2026-12-28 · **Status:** the owner (ZBager) approved an SDK number 4 with this; the details are
+  proposed for review.
+- **Problem:**
+  1. `slopcc` compiles the packages of `sloplibc` and `slopcrypto`, with the recipe that a user can build too
+     (D-266, items 8 and 9). `sloplibc` has a script and rules for this in its own repository. `slopcrypto`
+     needs the same, and the same code is never in two places (D-266, item 1).
+  2. [#574](https://github.com/Slopinux/slopinux/pull/574) changed `analyze.sh`, which is in the SDK, after
+     `sdk-3` was published, and nobody raised the number. So `main` made another archive with the number 3.
+     No test noticed it.
+- **Choice, the recipe:**
+  1. A library sets `RELEASE_RECIPE`, the places of the files in its package, in the place of
+     `RELEASE_PACKAGE`. `component.mk` then runs the recipe on the build machine, and the release packs
+     exactly what it wrote. `make check` runs it a second time and compares.
+  2. `slopcc.release` in the library's repository pins the release of `slopcc`. `slopcc-pin.py`, which
+     fetches it for `slopcc-build/` here (D-278), is in the SDK now.
+  3. `run-recipe.py` writes the recipe with `release.py`, as the release has it, and runs its script with the
+     `slopsh` of the test image. The script gets the released source and the packages that `package.toml`
+     names: `slopcc` and `slopcc-bootstrap` from the pinned release, and of `sloplibc` only the headers, because
+     a library is compiled and not linked.
+  4. The script must write exactly the files that `RELEASE_RECIPE` names, with the mode 0644.
+- **Choice, the number:** `scripts/sdk-published` has a line for each published SDK, with a SHA-256 of the files
+  that no compiler made. `sdk-test` fails if the SDK has a published number but other such files. An agent
+  adds the line after a release; `sdk-test` prints it.
+- **Alternatives:** a copy of `sloplibc`'s script in `slopcrypto`; that is what D-266 forbids. A package compiled by
+  GCC until `slopcc` is faster: nobody could make it again on Slopinux. Running the recipe in QEMU at each
+  release: that needs a kernel and longer, and `spam build` in QEMU is step 7 of a move anyway.
+- **Limits:**
+  - SPAM's sandbox gives the script the paths `/build` and `/deps`. Here they are directories below `build/`, and
+    the script is a copy with these paths. `mkdir` and `cp` are those of the build machine.
+  - It does not check that the pinned `slopcc` fits the versions that `package.toml` allows.
+  - The files that a compiler made differ with its version, so the new list does not cover them: `bin/`, `image/`,
+    `lib/` and `test/`. `released_inputs.py` compares `sloplibc`, `slopcrypto` and `toolchain.mk` with the SDK (D-259),
+    and nothing compares `spam` and the programs of the test image.
+- **Evidence:** with these rules in a copy of `sloplibc`'s repository, `make release` gave the same `SHA256SUMS` as the
+  published 0.1.0, for all 54 files of the package, the recipe and the source.
