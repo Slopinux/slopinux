@@ -3622,8 +3622,8 @@ one and mark the old one `Superseded by D-NNN`.
   - No test compares the signatures of the functions with the header, as before. The suites of
     `sloptls` and `spam` call them.
   - The files cannot be removed here yet
-    ([what needs them](DECENTRALIZATION.md#what-still-ties-slopcrypto)), and `released_inputs.py` does
-    not compare them with a release yet.
+    ([what needs them](DECENTRALIZATION.md#what-still-ties-slopcrypto)). `released_inputs.py` compares
+    them with a release since 2026-12-28.
   - The library in the package is compiled by GCC. The owners' question in D-261, whether that one
     or `slopcc`'s is published, is the same here. The constant-time checks were read for each
     compiler's output separately.

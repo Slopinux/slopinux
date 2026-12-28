@@ -42,9 +42,9 @@ package if
     SDK, in the SDK that it pins or at COMMIT in slopinux. Another number of the SDK alone is
     no reason to release a package again.
 
-It also reports an SDK whose sloplibc/ is not that of the wanted release of sloplibc: as long as
-slopinux has a copy, the SDK and the packages made here contain the copy and not the release.
-slopcrypto has no repository yet, so there is no release to compare its copy with.
+It also reports an SDK whose sloplibc/ or slopcrypto/ is not that of the wanted release of this
+library: as long as slopinux has a copy, the SDK and the packages made here contain the copy and not
+the release. A library without a release is left out.
 
 The commit of a wanted release of a library and of an SDK must be in the history of the main branch
 of its repository too. Otherwise the check stops, or for the SDK of a package names that package.
@@ -385,9 +385,9 @@ def report(found):
 
 
 def sdk_stale(wanted):
-    """The SDK itself, if its copy of sloplibc is not the released one."""
-    return [] if wanted.is_release("sloplibc", wanted.commit) in (True, None) else [
-        f"sdk-{wanted.sdk}: sloplibc is not that of its release {wanted.version('sloplibc')}"]
+    """The SDK itself, if its copy of a library is not the released one."""
+    return [f"sdk-{wanted.sdk}: {name} is not that of its release {wanted.version(name)}"
+            for name in IN_SDK if wanted.is_release(name, wanted.commit) is False]
 
 
 def unused(options, wanted):
