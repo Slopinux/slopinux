@@ -23,7 +23,8 @@ PREFIX        default https://github.com/Slopinux: PREFIX/REPOSITORY is fetched
 
 A program is static, so it keeps the library of its own release, whatever the lock on main
 says by now. This looks up the commit of every archive in the image locks, and of the newest
-recorded release of each package, also of those in no image, such as slopcc. It reports a
+recorded release of each package, also of those in no image, such as slopcc. A package that has
+a new name (D-279) counts under the old one only until the new one has a record. It reports a
 package if
 
   - no record has the archive in the lock
@@ -80,11 +81,14 @@ TOOLCHAIN = "scripts/toolchain.mk"
 BASE = "packages/base.toml"
 # The library locks that a package made in its own repository must have, besides sdk.lock.
 LIBRARIES_OF = {"spam": ("sloptls",)}
+# The old name of a package and the new one (D-279). A record of the new name takes the place of the
+# old one's newest record.
+RENAMED = {"stage10-firstboot": "slopsetup", "stage10-install": "slopinstall"}
 # These do not link slopcrypto. Any other package is compared, also one that is new.
 WITHOUT_SLOPCRYPTO = {"slopbox", "slopcc", BOOTSTRAP, "slopctl", "slopfetch", "slopgfx",
                       "slophello", "slopinit", "sloplog", "sloplogd", "slopmatrix", "slopnet",
                       "slopsh", "slopsetup", "slopinstall", "test-crash-writer",
-                      "test-journal-record"}
+                      "test-journal-record", *RENAMED}
 
 
 def refuse(message):
@@ -427,6 +431,9 @@ def check(options):
     newest = {}
     for key in sorted(records, key=lambda key: number(key[1])):
         newest[key[0]] = key
+    for old, new in RENAMED.items():  # an image that has the old package is checked all the same
+        if new in newest:
+            newest.pop(old, None)
     others = sorted(set(newest.values()) - locked)
     with tempfile.TemporaryDirectory(prefix="released-inputs-") as directory:
         sources = Sources(directory, options.repositories)

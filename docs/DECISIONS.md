@@ -4144,7 +4144,12 @@ one and mark the old one `Superseded by D-NNN`.
   4. The first version of `slopsetup` and `slopinstall` is 0.1.0. `core` has 0.1.0 of both under the old names.
      These stay as they were published, and nothing uses them: no image was made from locks yet. An owner
      may take them out of the channel.
-  5. The stages themselves keep their numbers, and so do the images, their suites and `stage10/`, which has the
+  5. An exception from D-259, whose check takes the newest record of every package: no later release can
+     ever follow these two records, so they would stop the first image locks for good. So
+     `released_inputs.py` leaves out the newest record of an old name as soon as `slopsetup` or
+     `slopinstall` has one. A lock that names the old package is checked as before, and until then so
+     is the old record.
+  6. The stages themselves keep their numbers, and so do the images, their suites and `stage10/`, which has the
      rules of the media: `run-test-stage10` and `stage6-root.img` are tests and builds of this repository, not
      programs that somebody installs.
 - **Alternatives:** renaming after the move costs more: a repository, a package and pins with the old name would

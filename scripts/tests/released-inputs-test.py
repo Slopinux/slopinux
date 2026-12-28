@@ -348,6 +348,34 @@ SDK_5 = f"{digest('sdk 5')} {SITE}/slopinux/releases/download/sdk-5/slopinux-sdk
 VERSIONS = {**VERSIONS, "spam": "0.1.5"}
 GOOD[2] = SPAM = record("spam", "0.1.5", commit("spam", pins(SDK_5, NEW_TLS), "v0.1.5"))
 passed(run({**VERSIONS, "slopuser": "0.1.1"}, sorted([*GOOD, USER])), "the libraries of sdk-5")
+
+# Packages that have a new name (D-279). The record of the old name stays. It counts until there is
+# one of the new name, and an image that has the old package is checked as before.
+RENAMED = {"stage10-firstboot": "slopsetup", "stage10-install": "slopinstall"}
+
+
+def renamed(names, version, files):
+    """Records of packages with these names, made from a commit with these older files."""
+    made_from = here(files, {**NEXT, **dict.fromkeys(names, version)},
+                     *(f"{name}-v{version}" for name in names))
+    return [record(name, version, made_from, "slopinux") for name in names]
+
+
+OLD_NAMES = renamed(RENAMED, "0.1.0", {"sloplibc/a.c": "faulty\n", "slopcrypto/b.c": "good\n"})
+NO_CRYPTO = renamed(RENAMED, "0.2.0", {"sloplibc/a.c": "fixed\n"})
+NEW_NAMES = renamed(RENAMED.values(), "0.1.0", {"slopcrypto/b.c": "fixed\n"})
+STALE_NAMES = [f"{name} 0.1.0: sloplibc is not that of sdk-5" for name in RENAMED]
+refused(run(VERSIONS, sorted([*GOOD, *OLD_NAMES])), *STALE_NAMES)
+refused(run(VERSIONS, sorted([*GOOD, *OLD_NAMES, NEW_NAMES[0]])), STALE_NAMES[1])
+ALL_NAMES = sorted([*GOOD, *OLD_NAMES, *NEW_NAMES])
+passed(run(VERSIONS, ALL_NAMES), "in no image: slopinstall 0.1.0, slopsetup 0.1.0)")
+passed(run({**VERSIONS, **dict.fromkeys(RENAMED.values(), "0.1.0")}, ALL_NAMES), "in no image: none)")
+refused(run({**VERSIONS, **dict.fromkeys(RENAMED, "0.1.0")}, ALL_NAMES), *STALE_NAMES)
+refused(run({**VERSIONS, "stage10-install": "0.1.1"}, ALL_NAMES),
+        "stage10-install 0.1.1: released.txt has no record of the archive")
+# The old packages do not link slopcrypto either: a fix in it alone is no reason to report them.
+passed(run(VERSIONS, sorted([*GOOD, *NO_CRYPTO])),
+       "in no image: stage10-firstboot 0.2.0, stage10-install 0.2.0)")
 # Another compiler option changes every program, and nobody may forget the number.
 here({"scripts/toolchain.mk": QEMU + "LDFLAGS := -s\n"}, NEXT)
 stopped(run(VERSIONS, GOOD), "has a newer scripts/toolchain.mk than sdk-5")
@@ -521,6 +549,9 @@ for path in ROOT.glob("*/repository/split.toml"):
     check(released_inputs.LIBRARIES_OF.get(name, ()) == tuple(libraries),
           f"{name} needs the locks of {libraries}")
 base = tomllib.loads((ROOT / "packages/base.toml").read_text())
+published = {line.split()[0] for line in (ROOT / "packages/released.txt").read_text().splitlines() if line}
+check(released_inputs.RENAMED == RENAMED and RENAMED.keys() <= published - base.keys()
+      and set(RENAMED.values()) <= base.keys(), "the packages that have a new name")
 check({"spam", "slopuser"} <= base.keys() - released_inputs.WITHOUT_SLOPCRYPTO, "spam, slopuser")
 
 # A record that is missing, of another archive or of another commit.
