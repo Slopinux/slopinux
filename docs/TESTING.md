@@ -496,7 +496,8 @@ the file of the component it tests.
   command except `pacman -Q`. The Rust of the SDK's
   `toolchain.mk` must be installed as in `ci.yml`, and only for a repository with Rust sources
   (D-254) or a job in a checkout of this one. slopcc must have a job for each `system-` target
-  (D-255). The test breaks each of these rules in copies of the three files and must notice it.
+  (D-255). Both workflows must give their test user a second group, which `passwd-test` needs (D-083).
+  The test breaks each of these rules in copies of the three files and must notice it.
   The workflows themselves run only on GitHub.
 - `make release-test` (part of `check`) — `scripts/release.py` in copies of a repository of
   `slophello`, with the recipe files in `tests/release/slophello/` (D-241). The inputs made in

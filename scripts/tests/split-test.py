@@ -69,8 +69,9 @@ URL = f"{SITE}/{ARCHIVE.name}"
 IDENTITY = {f"GIT_{who}_{what}": value for who in ("AUTHOR", "COMMITTER") for what, value in
             (("NAME", "Test"), ("EMAIL", "test@example.invalid"), ("DATE", "1700000000 +0230"))}
 # spam package refuses root (D-112), and CI also runs this suite as root: make then runs as
-# this user. Group 0 lets it pass a /root that others may not enter.
-USER = {"user": 65534, "group": 0, "extra_groups": []} if os.geteuid() == 0 else {}
+# this user. Group 0 lets it pass a /root that others may not enter, and passwd-test needs a second
+# group (D-083).
+USER = {"user": 65534, "group": 0, "extra_groups": [65534]} if os.geteuid() == 0 else {}
 CURL = """#!/bin/sh
 # Stands for curl: gives an archive to exactly the command the Makefile should run.
 options="--fail --silent --show-error --location --proto =https --output"
