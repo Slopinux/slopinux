@@ -79,7 +79,7 @@ the one place where the source is changed, also if there is already a copy elsew
 |---|---|---|---|---|---|---|
 | `slophello` | program | `slophello/` | its own repository | nothing | Stage 1 image, the Rust package's test image, SDK, compiler and SPAM tests | has its repository; switches to the SDK (3A) |
 | `slopfetch` | program, only a SPAM package (D-268) | its own repository | its own repository | nothing | no image | moved: 0.1.3 is published in `dev`; no files here any more |
-| `slopmatrix` | program, only a SPAM package | its own repository | its own repository | nothing | no image | made there; 0.1.0 is published in `dev` |
+| `slopmatrix` | program, only a SPAM package | its own repository | its own repository | nothing | no image | made there; 0.1.1 is published in `dev` |
 | `slopbox` | program; its commands are links to it | its own repository; a copy in `slopbox/` | its own repository | nothing | images, SDK | moved: 0.1.1 is published in `dev` |
 | `slopsh` | program | its own repository; a copy in `slopsh/` | its own repository | nothing | images, SDK | moved: 0.1.1 is published in `dev` |
 | `slopgfx` | program; `slopui` is a link to it | its own repository; a copy in `slopgfx/` | its own repository | nothing; starts `login-verify` | images | moved: 0.1.1 is published in `dev`. `run-test-gfx` here builds the copy, so before a change of the program is released it has to be run with the files from there |
@@ -94,10 +94,10 @@ the one place where the source is changed, also if there is already a copy elsew
 | `sloplogd` | program | its own repository; a copy in `sloplogd/` | its own repository | nothing but its own header `sloplogd/include/sloplogd.h`, which `slopinit`, `sloplog`, the account programs and `test-journal-record` use | images, SDK | moved (D-273): 0.1.1 is published in `dev`. Programs here use the copy of the header |
 | `sloplog` | program | its own repository; a copy in `sloplog/` | its own repository | `sloplogd`: `sloplogd.h`, which its repository pins (D-272) | images | moved (D-273): 0.1.1 is published in `dev` |
 | `slopuser` | the five account programs `getty`, `login`, `login-verify`, `passwd` and `slopuser`, and the library `slopauth` that they share: checking passwords and changing accounts (D-270, D-271) | `slopuser/`, `slopauth/` | here | `sloplogd`: `sloplogd.h` | images; `slopgfx` starts `login-verify` | not prepared |
-| `slopsetup` | program, `/init` of a fresh disk; until 2026-12-28 `stage10-firstboot` (D-279) | its own repository; a copy in `slopsetup/` | its own repository | nothing; starts `slopuser` and `passwd` | disk | moved (D-264) on 2026-12-28. The first release there, 0.1.0, is next; `core` has the program under its old name (D-279) |
-| `slopinstall` | program, `/init` of the installer; until 2026-12-28 `stage10-install` (D-279) | its own repository; a copy in `slopinstall/` | its own repository | nothing | installer | moved (D-264) on 2026-12-28. The first release there, 0.1.0, is next; `core` has the program under its old name (D-279). After the move to separate repositories a `slopsh` script replaces it ([#580](https://github.com/Slopinux/slopinux/issues/580)) |
-| `test-journal-record` | test program; never published in an official channel; until 2026-12-28 `stage6-journal-record` (D-279) | its own repository; a copy in `test-journal-record/` | its own repository | `sloplogd`: `sloplogd.h`, which its repository pins (D-272) | Stage 6 image, its tests | moved (D-265) on 2026-12-28. The first release there, 0.1.0, is next |
-| `test-crash-writer` | test program; never published in an official channel; until 2026-12-28 `stage6-crash-writer` (D-279) | its own repository; a copy in `test-crash-writer/` | its own repository | nothing | Stage 6 image, its tests | moved (D-265) on 2026-12-28. The first release there, 0.1.0, is next |
+| `slopsetup` | program, `/init` of a fresh disk; until 2026-12-28 `stage10-firstboot` (D-279) | its own repository; a copy in `slopsetup/` | its own repository | nothing; starts `slopuser` and `passwd` | disk | moved (D-264) on 2026-12-28: 0.1.0 is published in `dev` and `core`. `core` also has the program under its old name (D-279) |
+| `slopinstall` | program, `/init` of the installer; until 2026-12-28 `stage10-install` (D-279) | its own repository; a copy in `slopinstall/` | its own repository | nothing | installer | moved (D-264) on 2026-12-28: 0.1.0 is published in `dev` and `core`. `core` also has the program under its old name (D-279). After the move to separate repositories a `slopsh` script replaces it ([#580](https://github.com/Slopinux/slopinux/issues/580)) |
+| `test-journal-record` | test program; never published in an official channel; until 2026-12-28 `stage6-journal-record` (D-279) | its own repository; a copy in `test-journal-record/` | its own repository | `sloplogd`: `sloplogd.h`, which its repository pins (D-272) | Stage 6 image, its tests | moved (D-265) on 2026-12-28: 0.1.0 is [released](https://github.com/Slopinux/test-journal-record/releases/tag/v0.1.0) |
+| `test-crash-writer` | test program; never published in an official channel; until 2026-12-28 `stage6-crash-writer` (D-279) | its own repository; a copy in `test-crash-writer/` | its own repository | nothing | Stage 6 image, its tests | moved (D-265) on 2026-12-28: 0.1.0 is [released](https://github.com/Slopinux/test-crash-writer/releases/tag/v0.1.0) |
 | `kernel` | configuration and build scripts; no SPAM package | own repository | its own repository | nothing | images | exists (D-257), no release yet |
 | `slopboot` | the boot loader; no SPAM package | own repository | its own repository | nothing | images | exists |
 
@@ -225,8 +225,8 @@ signs, publishes and merges:
    ([LIVE-REPO.md](spam/LIVE-REPO.md#publishing)). All base packages must be in the one repository
    that the images use (D-256). Leave out a component that has moved: its
    package comes from its own release ([step 8](#moving-a-component)). A version never has two
-   archives. `slopsetup` and `slopinstall` have to be published in `core` before step 3, because it
-   has them only as `stage10-firstboot` and `stage10-install` (D-279).
+   archives. `slopsetup` and `slopinstall` 0.1.0 are in `core` since 2026-12-28, each from its own
+   repository. The locks name them, not `stage10-firstboot` and `stage10-install` (D-279).
 3. **Owner or agent:** on the system that will build the images, best the container and
    package snapshot of CI, write the locks. `HEX` is the fingerprint of `core` that a client gives
    to `spam repo add`, and `FILE` the CA file for `https`.
