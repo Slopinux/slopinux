@@ -407,16 +407,22 @@ def iso(work, build, kernel, loader, profile=None):
 
 
 TEMPLATE = "template.img"
+LINKS = "media/links"  # of the template, one "PATH TARGET" on each line
 
 
 def template(work, build, kernel, loader, profile):
     """The start of an installed disk, for slopdisk. The kernel makes the ext4 larger there."""
     disk(work, build, kernel, loader, profile, name=TEMPLATE, root=INSTALLED, size=64)
+    # slopinstall compares every link with this list when it reads the new disk back.
+    tree = work / "root"
+    (build / LINKS).write_text("".join(
+        f"/{path.relative_to(tree).as_posix()} {path.readlink()}\n"
+        for path in sorted(tree.rglob("*")) if path.is_symlink()))
 
 
 def medium(work, build, kernel, loader, profile):
     """The installer from packages (D-284). locked_image.py puts the signed packages and their lock
-    into build/media, and the template is beside it."""
+    into build/media, template() the list of its links, and the template is beside it."""
     tree, placed = system_tree(MEDIUM, work, build, profile)
     (tree / "mnt").mkdir()
     shutil.copytree(build / "media", tree / "media")
@@ -427,6 +433,7 @@ def medium(work, build, kernel, loader, profile):
     sources = {f"media/{path.relative_to(build / 'media').as_posix()}": "the SPAM repository"
                for path in (build / "media").rglob("*")}
     sources["media/disk.img"] = f"{TEMPLATE}, described in {MEDIUM_DISK_REPORT}"
+    sources[LINKS] = f"the links of {TEMPLATE}"
     report.tree("initrd", tree, sources | {file.path: file.source for file in placed},
                 programs={file.path for file in placed if file.program},
                 texts={file.path for file in placed if file.text})
