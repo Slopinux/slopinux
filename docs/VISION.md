@@ -56,7 +56,9 @@ and honest about what works.
   sloplog collects logs; users and groups are managed by Slopinux tools.
 - **Packages:** SPAM installs, removes and upgrades `.slpkg` packages with dependency
   resolution, file ownership tracking and signature verification via slopcrypto, for
-  one user or the whole system, with several versions side by side.
+  one user or the whole system, with several versions side by side. Slopinux is a rolling
+  release: an installed system follows the `core` repository, and an ISO is only a starting
+  point (D-284).
 - **Networking:** slopnet configures interfaces, addresses and routes through kernel
   netlink, resolves DNS, and offers basic diagnostics.
 

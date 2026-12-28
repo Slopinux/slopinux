@@ -394,7 +394,8 @@ the file of the component it tests.
   `bin/passwd`, or with a command of another package, must be refused before anything is
   written. Every program of the Stage 6 image, the disk, the installer and Live must be in
   exactly one package of `packages/base.toml`, every packaged program in an image, and the
-  `test-only` packages in Stage 6 alone (D-245). `stage10.py` builds the last three for this from
+  `test-only` packages in Stage 6 alone (D-245). `slopbase` must depend on exactly the packages of the
+  disk (D-284); no test here installs it, because the `spam` of this tree cannot sign it. `stage10.py` builds the last three for this from
   files that contain only their own name, without the tools that make filesystems. What `make
   packages` wrote must be the programs of `build/bin` byte for byte, with the right modes and
   `SHA256SUMS`, and pass the ELF audit.

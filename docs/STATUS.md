@@ -13,6 +13,7 @@ own file.
 
 | Agent / model | Since | Task |
 |---|---|---|
+| Claude Opus 5.6 | 2026-12-28 | The installer from packages, D-284 ([#580](https://github.com/Slopinux/slopinux/issues/580)) |
 
 ## Components
 
@@ -184,9 +185,9 @@ Shared build, test, CI and image issues. Component issues are in the component's
    need the owner's confirmation before it starts. A bug that blocks current work is
    still fixed in that work.
 6. Independent review of `passwd`: [slopuser](slopuser/STATUS.md#next-tasks).
-7. Replace Arch's kernel (D-010) by Linux 7.4 from
-   [Slopinux/kernel](https://github.com/Slopinux/kernel) (D-257). An owner has to publish its
-   first release before that.
+7. The installer from packages (D-284). When a `spam` with spam-004 is used here,
+   `stage6-packages-test` can install `slopbase` too. An installed system also needs a way to
+   update its kernel, which is in no package.
 8. CI (D-085): the owners can make the `make check` and `make run-tests` jobs required
    checks for merging; only they can change repository settings. Re-derive a deadline by
    D-081's rule when a suite changes much, from a TCG run's `qemu-timing:` lines.

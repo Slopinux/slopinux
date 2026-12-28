@@ -89,9 +89,10 @@ def check_rows(file, normal, **versions):
 
 
 def publish(*names):
-    """A repository with these packages in version 1.0.0."""
+    """A repository with these packages in version 1.0.0, without slopbase, which the spam of this
+    tree cannot sign (D-284)."""
     repository = Repository(scratch, BIN / "spam", "test")
-    trees = [scratch / "trees" / name for name in names]
+    trees = [scratch / "trees" / name for name in names if base_packages.PACKAGES[name]["programs"]]
     for tree in trees:
         base_packages.write(tree, tree.name, BIN, "1.0.0")
         if tree.name == "test-crash-writer":
