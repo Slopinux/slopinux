@@ -301,6 +301,7 @@ one and mark the old one `Superseded by D-NNN`.
 | D-281 | A package may have programs in `bin/` and in `libexec/` (amends D-264) | project (this file) |
 | D-282 | How the account programs get their repository; the images with the console login stay here | project (this file) |
 | D-283 | The builds here take the pinned release of our kernel (completes D-257, replaces D-010 here) | project (this file) |
+| D-284 | A disk is installed from packages, and Slopinux is a rolling release (will replace D-228's installer) | project (this file) |
 
 ---
 
@@ -1379,7 +1380,7 @@ one and mark the old one `Superseded by D-NNN`.
 ## D-228 — Stage 10 UEFI media and blank-disk installation
 
 - **Date:** 2026-12-21 · **Status:** proposed for review.
-  The bootloader choice is superseded by D-230.
+  The bootloader choice is superseded by D-230. D-284 will replace the installer.
 - **Problem:** boot a persistent installation without QEMU supplying the kernel
   and without exposing the Stage 6 test credentials.
 - **Choice:** target a single QEMU virtio disk, x86-64 OVMF and the kernel EFI
@@ -4278,3 +4279,40 @@ one and mark the old one `Superseded by D-NNN`.
   `/lib/modules` of the Live image) no test is left; they matter only for `KERNEL=FILE` with a modular kernel.
   Whether such a kernel is still to be tested is open. It has not run on real hardware. The kept
   download has a name that begins with `slopcc-`, because `fetch()` gives it. Changing that would change the SDK.
+
+---
+
+## D-284 — A disk is installed from packages, and Slopinux is a rolling release (will replace D-228's installer)
+
+- **Date:** 2026-12-28 · **Status:** the owner (ZBager) decided points 1, 3 and 5, that `slopbase` is defined
+  here, and that the disk program has its own repository. The rest is proposed for review. In work: only
+  `slopbase` exists. Until the new installer boots and passes its tests, D-228's stays.
+- **Problem:** the ISO copies a finished disk image. The installed disk has copies of the programs in `/bin`
+  and no SPAM state, so `spam upgrade` cannot update the programs that the system really uses
+  ([#580](https://github.com/Slopinux/slopinux/issues/580)).
+- **Choice:**
+  1. **Rolling release, similar to Arch.** There is no version of Slopinux as a whole. An installed system
+     follows `core`, and every ISO is only a newer starting point.
+  2. **`slopbase`** is a package without files that depends on every package of an installed disk, without
+     versions. `spam bootstrap DIR slopbase` installs them all, and none can be removed while it is there. It is
+     defined here, in `packages/base.toml`, beside the list of the images. `base-commands-test` compares it with
+     the programs of the disk. A change of the list needs a new version.
+  3. **`/bin/NAME` and `/init` are links into the SPAM profile.** So an upgrade changes the programs that are
+     used, and `init` at the next boot. The price: a broken package can stop the boot.
+  4. **The disk is prepared by a program of its own**, in its own repository. It writes a small prepared
+     template and gives the rest of the disk to the last partition; then the kernel grows the ext4. So
+     there is no `mkfs` here.
+  5. **An ISO can install for one month.** `core`'s `timestamp` is valid for 7 days. The server signs metadata
+     for 31 days for each ISO ([spam-tools#2](https://github.com/Slopinux/spam-tools/pull/2)). The price: for
+     that long, somebody who controls the network of a new system can show it `core` as it was then.
+  6. The disk keeps its MBR partition table, up to 2 TiB. The installer reads the whole disk and refuses one
+     that is not empty.
+  7. `/bin/passwd` stays a real file, because a package cannot have a set-user-ID program (D-096, D-243). It is
+     renewed at boot after an update of `slopuser`.
+  8. `slopinux.img` gets the new layout later.
+- **Not covered:** the kernel and SlopBoot are in no package. An installed system keeps the kernel of its ISO
+  until there is a way to update it.
+- **Alternatives:** our own `mkfs` for ext4: much code, and an error in it loses data later. A template of a
+  fixed size: a larger disk could not be used. `slopbase` with exact versions: every update would need a new
+  one. A repository of its own for the medium: SPAM takes upgrades only from the repository that a package
+  came from, so the system would get none.

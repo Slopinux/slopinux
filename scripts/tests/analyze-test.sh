@@ -120,20 +120,30 @@ rust_log="$LOGS/analyze-test-rust-$stamp.log"
 rm -rf "$RUST"
 mkdir -p "$RUST/sdk" "$RUST/lib" || exit 1
 cp scripts/analyze.sh "$RUST/sdk/analyze.sh" || exit 1
-rust_run() { # rust_run WHAT EXPECTED-STATUS EXPECTED-TEXT CLIPPY_ROOTS
+# Two components of slopsh scripts. The second one has a bad C source for its tests.
+SCRIPTS=$BUILD/test/analyze-scripts
+for directory in "$SCRIPTS" "$SCRIPTS-bad"; do
+    mkdir -p "$directory/sdk" || exit 1
+    cp scripts/analyze.sh "$directory/sdk/analyze.sh" || exit 1
+done
+bad_source "$SCRIPTS-bad/bad.c"
+rust_run() { # rust_run WHAT EXPECTED-STATUS EXPECTED-TEXT CLIPPY_ROOTS [ONLY_SCRIPTS [ROOT]]
     status=0
-    BUILD="$RUST/build" CC="$CC" CFLAGS="$CFLAGS" CLIPPY_ROOTS="$4" \
-        "$RUST/sdk/analyze.sh" >"$rust_log" 2>&1 || status=$?
+    BUILD="$RUST/build" CC="$CC" CFLAGS="$CFLAGS" CLIPPY_ROOTS="$4" ONLY_SCRIPTS="${5:-}" \
+        "${6:-$RUST}/sdk/analyze.sh" >"$rust_log" 2>&1 || status=$?
     if [ "$status" -ne "$2" ] || ! grep -q "$3" "$rust_log"; then
         fail "$1: status $status, not $2 with '$3'"
         sed 's/^/    /' "$rust_log" >&2
     fi
 }
 rust_run "neither C nor Rust" 1 'FAIL: no C sources and no Rust crates found' lib/lib.rs
+rust_run "only scripts" 0 'PASS (0 C source(s), 0 Rust crate(s))' '' hello "$SCRIPTS"
+rust_run "a script and bad C" 1 'analyzer-null-dereference' '' hello "$SCRIPTS-bad"
 echo '#![no_std]' >"$RUST/lib/lib.rs"
 rust_run "Rust only" 0 'PASS (0 C source(s), 1 Rust crate(s))' lib/lib.rs
 rust_run "Rust only, not all covered" 1 'lib/lib.rs is a Rust crate root that no Clippy' other.rs
 rust_run "Rust only, nothing covered" 1 'FAIL: no C sources found' ''
+rust_run "a script and Rust, nothing covered" 1 'lib/lib.rs is a Rust crate root that no Clippy' '' hello
 
 # 4. Unreadable directory: a valid source outside it would let the run pass while
 #    silently skipping the C source inside it unless source search fails.

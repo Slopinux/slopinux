@@ -397,7 +397,8 @@ the file of the component it tests.
   `bin/passwd`, or with a command of another package, must be refused before anything is
   written. Every program of the Stage 6 image, the disk, the installer and Live must be in
   exactly one package of `packages/base.toml`, every packaged program in an image, and the
-  `test-only` packages in Stage 6 alone (D-245). `stage10.py` builds the last three for this from
+  `test-only` packages in Stage 6 alone (D-245). `slopbase` must depend on exactly the packages of the
+  disk (D-284); no test here installs it, because the `spam` of this tree cannot sign it. `stage10.py` builds the last three for this from
   files that contain only their own name, without the tools that make filesystems. What `make
   packages` wrote must be the programs of `build/bin` byte for byte, with the right modes and
   `SHA256SUMS`, and pass the ELF audit.
@@ -954,7 +955,8 @@ A manual TCG run keeps
 not run after the others, or if `make check` has no job for one of the users. It also fails if
 `make run-tests-media` leaves out one of its three suites, has no job, or may run without KVM,
 and if a Makefile uses a variable before its definition, because a target added to a list that
-way is never made (#495).
+way is never made (#495). A recipe that names `$(MAKE)` without calling it is an error too, because
+`make -n` would run it (#537).
 A pull request that changes documentation only (`scripts/docs-only.py`: Markdown in `docs/`,
 at the top of the repository or a component's `README.md`) skips all five jobs. The attribution job decides
 this and also runs `scripts/check-decisions.py`, the only check that reads documentation.
