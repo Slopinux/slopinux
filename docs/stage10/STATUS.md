@@ -46,7 +46,7 @@ What it does: [README.md](README.md) (D-284).
 
 - **State:** SYSTEM-TESTED with programs that are not released yet
 - **Implemented:** the medium `slopinux-medium.iso` from a lock, the template of the disk, the renewal of `/bin/passwd` at boot
-- **Missing:** a make target and a real medium, which need releases of `spam`, `slopdisk`, `slopinstall` 0.2.0 and `slopbase`; a CI job
+- **Missing:** a make target and a real medium, which need releases of `slopinstall` 0.2.0 and `slopbase`; a CI job
 - **Builds:** `locked_image.py write|build medium`
 - **Tests:** `run-test-medium` 112 checks PASS 2026-12-28 (KVM), with candidates of these programs
 - **Known problems:** an empty virtio disk `vda` and a private ttyS0 only; no way to update the kernel; no boot entry for the packages before an upgrade
