@@ -181,6 +181,12 @@ def contents(out):
                     f"{stage10.PROFILE}/{stage10.PLACES[name]}"
                     for name in (stage10.DISK.init, *stage10.DISK.programs.split())},
           f"the links of the template: {links}")
+    # The installer compares the disk with this list, so it has every link of the template.
+    listed = sorted(f"/{path.removeprefix('root/')} {row['CONTENT']}\n" for path, row in disk.items()
+                    if row["TYPE"] == "link")
+    check(len(listed) > len(links) and any(line.startswith("/init ") for line in listed)
+          and rows["initrd/media/links"]["CONTENT"] == hashlib.sha256("".join(listed).encode()).hexdigest(),
+          f"/media/links is not the list of the template's links: {listed}")
     # A link has the package and the audit of its program, which is in no file of the template.
     audited = {path: (row["PACKAGE"], row["VERSION"], row["AUDIT"]) for path, row in disk.items()
                if row["PACKAGE"] != "-" or row["AUDIT"] != "-"}
@@ -396,6 +402,7 @@ def main():
     refused(iso, "small", blank("small.img", 128), "vda is too small")
     empty = blank("empty.img", 256)
     refused(iso, "wrong-answer", empty, "Not confirmed.", "install vda")
+    refused(iso, "blank-answer", empty, "Not confirmed.", " INSTALL vda")
     refused(iso, "ctrl-c", empty, "", "\x03")
     later = datetime.datetime.now(datetime.UTC) + datetime.timedelta(days=40)
     refused(iso, "expired", empty, "The packages on this medium cannot be used. Is the date right?",

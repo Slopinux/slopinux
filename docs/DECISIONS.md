@@ -4313,6 +4313,8 @@ one and mark the old one `Superseded by D-NNN`.
      of the template copies it from `slopuser` at the first boot and after every update or rollback of that
      package. Until then it is a link, with which only root can change a password.
   8. `slopinux.img` gets the new layout later.
+  9. `/media/links` on the medium lists every link of the template, made from the same tree. SPAM checks only
+     what its packages installed, so the installer compares these links itself when it reads the disk back.
 - **Not covered:** the kernel and SlopBoot are in no package. An installed system keeps the kernel of its ISO
   until there is a way to update it.
 - **Alternatives:** our own `mkfs` for ext4: much code, and an error in it loses data later. A template of a
