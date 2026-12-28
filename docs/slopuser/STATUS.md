@@ -107,8 +107,12 @@ Only verified facts, current state only: replace outdated text, do not add a log
 
 ## Next tasks
 
-1. A full independent review before `passwd` is called production-ready (D-048, D-059).
+1. Move to its own repository together with `slopauth`
+   ([the steps](../DECENTRALIZATION.md#moving-a-component), D-282). The files are ready; the first release there
+   is 0.1.1. It needs a review of its own, because the programs check passwords. The recipe can be built when
+   `slopcrypto`'s package is in the channel. Nobody has created the repository yet.
+2. A full independent review before `passwd` is called production-ready (D-048, D-059).
    It should cover the D-196 signal protection, the attempt state's fail-closed and
    wall-clock limits (D-194), the `slop.rescue` boot (D-077) and the refused shadow
    modes (D-076).
-2. Stage 7: the real disk-full case and the residuals recorded in D-057.
+3. Stage 7: the real disk-full case and the residuals recorded in D-057.

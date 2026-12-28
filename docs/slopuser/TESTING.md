@@ -81,6 +81,7 @@ STATUS.md for a result from before 2026-12-22 mean [STATUS-ARCHIVE.md](../STATUS
   unreadable case is skipped, with a SKIP line counted in the report, only when
   `chmod 000` leaves the file readable (root, or a filesystem that does not enforce
   modes such as the Docker Desktop bind mount).
+  `getty` is started without a terminal and must refuse that (D-282).
   Report in `build/reports/slopuser-auth-*.txt` (#5b).
 - `make passwd-test-run` (part of `make check`) — `passwd` on a scratch `/etc`: the
   shadow aging boundary (#440) uses `SLOPUSER_TEST_AGING_DAY` in `passwd-test`
@@ -204,3 +205,30 @@ STATUS.md for a result from before 2026-12-22 mean [STATUS-ARCHIVE.md](../STATUS
   "QEMU accelerator and deadlines"). Until 2026-12-06 this suite started `make
   run-login`, whose recipe sets the normal image itself, so it booted the normal login
   image (found by the PR #101 review; D-056 correction).
+- `make boot-test-slopuser` in the component's own repository, and `make run-test-sdk` here (D-282) — runs
+  `tests/slopuser/boot.sl` as root in the SDK's test image, with the five released programs:
+  - without a shadow file no user can be added, and `check` refuses one that others can read;
+  - `slopuser` adds a user, sets a password, locks, unlocks and deletes. The three files keep owner
+    root and the modes 0644, 0644 and 0600, the home directory is the user's and 0700, no password is in
+    `/etc/shadow`, and no temporary file is left;
+  - `login-verify` answers with the user's IDs for the right password, and with zeros for a wrong, an old and an
+    empty one, an unknown, a locked and a deleted user;
+  - `login`, with a pipe in the place of a terminal, refuses a wrong password and starts the user's shell with
+    the user's IDs after the right one;
+  - in that session `/etc/shadow` cannot be read, `slopuser` and `login-verify` refuse the user, and `passwd`,
+    which the script made set-user-ID root as an image has it, refuses another account and a wrong old
+    password and changes the user's own;
+  - `getty` refuses to run without a terminal.
+
+## Suites that stay in Slopinux/slopinux
+
+They run the programs with those of other components, from `login-images/` and `tests/login-images/`
+(D-282). After the move they take the pinned package, which has no UBSan build (D-249).
+
+| Suite | Needs |
+|---|---|
+| `run-test-login`, `run-test-login-termios`, `run-test-login-ubsan`, `run-test-passwd-lock`, `login-initramfs-test` | the images with the console login: `getty` on a real console, a session and its end, `passwd` under signals of its caller |
+| `run-test-userdb-recovery`, `run-test-stage6-system`, `run-test-stage6-crash` and `run-test-stage10` | the Stage 6 and Stage 10 images |
+| `run-test-gfx` | `slopgfx`, which starts `login-verify` |
+| `slopuser-test-slopcc`, `slopuser-auth-test-slopcc`, `passwd-test-slopcc`, their `-ubsan-slopcc` twins, `run-test-login-slopcc`, `run-test-login-ubsan-slopcc` | `slopcc` |
+| `component-selectors-test` | also the suites of `sloplogd` and `slopcrypto` |
