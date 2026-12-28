@@ -944,7 +944,8 @@ A manual TCG run keeps
 not run after the others, or if `make check` has no job for one of the users. It also fails if
 `make run-tests-media` leaves out one of its three suites, has no job, or may run without KVM,
 and if a Makefile uses a variable before its definition, because a target added to a list that
-way is never made (#495).
+way is never made (#495). A recipe that names `$(MAKE)` without calling it is an error too, because
+`make -n` would run it (#537).
 A pull request that changes documentation only (`scripts/docs-only.py`: Markdown in `docs/`,
 at the top of the repository or a component's `README.md`) skips all five jobs. The attribution job decides
 this and also runs `scripts/check-decisions.py`, the only check that reads documentation.
