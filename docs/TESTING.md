@@ -428,7 +428,7 @@ the file of the component it tests.
   programs must equal the ordinary build's, and `make release` must make and try a release. The
   suites that `suites` in `split.toml` names must pass; `spam` builds only what these need.
   `slopcrypto`'s package is also made with a recipe and `RELEASE_RECIPE` (D-280), again after a source was
-  removed.
+  removed. For `slopuser`, whose recipe asks for that package, it is made first, with the same recipe (D-282).
   The recipe's commands, run on this host with `slopsh` and the pinned `slopcc`, must install the files of
   the package with their modes and no others, so that a recipe cannot hide a command of the
   system either (D-243), and its programs must pass the suite `recipe-suite` there, also with a
@@ -475,7 +475,8 @@ the file of the component it tests.
   `build/test/sdk-boot/` (D-240). `make run-tests` must pass in the own repository of each
   component that has a `split.toml` and a `tests/NAME/boot.sl`, and run that script in the
   SDK's test image; for `spam` it is only `make boot-test-spam`, because its other QEMU suites
-  take minutes and run here anyway. `sloplibc` has no such script and boots `libc-test`
+  take minutes and run here anyway. A boot has the time limit of the component's repository, unless
+  `TIMEOUT` is given here: 60 s, for `slopuser` 300 s. `sloplibc` has no such script and boots `libc-test`
   with `make run-test-libc`. The two programs of Stage 10 boot twice: alone as PID 1, where they must
   give up and power off, and with their `boot.sl`. `slophello` must boot as PID 1 from its own directory and
   the unpacked archive. With this build's `slopinit` as the component's program a boot test
@@ -495,7 +496,8 @@ the file of the component it tests.
   command except `pacman -Q`. The Rust of the SDK's
   `toolchain.mk` must be installed as in `ci.yml`, and only for a repository with Rust sources
   (D-254) or a job in a checkout of this one. slopcc must have a job for each `system-` target
-  (D-255). The test breaks each of these rules in copies of the three files and must notice it.
+  (D-255). Both workflows must give their test user a second group, which `passwd-test` needs (D-083).
+  The test breaks each of these rules in copies of the three files and must notice it.
   The workflows themselves run only on GitHub.
 - `make release-test` (part of `check`) — `scripts/release.py` in copies of a repository of
   `slophello`, with the recipe files in `tests/release/slophello/` (D-241). The inputs made in

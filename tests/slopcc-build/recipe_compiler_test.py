@@ -5,7 +5,8 @@ Every NAME/repository/recipe that names /deps/slopcc is prepared by release.py f
 In a local repository that has only the slopcc of before that, 0.1.0 and 0.1.1, `spam build` must
 refuse each before anything is fetched or run. With the package that slopcc-build/slopcc.lock pins
 beside them, and a 0.2.0 without the library as D-261 plans it, SPAM must take that package, and the
-recipe must build with the files that SPAM unpacked. The build command is spam-build-fixture, SPAM
+recipe must build with the files that SPAM unpacked. A recipe that asks for slopcrypto gets a package
+made here from slopcrypto's recipe in split-test.py. The build command is spam-build-fixture, SPAM
 with a stand-in for the sandbox that runs no script; slopsh runs the script then, as in split-test.py.
 The packages 0.1.0, 0.1.1 and 0.2.0 are made here and have only a text in them.
 
@@ -57,14 +58,16 @@ def spam(*command):
 def prepare(name):
     """The recipe of the component as its repository's `make release` prepares it. The package's
     program is a stand-in: only the recipe is used."""
-    names = ("RELEASE_PROGRAMS", "RELEASE_DIRECTORY", "RELEASE_TEST_ONLY", "RELEASE_SOURCES")
+    names = ("RELEASE_PROGRAMS", "RELEASE_DIRECTORY", "RELEASE_LIBEXEC", "RELEASE_TEST_ONLY",
+             "RELEASE_SOURCES")
     rules = f"include {name}/repository/settings.mk\nlist:\n" \
         + "".join(f"\t@echo $({variable})\n" for variable in names)
     result = subprocess.run([os.environ["MAKE"], "--no-print-directory", "-f", "-", "list"],
                             cwd=ROOT, input=rules, text=True, capture_output=True, check=True,
                             env=split_test.sdk_test.environment())
-    programs, directory, test_only, sources = result.stdout.split("\n")[:4]
-    places = [f"{directory or 'bin'}/{program}" for program in programs.split()]
+    programs, directory, libexec, test_only, sources = result.stdout.split("\n")[:5]
+    places = [f"{'libexec' if program in libexec.split() else directory or 'bin'}/{program}"
+              for program in programs.split()]
     out = WORK / name / "release"
     status, output, errors = run(
         sys.executable, "-B", ROOT / "scripts/release.py", "prepare", f"{name}/repository/recipe",
@@ -87,6 +90,17 @@ def package(version):
         check(count == 1, f"the manifest of slopcc has {count} versions")
         (tree / "package.toml").write_text(new)
     out = WORK / "signed" / (version or "prepared")
+    out.mkdir(parents=True)
+    return Path(spam("package", tree, "--sign-key", WORK / "keys/package", "--output", out)["package"])
+
+
+def crypto(files):
+    """A signed package slopcrypto 0.1.0 with these files."""
+    tree, out = WORK / "packages/slopcrypto", WORK / "signed/slopcrypto"
+    shutil.copytree(files, tree / "payload")
+    (tree / "package.toml").write_text(
+        (ROOT / "slopcrypto/repository/recipe/package.toml.in").read_text()
+        .replace("@VERSION@", "0.1.0"))
     out.mkdir(parents=True)
     return Path(spam("package", tree, "--sign-key", WORK / "keys/package", "--output", out)["package"])
 
@@ -137,14 +151,16 @@ def main():
     check(names, "no recipe builds with slopcc")
     recipes = {name: prepare(name) for name in names}
     root = os.geteuid() == 0
+    library = split_test.crypto_package(WORK)
     if not root:
         for key in ("package", *ROLES):
             spam("key", "generate", WORK / "keys" / key)
         old = [package(version) for version in OLD]
-        current = package(None)
-        before = client("before", old)
-        after = client("after", [*old, current, package(WITHOUT_LIBRARY)])
+        current, signed = package(None), crypto(library)
+        before = client("before", [*old, signed])
+        after = client("after", [*old, current, package(WITHOUT_LIBRARY), signed])
         store = after / "store" / split_test.digest(current) / "root"
+        library = after / "store" / split_test.digest(signed) / "root"
 
     for name, (recipe, places) in recipes.items():
         compiler = PREPARED / "payload"
@@ -159,6 +175,8 @@ def main():
             compiler = store
         (WORK / name / "recipe/deps").mkdir(parents=True)
         (WORK / name / "recipe/deps/slopcc").symlink_to(compiler)
+        if "/deps/slopcrypto/" in (recipe / "build.sh").read_text():
+            (WORK / name / "recipe/deps/slopcrypto").symlink_to(library)
         split_test.run_recipe(WORK / name, recipe)
         built = split_test.modes(WORK / name / "recipe/build")
         check(built == dict.fromkeys(places, "0755"), f"the recipe of {name} installs {built}")

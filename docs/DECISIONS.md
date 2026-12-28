@@ -299,6 +299,7 @@ one and mark the old one `Superseded by D-NNN`.
 | D-279 | No program is named after a stage of the roadmap (amends D-264, D-265) | project (this file) |
 | D-280 | The SDK runs the recipe of a library's package, and a published number is not used again (amends D-240, D-261) | project (this file) |
 | D-281 | A package may have programs in `bin/` and in `libexec/` (amends D-264) | project (this file) |
+| D-282 | How the account programs get their repository; the images with the console login stay here | project (this file) |
 
 ---
 
@@ -3507,7 +3508,7 @@ one and mark the old one `Superseded by D-NNN`.
   3. New releases of every recipe that names `/deps/slopcc/lib` or `/deps/slopcc/include`
      (`slophello`, `slopfetch`, `slopbox`, `slopsh`, `slopgfx`, `slopnet`,
      `slopsetup`, `slopinstall`, `test-journal-record`, `test-crash-writer`,
-     `sloplogd`, `sloplog`, `slopinit`, `slopctl`):
+     `sloplogd`, `sloplog`, `slopinit`, `slopctl`, `slopuser`):
      `build = ["slopcc@>=0.1.2", "sloplibc"]` and `/deps/sloplibc/...`, the paths and the
      dependencies in one change, not before `sloplibc` is in the channel. The limit `<0.2.0` of
      D-277 goes in the same change. They work with the old and the new `slopcc`.
@@ -4160,6 +4161,37 @@ one and mark the old one `Superseded by D-NNN`.
 - **Consequences:** older entries and [STATUS-ARCHIVE.md](STATUS-ARCHIVE.md) have the old names, except step 3 of
   D-261: that is a list of work that is still open, and `release-test` reads it. The old names are also in
   `packages/released.txt` and [LIVE-REPO.md](spam/LIVE-REPO.md) for what was published.
+
+## D-282 — How the account programs get their repository; the images with the console login stay here
+
+- **Date:** 2026-12-28 · **Status:** proposed for review.
+- **Problem:** the five account programs and their library `slopauth` move as one package to one repository
+  (D-270, D-271). Three things tied them to this one:
+  1. Their rules also made the images with the console login, which need the programs of six other components.
+  2. The recipe has to link `slopcrypto`. No recipe of a component had needed a second package so far.
+  3. The check that no released program has a test hook (D-083) was partly in the top `Makefile`.
+- **Choice:**
+  1. The images, their suites and the two test programs that only they have stay here, in `login-images/` and
+     `tests/login-images/`, as D-274 did it for `slopinit`. `tests/slopuser/boot.sl` tests the programs as root
+     in the new repository: accounts in the real `/etc`, a login, and `passwd` set-user-ID root.
+  2. The recipe asks for `slopcrypto@>=0.1.0,<0.2.0` beside `slopcc`, and links the library of that package. So
+     `slopcrypto` must be in the channel before the recipe can be built.
+  3. The check goes with the programs, and `slopuser/rules.mk` runs it for the UBSan builds too: the SDK's rule
+     for them does not have it.
+  4. `settings.mk` includes the rules of `slopauth/`. The SDK does not change for it.
+  5. `slopuser-auth-test` also starts `getty`, without a terminal, so that the test of the recipe notices a
+     broken `getty`.
+- **Alternatives:** the source of `slopcrypto` in the archive of `slopuser`: the same code in two places
+  (D-266, item 1), and a fix there would not reach the recipe. `slopauth` as a package of its own: D-271 decided
+  against it. The login images in the new repository: they would need the other programs as packages there.
+- **Limits:**
+  - The released programs are those that GCC made with the SDK, as for every component. A package that a user
+    builds from the recipe is compiled by `slopcc`. The host suite `slopuser-auth-test` runs with these programs,
+    but no boot test does in the new repository; the login suites of the `slopcc` build stay here.
+  - `getty` on a real console, `vhangup`, the lock of `passwd` under signals, and the attack cases with a second
+    process are tested only here. A change of the programs has to run these suites before a release.
+  - The package cannot hold the set-user-ID bit (D-243). Who makes an image sets it.
+  - The code still has no independent review (D-048).
 
 ## D-281 — A package may have programs in `bin/` and in `libexec/` (amends D-264)
 

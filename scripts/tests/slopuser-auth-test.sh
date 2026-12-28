@@ -157,6 +157,18 @@ for suffix in $suffixes; do
     [ -u "$BUILD/bin/login-verify$suffix" ] && fail "login-verify$suffix is setuid"
 done
 
+# getty does nothing without a terminal; what it does with one is login-termios-test.py's. It has no
+# UBSan build.
+case " $suffixes " in
+    *" regular "*)
+        out=$("$BUILD/bin/getty" </dev/null 2>&1)
+        status=$?
+        if [ "$status" -ne 1 ] || [ "$out" != "getty: stdin is not a terminal" ]; then
+            fail "getty without a terminal: status $status, '$out'"
+        fi
+        ;;
+esac
+
 # D-083: the installed account tools carry no test-only hook; the check the build runs
 # on them must also find the hooks in the test builds, or it proves nothing.
 for suffix in $suffixes; do
@@ -295,7 +307,7 @@ fi
     echo "test: password hash and lock convention (Stage 6 #5b)"
     echo "when: $stamp"
     echo "binary: $BIN"
-    echo "checks: fixed PBKDF2 vector, malformed hashes, lock prefixes, hash round trip, line reader, wiped output buffers, shared attempt-policy schedule/parallel/reset/expiry/tamper cases (D-194), slop_wipe calls in login/login-verify/passwd/slopuser (builds: $builds), the login-verify request, no test-only hooks in login/login-verify/passwd/slopuser and libslopauth.a, and the hooks found in the test builds and their objects of the library, the test-hook check failing closed when grep, sort or tr is missing or fails"
+    echo "checks: fixed PBKDF2 vector, malformed hashes, lock prefixes, hash round trip, line reader, wiped output buffers, shared attempt-policy schedule/parallel/reset/expiry/tamper cases (D-194), slop_wipe calls in login/login-verify/passwd/slopuser (builds: $builds), the login-verify request, getty without a terminal, no test-only hooks in login/login-verify/passwd/slopuser and libslopauth.a, and the hooks found in the test builds and their objects of the library, the test-hook check failing closed when grep, sort or tr is missing or fails"
     echo "result: $result"
     echo "skipped: $skips"
     echo "log: $log"

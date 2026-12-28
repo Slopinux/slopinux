@@ -70,7 +70,7 @@ SLOPB_VERIFY   := $(PYTHON) scripts/slopcc-build.py verify $(SLOPB) --name slopc
 # can exceed Linux's MAX_ARG_STRLEN. Single quotes below keep it out of the shell.
 slopb = $(patsubst $(LIBDIR)/%,$$(SLOPB)/lib/%,$(patsubst $(OBJ)/%,$$(SLOPB)/obj/%,$(1)))
 SLOPB_COMPONENT_DIRS := slopcrypto/src tests/slopcrypto slopauth/src slopuser tests/slopuser \
-                        tests/login slophello tests/stage6 test-crash-writer test-journal-record \
+                        tests/login-images slophello tests/stage6 test-crash-writer test-journal-record \
                         slopinit slopctl sloplogd sloplog tests/sloplogd tests/slopinit \
                         tests/slopinit-selftest tests/slopctl \
                         slopbox tests/slopbox slopgfx tests/slopgfx slopnet tests/slopnet slopsh \
@@ -81,7 +81,7 @@ SLOPB_COMPONENT_DIRS := slopcrypto/src tests/slopcrypto slopauth/src slopuser te
 # include/). The driver copies them for its replay, so one left out fails the replay.
 SLOPB_SOURCE_DIRS += slophello slopcrypto slopauth slopuser slopctl sloplog slopbox slopgfx \
                      slopnet slopsh test-crash-writer test-journal-record \
-                     tests/slopcrypto tests/slopuser tests/login tests/stage6 tests/slopinit \
+                     tests/slopcrypto tests/slopuser tests/login-images tests/stage6 tests/slopinit \
                      tests/slopinit-selftest tests/slopctl \
                      tests/sloplogd tests/slopbox tests/slopgfx tests/slopnet tests/slopsh
 SLOPB_HEADERS  += $(sort $(foreach d,$(SLOPB_COMPONENT_DIRS) slopcrypto/include \

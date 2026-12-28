@@ -102,7 +102,9 @@ jobs:
       - name: Copy the checkout to the home of an ordinary user
         run: |
           set -euo pipefail
-          useradd -m -U slop
+          # As in ci.yml: passwd-test's ownership check needs a supplementary group (D-083).
+          groupadd slopextra
+          useradd -m -U -G slopextra slop
           chmod 666 /dev/kvm
           cp -a "$GITHUB_WORKSPACE" /home/slop/component
           chown -R slop:slop /home/slop/component

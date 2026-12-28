@@ -35,5 +35,5 @@ about this code are still in [slopuser's file](../slopuser/DECISIONS.md), and it
 
 ## Next tasks
 
-1. Prepare the repository `slopuser` with the five programs and this library
-   ([the order](../DECENTRALIZATION.md#the-order), item 5).
+1. Move to the repository `slopuser` with the five programs
+   ([slopuser's first task](../slopuser/STATUS.md#next-tasks), D-282).

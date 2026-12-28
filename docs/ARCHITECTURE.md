@@ -1180,6 +1180,7 @@ slopinit/  slopctl/  slopsh/  slopbox/  spam/  slopcrypto/  slopnet/  sloplogd/ 
 slopinit-selftest/  the image that tests slopinit with the programs of many components (D-274)
 sloptls/     TLS library in Rust: X.509, chain validation, host names (D-115, docs/sloptls/README.md)
 slopauth/    library that the account programs share: passwords, attempts, account files (D-270)
+login-images/  the images that test the console login with the programs of many components (D-282)
 slopuser/    account tool, getty, login, login-verify and passwd (Stage 6)
 stage10/     rules of the bootable media; slopsetup/ and slopinstall/ are their two programs
 test-journal-record/  test-crash-writer/   test programs of the Stage 6 image (D-265)

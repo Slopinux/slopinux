@@ -27,7 +27,7 @@ ROOTFS  := $(BUILD)/rootfs
 # The default goal is all, whichever rule is read first.
 .DEFAULT_GOAL := all
 
-COMPONENTS := sloplibc slopcrypto slopauth slopuser slophello slopinit \
+COMPONENTS := sloplibc slopcrypto slopauth slopuser login-images slophello slopinit \
               slopinit-selftest slopctl sloplogd sloplog slopbox slopgfx slopnet slopsh sloptls spam slopcc-build \
               test-crash-writer test-journal-record slopsetup slopinstall stage10 \
               rust-port
@@ -121,7 +121,9 @@ SDK_TEST_PROGRAMS  := slopbox-ubsan slopbox-guard-test slopbox-ps-race-test \
     sloplogd-ubsan journal-test ratelimit-test ratelimit-test-ubsan journal-fuzz journal-fuzz-ubsan \
     journal-fuzz-debug \
     slopinit-ubsan slopinit-test logfwd-test slopinit-control-test \
-    slopctl-ubsan slopctl-at-path slopctl-at-path-ubsan
+    slopctl-ubsan slopctl-at-path slopctl-at-path-ubsan \
+    slopuser-ubsan login-ubsan login-verify-ubsan passwd-ubsan slopuser-test \
+    slopuser-test-ubsan passwd-test passwd-test-ubsan slopuser-auth-test
 # The spam in it, which tries the components' releases. When spam has moved to its own
 # repository, this is the program of its pinned package (D-254).
 SDK_SPAM           := $(BIN)/spam
@@ -143,9 +145,7 @@ include $(COMPONENTS:%=%/vars.mk)
 # on the host.
 UBSAN_COMPONENT_AUDITS := $(SLOPINIT_UBSAN_AUDIT) $(SLOPCTL_UBSAN_AUDIT) \
                           $(SLOPLOGD_UBSAN_AUDIT) $(SLOPBOX_UBSAN_AUDIT) \
-                          $(SLOPUSER_UBSAN_AUDIT) $(SLOPUSER_TEST_UBSAN_AUDIT) \
-                          $(LOGIN_UBSAN_AUDIT) $(LOGIN_VERIFY_UBSAN_AUDIT) $(PASSWD_UBSAN_AUDIT) \
-                          $(PASSWD_TEST_UBSAN_AUDIT) $(SLOPGFX_UBSAN_AUDIT) \
+                          $(SLOPUSER_UBSAN_AUDITS) $(SLOPGFX_UBSAN_AUDIT) \
                           $(SLOPGFX_TEST_UBSAN_AUDIT)
 
 .PHONY: all check check-env toolchain-check analyze analyze-test mkcpio-test \
@@ -223,10 +223,11 @@ clippy: $(CLIPPY_TARGETS)
 # on the host). The probes in ubsan-trap-test.sh check every *-ubsan binary for traps and
 # for a UBSan library in its linker map.
 
-$(UBSAN_COMPONENT_AUDITS): $(BUILD)/.audit-%-ubsan: $(BIN)/%-ubsan scripts/elf-audit.py
+# slopuser/rules.mk has the rule for its own, which must also have no test hook (D-083).
+$(filter-out $(SLOPUSER_UBSAN_AUDITS),$(UBSAN_COMPONENT_AUDITS)): \
+    $(BUILD)/.audit-%-ubsan: $(BIN)/%-ubsan scripts/elf-audit.py
 	@$(BUILD_STEP) $(LOGS)/audit-$*-ubsan.log \
 	    $(PYTHON) scripts/elf-audit.py --map $<.map $<
-	$(no_test_hooks)
 	@touch $@
 	@echo "$*-ubsan: audited"
 
@@ -452,7 +453,8 @@ SDK_TEST_COMPONENTS := $(LIBDIR)/start.o $(SLOPLIBC_LIB) $(SLOPLIBC_UBSAN_LIB) $
     $(SLOPCRYPTO_RLIB) $(SLOPTLS_RLIB) $(BUILD)/.audit-spam \
     $(SLOPINIT_AUDIT) $(SLOPCTL_AUDIT) $(SLOPLOGD_AUDIT) $(SLOPLOG_AUDIT) \
     $(TEST_JOURNAL_RECORD_AUDIT) $(TEST_CRASH_WRITER_AUDIT) \
-    $(SLOPSETUP_AUDIT) $(SLOPINSTALL_AUDIT)
+    $(SLOPSETUP_AUDIT) $(SLOPINSTALL_AUDIT) \
+    $(GETTY_AUDIT) $(LOGIN_AUDIT) $(LOGIN_VERIFY_AUDIT) $(PASSWD_AUDIT) $(SLOPUSER_AUDIT)
 
 # One component at a time built from its own directory and the SDK: the same bytes.
 sdk-test: sdk-archive $(SDK_TEST_COMPONENTS) \
@@ -464,11 +466,12 @@ sdk-test: sdk-archive $(SDK_TEST_COMPONENTS) \
 run-recipe-test: sdk
 	@BUILD="$(BUILD)" $(PYTHON) -B scripts/tests/run-recipe-test.py
 
-# Boot tests as a component's repository runs them, and what must make them fail (D-240).
+# Boot tests as a component's repository runs them, and what must make them fail (D-240). Without a
+# TIMEOUT here, each has the one of its repository.
 run-test-sdk: sdk-archive
 	@BUILD="$(BUILD)" ARCHIVE="$(SDK_ARCHIVE)" MAKE="$(MAKE_COMMAND)" CC="$(CC)" LD="$(LD)" \
-	    PYTHON="$(PYTHON)" RUSTC="$(RUSTC)" KERNEL="$(KERNEL)" TIMEOUT="$(TIMEOUT)" \
-	    $(PYTHON) scripts/tests/sdk-boot-test.py
+	    PYTHON="$(PYTHON)" RUSTC="$(RUSTC)" KERNEL="$(KERNEL)" \
+	    TIMEOUT="$(call qemu_timeout,)" $(PYTHON) scripts/tests/sdk-boot-test.py
 
 # A trial release of slophello with scripts/release.py, in copies of a repository of its own
 # (D-241).

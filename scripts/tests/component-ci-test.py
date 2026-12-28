@@ -130,6 +130,9 @@ def part_problems(component):
 def check(ci, component, release):
     problems = retry_problems("ci.yml", ci) + retry_problems("component.yml", component) \
         + rust_problems(ci, component) + part_problems(component)
+    for name, text in (("ci.yml", ci), ("component.yml", component)):
+        if not re.search(r"^ +groupadd slopextra\n +useradd -m -U -G slopextra ", text, re.M):
+            problems.append(f"{name}: the user has no second group, which passwd-test needs")
     for key in ("image", "ARCH_SNAPSHOT"):
         ours, theirs = values(ci, key), values(component, key)
         if len(ours) != 1 or ours != theirs:
@@ -161,6 +164,8 @@ def main():
         (0, image, "archlinux:other", "image"),
         (1, image, "archlinux:other", "image"),
         (0, snapshot, '"2020/01/01"', "ARCH_SNAPSHOT"),
+        (0, "-U -G slopextra ", "-U ", "no second group"),
+        (1, "-U -G slopextra ", "-U ", "no second group"),
         (1, "contents: read", "contents: write", "may do more"),
         (1, "contents: read\n", "contents: read\n  packages: write\n", "may do more"),
         (1, "  test:\n", "  test:\n    permissions:\n      contents: write\n", "may do more"),
