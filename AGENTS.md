@@ -245,11 +245,11 @@ or, in its `DECISIONS.md`, history. Only `docs/spam/LIVE-REPO.md` belongs here.
 | `docs/<component>/STATUS.md` | Real state of one component, claims, known issues, next tasks |
 | `docs/STATUS-ARCHIVE.md` | Frozen evidence log up to 2026-12-22; read it only to look something up |
 | `docs/DECISIONS.md` | Project-wide decision records (date, problem, options, choice, why) and the index of every `D-NNN` |
-| `docs/<component>/DECISIONS.md` | Decisions that apply to one component only: here `slopuser` (also for `slopauth`) and, until it has moved, `slopcrypto`. The others are history (see above); new ones about `slopctl` go into `Slopinux/slopinit` |
+| `docs/<component>/DECISIONS.md` | Decisions that apply to one component only. Every component has moved, so these files are history here (see above). A new decision goes into the component's own repository; about `slopauth` into `Slopinux/slopuser`, about `slopctl` into `Slopinux/slopinit` |
 | `docs/DEPENDENCIES.md` | Every build/test/runtime dependency and whether it is permitted |
 | `docs/slopsh/README.md` in `Slopinux/slopsh` | slopsh language reference and per-phase implementation reports |
 | `docs/slopnet/README.md` in `Slopinux/slopnet` | slopnet commands, output formats, configuration files and limits |
-| `docs/slopuser/README.md` | what other packages rely on in slopuser: the `login-verify` interface and who may change it |
+| `docs/slopuser/README.md` in `Slopinux/slopuser` | what other packages rely on in slopuser: the `login-verify` interface and who may change it |
 | `docs/slopcc-build/TESTING.md` | The suites that build the other components with the pinned `slopcc` |
 | `docs/spam/README.md` in `Slopinux/spam` | SPAM package manager: the owners' specification and the implementation notes |
 | `docs/sloptls/README.md` in `Slopinux/sloptls` | sloptls TLS library: API for the handshake and `spam`, limits, accepted algorithms, the RFC 5280 path-validation table, host names, trust-anchor files |

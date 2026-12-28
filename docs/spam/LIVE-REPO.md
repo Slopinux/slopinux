@@ -15,7 +15,7 @@ spam install slophello
 
 ## Contents of `dev`
 
-Checked with a `spam` client on 2026-12-28 (targets version 13). `extra` and `community` are
+Checked with a `spam` client on 2026-12-28 (targets version 15). `extra` and `community` are
 empty.
 
 | Package | Archive SHA-256 | Publisher key |
@@ -27,7 +27,10 @@ empty.
 | `slopcc` 0.1.2, also as a recipe | `2e21d25085d675a0edbf16e39b9c2f609762bfedd2afc3dd930f9b5814627c27` | `3a9dc2f8…` |
 | `slopcc-bootstrap` 0.1.0 | `39cec91f583079ee5c35ee57115ea21b18bdcf2ef4c51db305f4a5742e0fd475` | `3a9dc2f8…` |
 | `slopbox` 0.1.1, also as a recipe | `e9312032001bf26c49b349cbe4d8917c212d36957d0cf949360567b4484cac39` | `3a9dc2f8…` |
+| `slopbox` 0.1.2, also as a recipe | `a2a75734fc301be50093cf2b47081f1b097412a1a5a5a31d967b512c488825cc` | `3a9dc2f8…` |
+| `slopcrypto` 0.1.0, also as a recipe | `479aad35524fb644043ecdbafb592408407c2945bc7f2aed755f701a8bb6d106` | `3a9dc2f8…` |
 | `slopctl` 0.1.1, also as a recipe | `631242e3e4eba9b2c19e8e6a9af40d2cedda96f714b123d73544840c6cacd8fd` | `3a9dc2f8…` |
+| `slopdisk` 0.1.0, also as a recipe | `40ec72bd0c1e6ae6886b60fbaf9898d6fd820cf6d7cc2d308726dc32bad3afdd` | `3a9dc2f8…` |
 | `slopfetch` 0.1.3, also as a recipe | `82ee67956b99f52606e8a8d56d1797ee6a6ab54cd1afd85d88831d2115576902` | `3a9dc2f8…` |
 | `slopgfx` 0.1.1, also as a recipe | `54946871ec45c8027b32ae46f28e27ccc253f5d78c6f6911f05a9e5b460a4130` | `3a9dc2f8…` |
 | `slopinit` 0.1.1, also as a recipe | `3e42bf2d283559e5a83d23dbd642a89e5ab2dcc53ef2e453daabebe542da060f` | `3a9dc2f8…` |
@@ -41,6 +44,7 @@ empty.
 | `slopsetup` 0.1.0, also as a recipe | `9bb430093cf2b035c74d50d4369e1b2e1416393361d91c04dbde7187fc5f9f8e` | `3a9dc2f8…` |
 | `slopsh` 0.1.1, also as a recipe | `30378849ca615a72522a8c8d52a1ebbdb49533df6ea4a748d7700daef29f3f42` | `3a9dc2f8…` |
 | `spam` 0.1.1 | `8a5e5a4534fdaf43da64fdd5776fc203e2b605114cb9e40cbfcc8b60904f476b` | `3a9dc2f8…` |
+| `spam` 0.2.0 | `6c1927cc1e02f8cb67e040f9a769f7368af0dd1e1f5f9ace45b948350352e090` | `3a9dc2f8…` |
 
 `slopfetch` is the first program released from a repository of its own that was made with the
 SDK: the tag `v0.1.3` in [Slopinux/slopfetch](https://github.com/Slopinux/slopfetch). On the day of
@@ -79,6 +83,15 @@ profile afterwards.
 `slopsetup` and `slopinstall` 0.1.0 followed the same day, the first releases under these names (D-279). An
 ordinary user in QEMU installed and verified both and built them from their recipes: the programs had the
 expected bytes. Each stops with status 1 if it is not PID 1.
+
+`spam` 0.2.0 and `slopdisk` 0.1.0 came on the same evening: they have what the installation from packages
+needs (D-284). An ordinary user in QEMU installed and verified both and built `slopdisk` from its recipe. `spam` 0.2.0
+went on with the profiles of 0.1.1, and 0.1.1 worked on them after a rollback.
+
+Then `slopcrypto` 0.1.0, the first package of the cryptographic library, and `slopbox` 0.1.2, whose `cp` keeps the
+mode of a file ([#601](https://github.com/Slopinux/slopinux/issues/601)). An ordinary user in QEMU upgraded
+`slopbox` and went back, and built both from their recipes. The library had the bytes of the published one. Its
+recipe names exactly `slopcc` 0.1.2 (slopcrypto-001). Nobody has reviewed the cryptography independently.
 
 `slopcc-bootstrap` is only for building `slopcc`, whose recipe names it. It has the same files, so SPAM
 refuses to install both in one profile. A program built with `cc`:
