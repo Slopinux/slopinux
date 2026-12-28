@@ -200,7 +200,7 @@ KERNEL_USERS := $(QEMU_SUITES) $(SLOPCC_QEMU_SUITES) run run-vga run-vga-login r
     run-slophello run-test-rust-std run-test-rust-native \
     $(GPU_KMODS)/selected-kernel $(GPU_KMODS)/load-order \
     $(NET_KMODS)/selected-kernel $(NET_KMODS)/load-order \
-    image iso live-iso image-locks locked-images run-test-locked-media
+    image iso live-iso image-locks locked-images run-test-locked-media $(SPLIT_TESTS)
 
 PINNED_KERNEL :=
 ifeq ($(origin KERNEL),file)
@@ -511,7 +511,8 @@ release-test: $(SLOPHELLO_AUDIT) $(BUILD)/.audit-spam $(SLOPLIBC_START) $(SLOPLI
 .PHONY: $(SPLIT_TESTS)
 $(SPLIT_TESTS): split-test-%: sdk-archive $(SDK_TEST_COMPONENTS) $(SLOPCC_PACKAGES)/SHA256SUMS
 	@BUILD="$(BUILD)" ARCHIVE="$(SDK_ARCHIVE)" MAKE="$(MAKE_COMMAND)" CC="$(CC)" LD="$(LD)" \
-	    PYTHON="$(PYTHON)" RUSTC="$(RUSTC)" $(PYTHON) -B scripts/tests/split-test.py $*
+	    PYTHON="$(PYTHON)" RUSTC="$(RUSTC)" KERNEL="$(KERNEL)" \
+	    $(PYTHON) -B scripts/tests/split-test.py $*
 
 # Their test programs are compared too, linked with the library that is built there (D-260).
 split-test-sloplibc: $(LIBC_TEST_AUDIT) $(LIBC_TEST_UBSAN_AUDIT) $(RUST_TEST_AUDIT)

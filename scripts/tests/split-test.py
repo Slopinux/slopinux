@@ -599,9 +599,11 @@ def test_refusals(work, lists):
 
 
 def make(out, *args, **options):
-    """A component without Rust sources must not need rustc."""
+    """A component without Rust sources must not need rustc. The kernel is the one of this
+    build (D-283); without KERNEL a repository takes the build host's."""
     rust = any((out / out.parent.name).rglob("*.rs"))
-    return sdk_test.make(out, *(() if rust else ("RUSTC=/no/rustc",)), *args, **USER,
+    kernel = [f"{n}={os.environ[n]}" for n in ("KERNEL", "MODULES_ROOT") if os.environ.get(n)]
+    return sdk_test.make(out, *(() if rust else ("RUSTC=/no/rustc",)), *kernel, *args, **USER,
                          **options)
 
 
@@ -639,6 +641,10 @@ def test_use(work, component, lists):
     status, output = make(out, "-j2", "-Otarget", *(["all"] if lists.get("all", True) else []),
                           *lists["suites"])
     check(status == 0, output)
+    selected = out / "build/kmods-net/selected-kernel"
+    if selected.exists():
+        kernel = json.loads(selected.read_text())["kernel"]
+        check(kernel == os.path.realpath(os.environ["KERNEL"]), f"the drivers are those of {kernel}")
     results = sdk_test.COMPONENTS[component][1]
     for name in results:
         check((out / "build" / name).read_bytes() == (BUILD / name).read_bytes(),
