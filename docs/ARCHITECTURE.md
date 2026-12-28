@@ -788,7 +788,8 @@ both places names a shared script as `$(SCRIPTS)/NAME`: `scripts` here, `sdk` th
 `scripts/release.py` makes a component's release inputs, in this repository for `slophello` and
 in any other from a copy of the file, and tries the release with keys it makes and removes
 (D-241). For a library it writes the source archive that users pin (D-254) and, if
-`settings.mk` lists its files, a package (D-261). The release of a package that is only for tests
+`settings.mk` lists its files, a package (D-261). With `RELEASE_RECIPE` there, `run-recipe.py` first makes
+these files with the package's own recipe and the `slopcc` that `slopcc.release` pins (D-280). The release of a package that is only for tests
 has a file `TEST-ONLY` that says so; `settings.mk` and a line in `package.toml.in` must agree on it
 (D-265).
 It refuses a package that would hide a command of the system (D-243). Its first
@@ -872,6 +873,7 @@ Targets, created as the stages need them:
 | `make base-commands-test` | Compare the packages and the list of base commands, which no other package may have in `bin/`, with the images (D-243, D-245, run by `make check`) | — |
 | `make sdk` / `make sdk-archive` | Write the SDK to `build/sdk/` / and pack it as `build/slopinux-sdk-N.tar.gz` (D-238, D-240) | — |
 | `make sdk-test` | Build components and their test programs from the unpacked archive and require the same bytes (run by `make check`) | — |
+| `make run-recipe-test` | Run small recipes with the SDK's `run-recipe.py`, and refuse those that make something else (D-280, run by `make check`) | — |
 | `make split-test` / `make split-test-NAME` | Write the own repository of every component that has a `split.toml` / of one, then test and release it there (D-246, D-249, run by `make check`) | — |
 | `make run-test-sdk` | Boot the components in their own repositories and `slophello` from the archive, and boots that must fail (D-240, D-246) | — |
 | `make release-test` | Make `slophello`'s release inputs with `scripts/release.py` and try the release (D-241, run by `make check`) | — |

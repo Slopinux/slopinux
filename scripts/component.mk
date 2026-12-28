@@ -24,6 +24,11 @@
 #                     lib/start.o=build/lib/start.o. The release then also has the package, as
 #                     recipe/ describes it, and is tried (D-261). Leave it out for a library that
 #                     is of no use as a compiled file, such as an rlib.
+#   RELEASE_RECIPE    instead of RELEASE_PACKAGE, the places alone, such as lib/start.o, if the recipe
+#                     makes the files (D-280). They are then built here by recipe/build.sh.in itself,
+#                     with the release of slopcc that slopcc.release pins, one line as in a NAME.lock.
+#                     So a user who builds the recipe gets the files of the package. Before that they
+#                     are in $(RECIPE_TREE), for tests that link the library of the package.
 #
 # or neither, if its release is of another kind: then settings.mk has the target `release`,
 # which writes build/release and tries it (D-255).
@@ -80,6 +85,7 @@ BUILD_FILES := Makefile settings.mk $(SDK)/SHA256SUMS $(COMPONENT)/vars.mk $(COM
                $(LIBRARIES:%=%/vars.mk) $(LIBRARIES:%=%/library.mk)
 RELEASE_DIRECTORY := bin
 RELEASE_TEST_ONLY :=
+RECIPE_TREE := $(BUILD)/package/tree
 include settings.mk
 ifneq ($(origin RELEASE_DIRECTORY) $(RELEASE_DIRECTORY),file bin)
 ifneq ($(origin RELEASE_DIRECTORY) $(RELEASE_DIRECTORY),file libexec)
@@ -94,6 +100,38 @@ $(error RELEASE_TEST_ONLY must be yes or empty and set in settings.mk only, not 
 endif
 endif
 include $(COMPONENT)/rules.mk
+
+ifdef RELEASE_RECIPE
+ifdef RELEASE_PACKAGE
+$(error settings.mk sets RELEASE_PACKAGE and RELEASE_RECIPE, but the files come from one of them)
+endif
+RELEASE_PACKAGE := $(foreach place,$(RELEASE_RECIPE),$(place)=build/package/tree/$(place))
+# The second build of repro-check takes the downloaded file from the first one's.
+export SLOPCC_DOWNLOADS ?= $(BUILD)/downloads
+SLOPCC_PACKAGES := $(BUILD)/slopcc-packages
+
+# Every make compares the unpacked packages with the lock, but writes them, and so makes what
+# depends on them again, only when the lock has changed.
+.PHONY: slopcc-pin
+$(SLOPCC_PACKAGES)/SHA256SUMS: slopcc-pin slopcc.release
+	@$(PYTHON) -B $(SDK)/slopcc-pin.py slopcc.release "$(SLOPCC_DOWNLOADS)" $(SLOPCC_PACKAGES)
+
+# All that the package is made from, by content: when a source is removed, no file is newer than the
+# package, but this list changes.
+RECIPE_INPUTS = $(SLOPCC_PACKAGES)/SHA256SUMS $(SDK)/SHA256SUMS $(wildcard $(LIBRARIES:%=%.lock)) \
+                settings.mk recipe/build.sh.in recipe/package.toml.in $(sort $(RELEASE_SOURCES))
+.PHONY: recipe-inputs
+$(BUILD)/package.inputs: recipe-inputs $(RECIPE_INPUTS)
+	@{ echo "$(RELEASE_VERSION) $(RELEASE_RECIPE)" && sha256sum $(RECIPE_INPUTS); } >$@.new
+	@if cmp -s $@.new $@; then rm $@.new; else mv $@.new $@; fi
+
+$(BUILD)/package/.built: $(BUILD)/package.inputs
+	@$(PYTHON) -B $(SDK)/run-recipe.py $(COMPONENT) $(RELEASE_VERSION) $(BUILD)/package \
+	    --sources $(sort $(RELEASE_SOURCES)) --packages $(SLOPCC_PACKAGES) \
+	    --sloplibc $(SLOPLIBC_INCLUDE) --files $(RELEASE_RECIPE)
+	@touch $@
+$(RELEASE_RECIPE:%=$(RECIPE_TREE)/%): $(BUILD)/package/.built ;
+endif
 
 all: $(ALL_TARGETS)
 
@@ -110,7 +148,8 @@ analyze: clippy
 	    $(SDK)/analyze.sh
 
 # A second build in another directory gives the same programs.
-REPRO_FILES := $(RELEASE_LIBRARY:%=lib/%) $(RELEASE_PROGRAMS:%=bin/%) $(UBSAN_PROGRAMS:%=bin/%)
+REPRO_FILES := $(RELEASE_LIBRARY:%=lib/%) $(RELEASE_PROGRAMS:%=bin/%) $(UBSAN_PROGRAMS:%=bin/%) \
+               $(RELEASE_RECIPE:%=package/tree/%)
 repro-check: $(REPRO_FILES:%=$(BUILD)/%)
 	@rm -rf $(BUILD)/test/repro
 	@$(MAKE) --no-print-directory BUILD=$(BUILD)/test/repro \

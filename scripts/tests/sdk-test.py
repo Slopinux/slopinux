@@ -35,7 +35,7 @@ SDK_FILES = {
     **dict.fromkeys(("bin/spam", "build-step.sh", "elf-audit.py", "run-qemu.sh", "qemu-accel.sh",
                      "kernel-version.py", "make-initramfs.sh", "mkcpio.py", "release.py",
                      "analyze.sh", "ubsan-check.sh", "hostcaps.py", "slopcc-build.py",
-                     "slopcc-record.sh"), 0o755),
+                     "slopcc-record.sh", "slopcc-pin.py", "run-recipe.py"), 0o755),
     **dict.fromkeys(("VERSION", "SHA256SUMS", "sdk.mk", "component.mk", "toolchain.mk",
                      "kernel-module.py", "dnsserver.py", "slopcrypto/include/slopcrypto.h",
                      "slopcrypto/rust/lib.rs", "image/base.cpio",
@@ -184,6 +184,30 @@ def component(name, sources, results, tests=((), ()), change=None):
     return problems
 
 
+def of_sources(sums):
+    """The SHA-256 of the lines of SHA256SUMS whose files are the same on every build host."""
+    return hashlib.sha256("".join(
+        line for line in sums.splitlines(keepends=True)
+        if not re.search("  (bin|image|lib|test)/", line)).encode()).hexdigest()
+
+
+def published():
+    """{number: of_sources} of the SDKs that are published."""
+    lines = (ROOT / "scripts/sdk-published").read_text().splitlines()
+    return dict(line.split() for line in lines if not line.startswith("#"))
+
+
+def reused(number, sums, known=None):
+    """The problems of an SDK that has the number of a published one, but not its files (D-280), or
+    a number after one whose files nobody can compare. sdk-2 was the first that was published."""
+    known = published() if known is None else known
+    problems = [f"scripts/sdk-published has no line for sdk-{n}, which is before sdk-{number}"
+                for n in range(2, int(number)) if str(n) not in known]
+    if int(number) < 2 or known.get(number, of_sources(sums)) != of_sources(sums):
+        problems.append(f"sdk-{number} is published with other files: raise scripts/sdk-version")
+    return problems
+
+
 def check_archive():
     """The problems of the archive itself."""
     problems = []
@@ -217,6 +241,7 @@ def check_archive():
     sums = files.pop("SHA256SUMS").decode()
     if sums != "".join(f"{hashlib.sha256(files[n]).hexdigest()}  {n}\n" for n in sorted(files)):
         problems.append("SHA256SUMS does not list exactly the files of the SDK")
+    problems += reused(files["VERSION"].decode().strip(), sums)
     problems += [f"{n} contains the path of this repository" for n in files
                  if os.fsencode(ROOT) in files[n]]
     return problems
@@ -313,8 +338,21 @@ def main():
         problems = "\n".join(component("hidden", sources, results, change=change))
         if message not in problems:
             report("not noticed", [f"{name}: {problems or 'the build passed'}"])
+    sums = (BUILD / "sdk/SHA256SUMS").read_text()
+    for number in published():
+        if not reused(number, f"{sums}{'0' * 64}  another-file\n"):
+            report("not noticed", [f"other files with the number of sdk-{number}"])
+    for lines, number, missing in (({}, "2", []), ({}, "3", ["2"]), ({"2": ""}, "4", ["3"]),
+                                   ({"3": ""}, "4", ["2"]), ({"2": "", "3": ""}, "4", [])):
+        if reused(number, sums, lines) != [f"scripts/sdk-published has no line for sdk-{n}, which is "
+                                           f"before sdk-{number}" for n in missing]:
+            report("not noticed", [f"sdk-{number} with the lines {list(lines)}"])
+    number = (BUILD / "sdk/VERSION").read_text().strip()
     if failed:
         return 1
+    if number not in published():
+        print("sdk-test: the line for scripts/sdk-published, if this SDK is released:\n"
+              f"{number} {of_sources(sums)}")
     print(f"sdk-test: PASS ({len(COMPONENTS)} components, {len(HIDDEN)} hidden dependencies "
           "and changes noticed)")
     return 0

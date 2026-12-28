@@ -413,6 +413,12 @@ the file of the component it tests.
   The archive must have the same bytes when it is made again from a copy with other times
   and modes, contain the files and modes the test lists and the program that `SDK_SPAM` names, and
   nowhere name this repository's path. `repro-check` compares the archives of its two builds.
+  An SDK whose number is in `scripts/sdk-published` must have the files that were published, except
+  what a compiler made (D-280). No earlier number may be missing there.
+- `make run-recipe-test` (part of `check`) — `run-recipe.py` in the SDK, with small recipes that compile
+  nothing (D-280). The good one must make exactly the files of the package. Refused are a file too many, a
+  missing one, a link, a pipe, an empty directory, another mode, a failure, a source that is not released, a package
+  that `package.toml` does not name, and a place outside `build/` or behind a link; what is there must stay.
 - `make split-test` (part of `check`) — writes the own repository of each component that has a
   `repository/split.toml` with `scripts/split-component.py`
   from the files as they are, committed or not, and works in it (D-246, D-249).
@@ -421,6 +427,8 @@ the file of the component it tests.
   new repository, with a stand-in for `curl` that serves the archive of `make sdk-archive`, the
   programs must equal the ordinary build's, and `make release` must make and try a release. The
   suites that `suites` in `split.toml` names must pass; `spam` builds only what these need.
+  `slopcrypto`'s package is also made with a recipe and `RELEASE_RECIPE` (D-280), again after a source was
+  removed.
   The recipe's commands, run on this host with `slopsh` and the pinned `slopcc`, must install the files of
   the package with their modes and no others, so that a recipe cannot hide a command of the
   system either (D-243), and its programs must pass the suite `recipe-suite` there, also with a

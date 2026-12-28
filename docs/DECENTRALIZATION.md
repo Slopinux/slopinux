@@ -87,7 +87,7 @@ the one place where the source is changed, also if there is already a copy elsew
 | `sloptls` | library (Rust) | its own repository; a copy in `sloptls/` | its own repository | nothing | `spam` | moved as source: 0.1.0 is [released](https://github.com/Slopinux/sloptls/releases/tag/v0.1.0), which `spam`'s repository pins. Its package follows together with the optional Rust package, because a compiled Rust library works only with the `rustc` that made it (D-266) |
 | `slopcc` | the compiler: `slopcc`, `slopas`, `slopld`, `sloparc`, `cc` and the library that they share (D-266) | its own repository | its own repository | nothing | recipes, users; `slopcc-build/` here, which pins its release (D-278) | moved: 0.1.2 is published in `dev`; no files here any more; `sloplibc`'s files in its package and the second package `slopcc-bootstrap` are transitional |
 | `sloplibc` | library, `start.o`, headers, Rust interface | its own repository; a copy in `sloplibc/` | its own repository | nothing | every program, SDK, `slopcc`'s package | moved (D-260): 0.1.0 is published in `dev`, and its source is [released](https://github.com/Slopinux/sloplibc/releases/tag/v0.1.0) for programs that pin it. `slopcc` compiles its package with the recipe (sloplibc-001 there; D-266, items 8 and 9). [D-261](DECISIONS.md) has the order in which `slopcc` starts to use its package ([#523](https://github.com/Slopinux/slopinux/issues/523)) |
-| `slopcrypto` | library, header, Rust interface | `slopcrypto/` | here | nothing | `sloptls`, `spam`, the account programs, SDK | prepared (D-263) |
+| `slopcrypto` | library, header, Rust interface | its own repository; a copy in `slopcrypto/` | its own repository | nothing | `sloptls`, `spam`, the account programs, SDK | moved (D-263) on 2026-12-28. Its first release there, 0.1.0, waits for the recipe of its package, which `slopcc` compiles (D-266, item 9; D-280) |
 | `slopnet` | program | its own repository; a copy in `slopnet/` | its own repository | nothing | images, SDK | moved: 0.1.1 is published in `dev` |
 | `slopinit` | program | its own repository; a copy in `slopinit/` | its own repository | nothing but two headers: its own `slopinit/include/slopinit.h`, which `slopctl` uses, and `sloplogd.h`, which its repository pins (D-272) | images, SDK | moved (D-274): 0.1.1 is published in `dev` |
 | `slopctl` | program | its own repository; a copy in `slopctl/` | its own repository | `slopinit`: `slopinit.h`, which its repository pins (D-272) | images, SDK | moved (D-274): 0.1.1 is published in `dev` |
@@ -115,8 +115,8 @@ gets its repository when it becomes a package.
    follow [the steps below](#moving-a-component). All seven have moved; `spam`, the last one, pins
    the first release of `sloptls`, 0.1.0.
 2. **`sloplibc`, then `slopcrypto`.** After that the SDK is made from their pinned releases, not
-   from files here. The work can be prepared side by side with item 1. `sloplibc` has moved,
-   `slopcrypto` is prepared, and neither needs a release of the other for a changed function of `slopcrypto` (D-263).
+   from files here. The work can be prepared side by side with item 1. Both
+   have moved, and neither needs a release of the other for a changed function of `slopcrypto` (D-263).
 3. **`slopnet`**, which shares no code. It has moved.
 4. **`sloplogd`, `sloplog`, `slopinit`, `slopctl`**, in this order: the program that listens before
    those that use its header. `sloplogd` and `slopinit` have a header each for their protocol
@@ -145,6 +145,7 @@ copy goes when its condition is met:
 | `tests/slopsh/posix.sl`, `config/slop/slopsh-root.conf` | `slopsh`; here for `slopinit`'s self-test, and as the example of a root configuration | the images take `slopsh` from its package, and both files come from the same release. It does not have them yet; how they get here is open |
 | `slophello/` here, which only follows its own repository | `slophello` | the Stage 1 image, the Rust package's test image and the tests here take it from a pinned release |
 | `slophello/slophello.c`, `spam/recipes/slophello` | `spam`, `slopcc` | `slophello` has a release made with the SDK: then they pin that |
+| `run-recipe.py`, its test and the rules for it in `settings.mk` | `sloplibc`; here in the SDK (D-280) | `sloplibc` pins `sdk-4` or a later one and sets `RELEASE_RECIPE` |
 | the files of `sloplibc` in `slopcc`'s package | `slopcc` | `slopcc` depends on the package `sloplibc`: step 4 of D-261 ([#523](https://github.com/Slopinux/slopinux/issues/523)) |
 
 ## Phase 0 — shared files and measurements
@@ -320,7 +321,7 @@ shared CI, and the tag `sdk-N` publishes an archive that CI on `main` tested (D-
 one is [`sdk-2`](https://github.com/Slopinux/slopinux/releases/tag/sdk-2), of 2026-12-26. The newest is
 [`sdk-3`](https://github.com/Slopinux/slopinux/releases/tag/sdk-3), of 2026-12-27: its test image has the
 `slopctl` that refuses incomplete answers, and `sdk/test/` has `sloplibc` with the debug allocator, for
-`sloplogd` (D-273). Still
+`sloplogd` (D-273). Number 4 is next: it can make a library's package with its recipe (D-280). Still
 open: change `slophello`'s own repository to the SDK, the generator and the shared CI.
 
 **3B, `slopfetch`.** It has its own repository with its history. Its first release from there,
@@ -398,6 +399,8 @@ build on its own.
    git tag sdk-N COMMIT
    git push origin sdk-N
    ```
+
+   **Agent:** then add its line to `scripts/sdk-published`, which `make sdk-test` prints (D-280).
 
 3. **Agent**, once the owner has made an empty repository `Slopinux/NAME`: in a checkout of
    `COMMIT`, write the repository, push both branches and open a pull request from
@@ -490,7 +493,8 @@ has an older `sloplibc`, which nothing there uses. Any component can be tried wi
 before its release: `sloplibc.lock` replaces the SDK's library, headers and Rust crate. Delete
 `build/` before the lock is added or removed. Step 9 has to wait for
 [the list below](#what-still-ties-sloplibc). The release also has the SPAM package with the
-headers, `start.o` and `libsloplibc.a`. There `slopcc` compiles these with the recipe (sloplibc-001). The
+headers, `start.o` and `libsloplibc.a`. There `slopcc` compiles these with the recipe (sloplibc-001); from `sdk-4` on the SDK has the rules for
+that (D-280). The
 copy in `sloplibc/repository/` here still has the package without a recipe, compiled by GCC, and
 `run-test-slopcc-package` tests that one until the pinned release takes its place.
 [D-261](DECISIONS.md) has the order in which the package and `slopcc` are published.
@@ -498,7 +502,8 @@ copy in `sloplibc/repository/` here still has the package without a recipe, comp
 `slopcrypto` is the third library and works like `sloplibc` (D-263), so it has no column of its own
 in the table. Its first version is 0.1.0, `RELEASE_VERSION` in `settings.mk`; only `LICENSE` is
 copied; its boot test is `boot.sl`. The archive has the C source and the crate with the Rust
-declarations, the package `include/slopcrypto.h` and `lib/libslopcrypto.a`, without a recipe. A
+declarations, the package `include/slopcrypto.h` and `lib/libslopcrypto.a`. Before the first release the
+package gets a recipe there and pins `sdk-4` (D-280), and the pull request decides about `-O1` (D-266). A
 `slopcrypto.lock` tries a candidate in any component. Its suites on the build by `slopcc` stay here.
 Step 9 has to wait for [its own list](#what-still-ties-slopcrypto).
 
@@ -732,8 +737,8 @@ change before they are removed (step 9):
   `ld_diff.py` and `test_arc.py`. `ubsan-check.sh` refuses a UBSan program that links the plain `libslopcrypto.a`, by that
   name.
 - **`released_inputs.py`** compares `slopcrypto/` here with the SDK's commit (D-259). It does not yet
-  compare it with a release of `slopcrypto`, as it does for `sloplibc`: it would stop as long as
-  there is no such repository. Add that when the repository is there, before the first release.
+  compare it with a release of `slopcrypto`, as it does for `sloplibc`. The repository exists now: add that
+  before the first release.
 
 ## Rules
 

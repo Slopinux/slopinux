@@ -34,8 +34,8 @@ release.py try OUT SPAM [--previous OLD]
   it and goes back to it. The package slopcc-bootstrap has no recipe (D-219).
 
 It never signs a real release: an owner does that with `spam package`. It uses nothing else
-of its repository, so that the SDK can hold a copy. make-slopcc-packages.py uses the
-functions of the first part.
+of its repository, so that the SDK can hold a copy. slopcc-pin.py and run-recipe.py, which are
+beside it there too, and slopcc's make-slopcc-packages.py use the functions of the first part.
 """
 import argparse
 import gzip
@@ -54,6 +54,9 @@ import tempfile
 import time
 import tomllib
 
+# The one line of a NAME.lock or of slopcc.release: the SHA-256 and the address of an archive.
+# scripts/component-repository/Makefile accepts exactly the same.
+PIN = re.compile(rb"([0-9a-f]{64})[ \t]+(https://[!-~]+)\n?")
 VERSION = re.compile(r"(0|[1-9][0-9]{0,8})(\.(0|[1-9][0-9]{0,8})){2}")
 PLACEHOLDER = re.compile(r"@(\w+)@")
 TEST_ONLY = "TEST-ONLY"
@@ -246,12 +249,20 @@ def component_file(name):
     return contents(name)
 
 
+def below_build(name):
+    """Where the name leads, if that is below build/. Who removes something there must use this path
+    and not the name: after a link, `..` means another directory than in the text of the name."""
+    real = Path(os.path.realpath(name))
+    if Path.cwd() / "build" not in real.parents:
+        refuse(f"{name}: not below the build/ of this directory")
+    return real
+
+
 def new_directory(name):
     out = Path(name)
     if os.path.lexists(out):
         refuse(f"{out}: exists already")
-    if Path.cwd() / "build" not in Path(os.path.realpath(out)).parents:
-        refuse(f"{out}: not below the build/ of this directory")
+    below_build(out)
     return out
 
 

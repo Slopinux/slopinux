@@ -3,16 +3,18 @@
 
 usage: slopcc-pin.py LOCK DOWNLOADS OUT
 
-LOCK is one line as in the NAME.lock of a component's repository: the SHA-256 and the https
-address of the release.tar that slopcc's CI made and an owner put on the release page. The file
-is kept as DOWNLOADS/slopcc-SHA256.tar, and curl runs only if it is not there with that sum.
+LOCK is slopcc-build/slopcc.lock or, in a library's repository, slopcc.release (D-280). It is one
+line as in the NAME.lock of a component's repository: the SHA-256 and the https address of the
+release.tar that slopcc's CI made and an owner put on the release page. The file is kept as
+DOWNLOADS/slopcc-SHA256.tar, and curl runs only if it is not there with that sum.
 
 OUT then has, for each package NAME of the release,
   packages/NAME/{package.toml,payload/}          the tree for `spam package`
   recipes/NAME/{package.toml,build.sh,sources/}  the recipe, if the package has one
 and beside them slopcc.lock, a copy of LOCK, and SHA256SUMS of all these files. If OUT was made
 from the same LOCK, nothing is written, and any file that is changed, new, missing or has another
-mode stops the program. If LOCK is another one, OUT is made again.
+mode stops the program. If LOCK is another one, OUT is made again. An OUT without a slopcc.lock is
+never removed.
 """
 import hashlib
 import io
@@ -26,7 +28,6 @@ import tarfile
 import tempfile
 
 import release
-from released_inputs import PIN
 
 PROGRAM_MODE, FILE_MODE = 0o755, 0o644
 
@@ -117,14 +118,18 @@ def read(content):
 
 
 def unpack(files, lock, out):
-    """Write OUT beside its place first, so that a stopped run leaves no part of it there."""
+    """Write OUT beside its place first, so that a stopped run leaves no part of it there. Only what
+    has a slopcc.lock is replaced: that is written first, so a part has it too."""
     new = out.with_name(f"{out.name}.new")
-    for path in (new, out):
-        if path.exists():
-            shutil.rmtree(path)
+    old = [path for path in (new, out) if os.path.lexists(path)]
+    for path in old:
+        if path.is_symlink() or not (path / "slopcc.lock").is_file():
+            refuse(f"{path} is there, but was not made by this program: move it or delete it")
+    for path in old:
+        shutil.rmtree(path)
+    release.write(new / "slopcc.lock", lock)
     for name, content in files.items():
         release.write(new / name, content, mode_of(name))
-    release.write(new / "slopcc.lock", lock)
     release.write(new / "SHA256SUMS", release.sums(new).encode())
     new.rename(out)
 
@@ -153,7 +158,7 @@ def main():
         lock = path.read_bytes()
     except OSError as error:
         refuse(f"{path}: {error.strerror}")
-    pin = PIN.fullmatch(lock)
+    pin = release.PIN.fullmatch(lock)
     if not pin:
         refuse(f"{path} is not one line with a SHA-256 and an https address")
     if (out / "slopcc.lock").is_file() and (out / "slopcc.lock").read_bytes() == lock:
