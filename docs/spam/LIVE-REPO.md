@@ -61,7 +61,7 @@ their own repositories, each the tag `v0.1.1` there. Version 0.1.0 of each is in
 day of the release, 2026-12-27, an ordinary user in QEMU installed and verified all five, built them from
 their recipes with `slopcc` 0.1.2, and ran them in both builds, except for `sloplogd`: that is a service of
 root, and its own repository's boot test runs it. A user who has both channels gets the version of the one
-that was added first (D-091), so 0.1.1 in `dev` is no update for 0.1.0 from `core`.
+that was added first (D-091). So 0.1.1 was no update for 0.1.0 from `core` until `core` had it too.
 
 `slopinit` and `sloplog` 0.1.1 followed on 2026-12-28 in the same way, and `sloplibc` 0.1.0, the first
 package of the C library. An ordinary user in QEMU installed and verified the three and built them from their
@@ -90,35 +90,45 @@ cc hello.c -o hello
 
 ## Contents of `core`
 
-The packages of the base system (targets version 3). All are version 0.1.0, are signed with the
-publisher key `3a9dc2f8…` and are there only as binaries: the recipes follow (D-275). Twelve were
-published on 2026-12-26, each made from the tag `NAME-v0.1.0` here, commit `9ef32c85`. `slopsetup`
-and `slopinstall` followed on 2026-12-28 from their own repositories. They are the same archives as
-in `dev`.
+The packages of the base system (targets version 4), signed with the publisher key `3a9dc2f8…` and
+there only as binaries: the recipes follow (D-275). Twelve were published as 0.1.0 on 2026-12-26, each
+made from the tag `NAME-v0.1.0` here, commit `9ef32c85`. On 2026-12-28 `slopsetup` and `slopinstall`
+0.1.0 followed, and 0.1.1 of the nine components that had their first release from their own
+repository. These eleven are the same archives as in `dev`. Only `slopuser` has no such release yet.
 
 | Package | Archive SHA-256 |
 |---|---|
-| `slopbox` | `c926d4d6e139143c05901181b5eb143910b46bd208d547591865cd86e2909d52` |
-| `slopctl` | `a72979ab3907b79d126ba2d97b7c2f67ef7e8b4def6e76474ebc035f158cf97c` |
-| `slopgfx` | `565a93bd8b695b9065ad4818ed35c7b55f05071450b11776436cbfa6f0a8d5b7` |
-| `slopinit` | `b0d2671e2330029290f43c0300fce9c0a4a229d49aecb76985fa524bae7e04cc` |
-| `slopinstall` | `e9948c219edd83d959b8a4458b53d8e3e0849b807c61b6aed9a51ca775905d4b` |
-| `sloplog` | `7c863e27d536084b06d8ffa8e59a66c3905c8f256bf893b6df33887962bbc4f1` |
-| `sloplogd` | `c3de55d607290503369168a5a56707fba511c119f173f59f34c6043987a3f3a3` |
-| `slopnet` | `8aa65b2da728f94fbeb963faff0569b76fd8581604948242bf356d5df22a32a1` |
-| `slopsetup` | `9bb430093cf2b035c74d50d4369e1b2e1416393361d91c04dbde7187fc5f9f8e` |
-| `slopsh` | `4c9f3291350f1b0205ed009d449f69ecfa55601e1c8b674c28a7722df6a58942` |
-| `slopuser` | `9dfbfdf90ebf5a779ff28fcb8667cb308034e40d2040a6a3d10bc49cc4b232e8` |
-| `spam` | `b89f2b06b35a85c79ef2ca7002b9998d82cb9692bfd2feb88863c5382bc30339` |
-| `stage10-firstboot` | `3f611444c556593a0657e9ad854d1a57a781a1a97ea121160287716625448ac5` |
-| `stage10-install` | `62010afe199bc43c3a09ce5b76c4c5b35075c9e3b8e9460e2d219a685bc6dd53` |
+| `slopbox` 0.1.0 | `c926d4d6e139143c05901181b5eb143910b46bd208d547591865cd86e2909d52` |
+| `slopbox` 0.1.1 | `e9312032001bf26c49b349cbe4d8917c212d36957d0cf949360567b4484cac39` |
+| `slopctl` 0.1.0 | `a72979ab3907b79d126ba2d97b7c2f67ef7e8b4def6e76474ebc035f158cf97c` |
+| `slopctl` 0.1.1 | `631242e3e4eba9b2c19e8e6a9af40d2cedda96f714b123d73544840c6cacd8fd` |
+| `slopgfx` 0.1.0 | `565a93bd8b695b9065ad4818ed35c7b55f05071450b11776436cbfa6f0a8d5b7` |
+| `slopgfx` 0.1.1 | `54946871ec45c8027b32ae46f28e27ccc253f5d78c6f6911f05a9e5b460a4130` |
+| `slopinit` 0.1.0 | `b0d2671e2330029290f43c0300fce9c0a4a229d49aecb76985fa524bae7e04cc` |
+| `slopinit` 0.1.1 | `3e42bf2d283559e5a83d23dbd642a89e5ab2dcc53ef2e453daabebe542da060f` |
+| `slopinstall` 0.1.0 | `e9948c219edd83d959b8a4458b53d8e3e0849b807c61b6aed9a51ca775905d4b` |
+| `sloplog` 0.1.0 | `7c863e27d536084b06d8ffa8e59a66c3905c8f256bf893b6df33887962bbc4f1` |
+| `sloplog` 0.1.1 | `dbe03452ad3c80bad71e61209656b371a5767b57424b015de579444f504f13b3` |
+| `sloplogd` 0.1.0 | `c3de55d607290503369168a5a56707fba511c119f173f59f34c6043987a3f3a3` |
+| `sloplogd` 0.1.1 | `4de4021751158856924b83ada6765325f6f36887f485e47fc38d8fa331c6fc56` |
+| `slopnet` 0.1.0 | `8aa65b2da728f94fbeb963faff0569b76fd8581604948242bf356d5df22a32a1` |
+| `slopnet` 0.1.1 | `8c4dff241e4d26f474fb812e64b7491d05e3926b9595e09adfced684c937f62f` |
+| `slopsetup` 0.1.0 | `9bb430093cf2b035c74d50d4369e1b2e1416393361d91c04dbde7187fc5f9f8e` |
+| `slopsh` 0.1.0 | `4c9f3291350f1b0205ed009d449f69ecfa55601e1c8b674c28a7722df6a58942` |
+| `slopsh` 0.1.1 | `30378849ca615a72522a8c8d52a1ebbdb49533df6ea4a748d7700daef29f3f42` |
+| `slopuser` 0.1.0 | `9dfbfdf90ebf5a779ff28fcb8667cb308034e40d2040a6a3d10bc49cc4b232e8` |
+| `spam` 0.1.0 | `b89f2b06b35a85c79ef2ca7002b9998d82cb9692bfd2feb88863c5382bc30339` |
+| `spam` 0.1.1 | `8a5e5a4534fdaf43da64fdd5776fc203e2b605114cb9e40cbfcc8b60904f476b` |
+| `stage10-firstboot` 0.1.0 | `3f611444c556593a0657e9ad854d1a57a781a1a97ea121160287716625448ac5` |
+| `stage10-install` 0.1.0 | `62010afe199bc43c3a09ce5b76c4c5b35075c9e3b8e9460e2d219a685bc6dd53` |
 
-The last two are the old names of `slopsetup` and `slopinstall` (D-279). No image uses them.
+`stage10-firstboot` and `stage10-install` are the old names of `slopsetup` and `slopinstall` (D-279). No image uses them.
 
 All twelve were installed and verified from there with a `spam` client on the same day. As a
 trial, the disk, the installer and the Live image were built from them with Arch's kernel, and they
-passed their boot tests. This was repeated on 2026-12-28 with `slopsetup` and `slopinstall` under their
-new names, with the same result.
+passed their boot tests. This was repeated on 2026-12-28 with `slopsetup` and `slopinstall`, and again with the
+nine packages 0.1.1, with the same result. A user in QEMU who had 0.1.0 of the nine from `core` got 0.1.1 of
+all with `spam upgrade`.
 
 ```sh
 spam repo add core https://spam.piwo.ovh/core --root-sha256 648d15558cb0952f1e836af87016b7a8ec06dd34172dea227b67190c5866804f --ca ~/gts-root-r4.pem
