@@ -7,7 +7,8 @@ make filesystems and from programs that contain only their own name, so that a f
 which program it is.
 
 Every program of the images must be in exactly one package of packages/base.toml, every
-program of a package in an image, and a test-only package in none but Stage 6. What
+program of a package in an image, and a test-only package in none but Stage 6. slopbase must
+install exactly the packages of the disk (D-284). What
 `make packages` wrote must be the audited programs. The list BASE_COMMANDS, with which
 release.py refuses to write a package that hides a command, must be /bin of the images, and
 packages with a command in the wrong place must be refused.
@@ -107,6 +108,9 @@ def check_images(tree):
             fail(f"no program found in {image}")
         if image != "Stage 6" and found & test_only:
             fail(f"{image} has {sorted(found & test_only)} of a test-only package")
+    disk = sorted({packages[name] for name in images["the disk"][0]})
+    if base_packages.PACKAGES["slopbase"]["runtime"] != disk:
+        fail(f"slopbase in packages/base.toml must have the packages of the disk, {disk}")
     unused = packages.keys() - set.union(*(found for found, _ in images.values()))
     if unused:
         fail(f"{sorted(unused)}: in a package, but in no image")
@@ -120,12 +124,18 @@ def check_written(out):
         if definition.get("test-only"):
             continue
         manifest = out / package / "package.toml"
-        data = tomllib.loads(manifest.read_text())["package"]
+        data = tomllib.loads(manifest.read_text())
+        about = data["package"]
         for key, value in (("name", package), ("version", definition["version"]),
                            ("description", definition["description"])):
-            if data[key] != value:
-                fail(f"{manifest}: {key} is {data[key]!r}, not {value!r}")
+            if about[key] != value:
+                fail(f"{manifest}: {key} is {about[key]!r}, not {value!r}")
+        runtime = data["dependencies"]["runtime"]
+        if runtime != definition.get("runtime", []) or bool(runtime) == bool(definition["programs"]):
+            fail(f"{manifest}: a package has either programs or packages that it installs, as in "
+                 "packages/base.toml")
         expected[f"{package}/package.toml"] = (0o644, manifest.read_bytes())
+        expected[package] = (0o755, None)
         for place in definition["programs"]:
             program = BIN / Path(place).name
             path = Path(package, "payload", place)

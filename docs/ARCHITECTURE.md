@@ -801,7 +801,9 @@ lines describe the arguments. Real releases are signed by an owner
 
 `packages/base.toml` defines the packages of the programs in the images: version,
 description and programs (D-245). A program added to an image needs a place there, or `make
-check` fails. `scripts/base_packages.py` writes the packages. `packages/released.txt` says which
+check` fails. `slopbase` there has no programs: it depends on every package of an installed disk (D-284),
+and signing it needs a `spam` with
+[spam-004](https://github.com/Slopinux/spam/blob/main/docs/spam/DECISIONS.md). `scripts/base_packages.py` writes the packages. `packages/released.txt` says which
 commit each published archive was made from, and `scripts/released_inputs.py` checks with it
 which SDK and libraries the packages of an image contain (D-259). For a package made here that is
 the commit of its tag `NAME-vX.Y.Z` (D-267).

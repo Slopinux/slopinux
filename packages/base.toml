@@ -3,6 +3,7 @@
 # programs: where each program of build/bin is in the package. In bin/ it is on the login
 # PATH, before /bin. libexec/ is for passwd, which a package may not have in bin/ (D-243),
 # and for programs that run only as /init of an image.
+# runtime: only for a package without programs, the packages that it installs, sorted.
 # version: raise it for every release; a published number is never used again.
 # test-only: `make packages` leaves the package out, and only the Stage 6 image may use it.
 
@@ -65,6 +66,15 @@ programs = ["libexec/slopsetup"]
 version = "0.1.0"
 description = "Installer that writes Slopinux to a blank disk"
 programs = ["libexec/slopinstall"]
+
+# What an installed disk has (D-284): `spam bootstrap DIR slopbase` installs all of it. `make check`
+# compares the list with the programs of the disk image. A change of it needs a new version.
+[slopbase]
+version = "0.1.0"
+description = "The base system of an installed disk"
+programs = []
+runtime = ["slopbox", "slopctl", "slopinit", "sloplog", "sloplogd", "slopnet", "slopsetup", "slopsh",
+           "slopuser", "spam"]
 
 [test-journal-record]
 version = "0.1.0"
