@@ -121,6 +121,7 @@ def main():
     pin = release.PIN.fullmatch(lock)
     if not pin:
         refuse(f"{path} is not one line with a SHA-256 and an https address")
+    lock = lock.rstrip(b"\n") + b"\n"  # it may lack the line end, which `pinned` needs
     with file_set.alone():
         if not (ours(out) and unchanged(out, lock)):
             replace(out, lock, pin, downloads)
