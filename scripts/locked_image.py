@@ -373,7 +373,7 @@ def finish(options, stage):
                 work = stage / make.__name__
                 work.mkdir()
                 make(work, stage, stage / "vmlinuz", stage / "BOOTX64.EFI", profile)
-    except (OSError, subprocess.CalledProcessError) as error:
+    except (OSError, ValueError, subprocess.CalledProcessError) as error:
         refuse(f"no image was built: {error}")
 
 

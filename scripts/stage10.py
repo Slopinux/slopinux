@@ -163,6 +163,10 @@ def prepare_tree(image, tree, binaries, *, installed=False, modules=None):
             raise FileNotFoundError(errno.ENOENT, "missing binary", str(source))
         if path not in programs and not source.read_bytes().startswith(b"#!/bin/slopsh\n"):
             raise ValueError(f"not a slopsh script: {source}")
+    for source in linked.values():
+        # The copies get their mode below, but here the file in the package is what will be run.
+        if (mode := stat.S_IMODE(source.stat().st_mode)) != 0o755:
+            raise ValueError(f"a program with the mode {mode:04o} instead of 0755: {source}")
     files |= configuration(image)
     for name in (Path(unit).name for unit in image.units):
         links[f"{UNITS}/enabled/{name}"] = f"../available/{name}"

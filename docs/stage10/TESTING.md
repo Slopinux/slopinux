@@ -39,11 +39,11 @@ STATUS.md for a result from before 2026-12-22 mean [STATUS-ARCHIVE.md](../STATUS
   `slopdisk` and `slopinstall` from their own repositories. They are not released yet, so no other target and
   no CI job runs it. It signs all packages with keys made for the run, writes a lock, builds the medium twice with
   the same bytes, and compares its reports. Metadata that is missing, incomplete, repeated or not that of the lock must be
-  refused. So must signed packages that could not be installed: a program of the disk that is no program, and a
-  `slopbase` that does not name one of its packages. Then it boots the medium: a used disk, a small one, a wrong answer, Ctrl-C and a medium whose metadata has
+  refused. So must signed packages that could not be installed or started: a program of the disk that is no
+  program or not executable, and a `slopbase` that does not name one of its packages. Then it boots the medium: a used disk, a small one, a wrong answer, Ctrl-C and a medium whose metadata has
   expired must leave the disk as it was. On a blank 512 MiB disk it installs, sets up the accounts, lets a user change
   the password, upgrades every package, rolls back, and boots after each step. `/bin/passwd` must follow both ways.
-  117 checks, three minutes with KVM; `TIMEOUT` is 180 s per boot. The consoles are in `build/logs/medium-*.log`.
+  119 checks, three minutes with KVM; `TIMEOUT` is 180 s per boot. The consoles are in `build/logs/medium-*.log`.
 - The first two suites first check that the files in their ISO belong to user and group 0, so that
   the ISO does not depend on who builds it (#491).
 - `make run-test-live` boots the Live ISO six times through OVMF. Optical

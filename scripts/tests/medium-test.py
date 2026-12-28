@@ -144,6 +144,9 @@ def unusable(out):
     for number, (path, change, *messages) in enumerate((
             ("slopsetup-1.0.0/payload/libexec/slopsetup", broken,
              "libexec/slopsetup does not pass the ELF audit", "E_ELF"),
+            ("slopsetup-1.0.0/payload/libexec/slopsetup", lambda package: package.chmod(0o644),
+             "no image was built: a program with the mode 0644 instead of 0755: ",
+             "libexec/slopsetup"),
             ("slopbase-1.0.0/package.toml", incomplete, "slopnet@1.0.0 would be missing"))):
         work = scratch / f"unusable-{number}"
         work.mkdir()
