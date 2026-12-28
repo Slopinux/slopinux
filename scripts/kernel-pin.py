@@ -10,8 +10,12 @@ DOWNLOADS, and curl runs only if it is not there with that sum.
 OUT then has the files of the archive without its top directory:
   lib/modules/RELEASE/   the kernel and the lists of its drivers, for MODULES_ROOT
   SHA256SUMS             the archive's own list, which must name exactly its other files
-and beside them vmlinuz, a copy of the kernel under a name without its version, and pinned, a copy of
-LOCK. An OUT without `pinned` was not made by this program and is never removed.
+and beside them vmlinuz, a copy of the kernel under a name without its version, and pinned, which has
+LOCK and the SHA-256 of every other file of OUT. An OUT without `pinned` was not made by this program
+and is never removed.
+
+An OUT that is what its `pinned` says, with this LOCK, stays untouched. Its files are read for that:
+a changed lock or file can have an old time, so make runs this program for each use of the kernel.
 """
 import gzip
 import hashlib
@@ -73,6 +77,23 @@ def read(content):
     return files, files[kernels[0]]
 
 
+def marker(lock, files):
+    """The content of `pinned`."""
+    return lock + "".join(f"{hashlib.sha256(files[name]).hexdigest()}  {name}\n"
+                          for name in sorted(files)).encode()
+
+
+def unchanged(out, lock):
+    if out.is_symlink():
+        return False
+    try:
+        files = {str(path.relative_to(out)): path.read_bytes() for path in out.rglob("*")
+                 if path.is_symlink() or not path.is_dir()}
+    except OSError:
+        return False
+    return files.pop("pinned", None) == marker(lock, files)
+
+
 def main():
     if len(sys.argv) != 4:
         sys.exit(__doc__.split("\n\n")[1])
@@ -85,8 +106,12 @@ def main():
     pin = release.PIN.fullmatch(lock)
     if not pin:
         refuse(f"{path} is not one line with a SHA-256 and an https address")
+    if unchanged(out, lock):
+        return
     digest, url = (part.decode() for part in pin.groups())
     files, kernel = read(slopcc_pin.fetch(digest, url, downloads))
+    count = len(files)
+    files["vmlinuz"] = kernel
 
     # Written beside its place first, so that a stopped run leaves no part of it there. `pinned` is
     # the first file, so a part has it too.
@@ -97,12 +122,11 @@ def main():
             refuse(f"{place} is there, but was not made by this program: move it or delete it")
     for place in old:
         shutil.rmtree(place)
-    release.write(new / "pinned", lock)
+    release.write(new / "pinned", marker(lock, files))
     for name, content in files.items():
         release.write(new / name, content)
-    release.write(new / "vmlinuz", kernel)
     new.rename(out)
-    print(f"kernel-pin: {len(files)} files of {url} in {out}")
+    print(f"kernel-pin: {count} files of {url} in {out}")
 
 
 if __name__ == "__main__":

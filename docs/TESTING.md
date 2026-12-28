@@ -176,8 +176,10 @@ the file of the component it tests.
   that the archive's list names, use the kept download again, and take the other kernel when the lock
   changes. It must refuse a wrong SHA-256, a file that is changed, missing, twice there or in no list,
   a link, a device, a path that leaves the directory, a damaged archive, and a directory that it did
-  not make; what was there before then stays. `make run-test-images-test` checks that every rule that
-  uses the kernel has it as a prerequisite, and that `KERNEL=FILE` fetches nothing.
+  not make; what was there before then stays. Then `make` itself chooses the drivers for the kernels of
+  two locks: a changed lock or a damaged tree must count also with an old time, and without a change
+  nothing may be built again. `make run-test-images-test` checks that every rule that uses the kernel
+  has it as a prerequisite, that nothing in `make check` has it, and that `KERNEL=FILE` fetches nothing.
 - `make run-qemu-test` (part of `make check`, no boot) — the QEMU runner refuses a
   missing or unset `KERNEL` with a message naming `KERNEL=`, the bzImage version reader
   is unit-tested (D-010), the runner works from another repository's `sdk/` with only its

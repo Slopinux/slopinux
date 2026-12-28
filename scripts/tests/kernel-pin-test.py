@@ -5,13 +5,17 @@ The curl in the PATH is a stand-in without a network. It gives the files in WORK
 are small ones with the names of the real one, and a text in place of the kernel. Which rules fetch the
 kernel is checked by run-test-images-test, and how curl is called by slopcc-pin-test.
 
+Then make chooses the drivers of the network images with the kernel of a lock. After a change it must
+take the other kernel, whatever the times of the files say, and after none it must build nothing.
+
 Last, scripts/kernel.lock must name a release of Slopinux/kernel.
 
-Environment: BUILD.
+Environment: BUILD, MAKE.
 """
 import gzip
 import hashlib
 import io
+import json
 import os
 from pathlib import Path
 import re
@@ -19,6 +23,8 @@ import shutil
 import subprocess
 import sys
 import tarfile
+
+import kernelfixture
 
 ROOT = Path(__file__).resolve().parents[2]
 WORK = Path(os.environ["BUILD"]).resolve() / "test/kernel-pin"
@@ -99,6 +105,84 @@ def refused(what, reason):
     check(tree() == before and not list(DOWNLOADS.glob("*.part")), f"{what} changed files")
 
 
+def made(what, *settings):
+    """make builds the list of the network images' drivers, in a build directory of its own."""
+    build = WORK / "make"
+    env = {name: value for name, value in os.environ.items()
+           if name not in ("KERNEL", "MODULES_ROOT", "MAKEFLAGS", "MAKEOVERRIDES", "MFLAGS")}
+    env["PATH"] = f"{WORK / 'bin'}:{env['PATH']}"
+    result = subprocess.run([os.environ["MAKE"], "--no-print-directory", f"BUILD={build}",
+                             f"KERNEL_LOCK={LOCK}", f"SLOPCC_DOWNLOADS={DOWNLOADS}", *settings,
+                             build / "kmods-net/load-order"],
+                            cwd=ROOT, env=env, capture_output=True, text=True, check=False)
+    check(result.returncode == 0, f"make, {what}: {result.stdout}{result.stderr}")
+    times = [path.stat().st_mtime_ns if path.exists() else 0
+             for path in (build / "kernel/vmlinuz", build / "kmods-net/load-order")]
+    return json.loads((build / "kmods-net/selected-kernel").read_text()), times
+
+
+def test_make():
+    """What make does with a kernel that is there already."""
+    shutil.rmtree(DOWNLOADS)
+    out, locks = WORK / "make/kernel", {}
+    for name in ("7.4.0-one", "7.4.0-two"):
+        kernelfixture.kernel(WORK / name, name)
+        serve(archive({f"lib/modules/{name}/vmlinuz": (WORK / name).read_bytes(),
+                       f"lib/modules/{name}/modules.builtin": b"a/virtio_pci.ko\na/virtio_net.ko\n",
+                       "config": name.encode()}), f"{name}.tar.gz")
+        locks[name] = LOCK.read_bytes()
+
+    def lock(name):
+        LOCK.write_bytes(locks[name])
+        os.utime(LOCK, (1, 1))
+
+    def kernel_of(what, name, *settings):
+        selected, times = made(what, *settings)
+        check(selected["release"] == name and
+              (out / "vmlinuz").read_bytes() == (WORK / name).read_bytes() and
+              sorted(path.name for path in (out / "lib/modules").iterdir()) == [name],
+              f"make, {what}: the kernel is {selected['release']}, not {name}")
+        return times
+
+    lock("7.4.0-one")
+    first = kernel_of("the first time", "7.4.0-one")
+    fetched = calls()
+    check(kernel_of("without a change", "7.4.0-one") == first, "make built something without a change")
+    os.utime(LOCK)
+    check(kernel_of("with a new time only", "7.4.0-one") == first, "make built something for a time")
+
+    lock("7.4.0-two")
+    second = kernel_of("another lock with an old time", "7.4.0-two")
+    check(second[0] > first[0] and second[1] > first[1], "the drivers were not chosen again")
+    lock("7.4.0-one")
+    kernel_of("back to the first lock", "7.4.0-one")
+    check(calls() == fetched + 1, f"{calls() - fetched} downloads instead of 1")
+
+    # A tree that is not whole, also with old times.
+    builtin = out / "lib/modules/7.4.0-one/modules.builtin"
+    for what, change in (("a changed file", lambda: builtin.write_bytes(b"x")),
+                         ("a missing file", builtin.unlink),
+                         ("another file", (out / "lib/new").touch),
+                         ("a changed kernel", lambda: (out / "vmlinuz").write_bytes(b"x")),
+                         ("a `pinned` of the lock alone",
+                          lambda: (out / "pinned").write_bytes(locks["7.4.0-one"]))):
+        change()
+        for path in (*out.rglob("*"), out):
+            os.utime(path, (1, 1))
+        kernel_of(what, "7.4.0-one")
+        check(builtin.stat().st_size > 1 and not (out / "lib/new").exists(), f"{what} stayed")
+    check(calls() == fetched + 1, "the kept archives were not used")
+
+    # KERNEL=FILE neither needs the pinned kernel nor changes it.
+    before = {path: path.stat().st_mtime_ns for path in out.rglob("*")}
+    LOCK.unlink()
+    other = kernelfixture.write(WORK / "other")
+    selected, _ = made("KERNEL=FILE", *(f"{name}={value}" for name, value in other.items()))
+    check(selected["release"] == "host-test" and
+          before == {path: path.stat().st_mtime_ns for path in out.rglob("*")},
+          f"KERNEL=FILE used {selected['release']} or changed the pinned kernel")
+
+
 def main():
     if WORK.exists():
         shutil.rmtree(WORK)
@@ -113,7 +197,10 @@ def main():
     found = tree()
     check(status == 0 and "kernel-pin: 5 files" in output, f"the archive was refused: {output}")
     check(found.pop("vmlinuz", None) == FILES[f"{MODULES}/vmlinuz"], "vmlinuz is not the kernel")
-    check(found.pop("pinned", None) == LOCK.read_bytes(), "pinned is not the lock")
+    pinned = found.pop("pinned", b"").decode().splitlines(keepends=True)
+    sums = [f"{hashlib.sha256(tree()[name]).hexdigest()}  {name}\n" for name in ("vmlinuz", *found)]
+    check(pinned[:1] == [LOCK.read_text()] and sorted(pinned[1:]) == sorted(sums),
+          f"pinned is {pinned}")
     check(found.pop("SHA256SUMS", None) is not None and found == FILES, f"OUT has {sorted(found)}")
     check({path.stat().st_mode & 0o777 for path in OUT.rglob("*") if path.is_file()} == {0o644},
           "a file has another mode than 0644")
@@ -174,6 +261,8 @@ def main():
     OUT.symlink_to("elsewhere")
     refused("a link in the place of OUT", "was not made by this program")
     check(OUT.is_symlink() and (WORK / "elsewhere/pinned").exists(), "the link was followed")
+
+    test_make()
 
     lock = (ROOT / "scripts/kernel.lock").read_text()
     check(re.fullmatch(r"[0-9a-f]{64} https://github\.com/Slopinux/kernel/releases/download/v([0-9.]+-[0-9]+)/"

@@ -51,6 +51,8 @@ import subprocess
 import sys
 import tarfile
 
+import kernelfixture
+
 
 def load(name, path):
     spec = importlib.util.spec_from_file_location(name, path)
@@ -86,6 +88,7 @@ exit 1
 """
 LIBRARIES = []  # write() sets these two
 HEADERS = []
+KERNEL = {}  # main() sets it
 # The libraries that have a package, and its files in lib/.
 PACKAGED = {"sloplibc": ("start.o", "libsloplibc.a"), "slopcrypto": ("libslopcrypto.a",)}
 # The test programs that are built without the SDK's own build of the library.
@@ -599,10 +602,10 @@ def test_refusals(work, lists):
 
 
 def make(out, *args, **options):
-    """A component without Rust sources must not need rustc. The kernel is the one of this
-    build (D-283); without KERNEL a repository takes the build host's."""
+    """A component without Rust sources must not need rustc. The kernel is a stand-in, because
+    only its drivers are used; without KERNEL a repository takes the build host's."""
     rust = any((out / out.parent.name).rglob("*.rs"))
-    kernel = [f"{n}={os.environ[n]}" for n in ("KERNEL", "MODULES_ROOT") if os.environ.get(n)]
+    kernel = [f"{name}={value}" for name, value in KERNEL.items()]
     return sdk_test.make(out, *(() if rust else ("RUSTC=/no/rustc",)), *kernel, *args, **USER,
                          **options)
 
@@ -644,7 +647,7 @@ def test_use(work, component, lists):
     selected = out / "build/kmods-net/selected-kernel"
     if selected.exists():
         kernel = json.loads(selected.read_text())["kernel"]
-        check(kernel == os.path.realpath(os.environ["KERNEL"]), f"the drivers are those of {kernel}")
+        check(kernel == os.path.realpath(KERNEL["KERNEL"]), f"the drivers are those of {kernel}")
     results = sdk_test.COMPONENTS[component][1]
     for name in results:
         check((out / "build" / name).read_bytes() == (BUILD / name).read_bytes(),
@@ -1571,6 +1574,7 @@ def main():
     shutil.rmtree(work, ignore_errors=True)
     os.umask(0o022)
     work.mkdir(parents=True)
+    KERNEL.update(kernelfixture.write(work / "kernel"))
     write(work, component)
     lists = split.settings(work / "source", "HEAD", component)
     test_written(work, component, lists)
