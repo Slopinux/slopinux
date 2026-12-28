@@ -31,12 +31,18 @@ check that only one of them asks for (run-test-slopinit-slopcc had no UNEXPECTED
 so a failed umount passed there) goes unnoticed. TWIN_DEADLINES gives both suites' values,
 so a deadline of either build that changes alone fails here.
 
-Last, every rule that builds a Stage 6 root image must have each configuration file of the
+Every rule that builds a Stage 6 root image must have each configuration file of the
 image as a prerequisite, or make keeps an old image after a change (#492).
+
+Last, every rule that uses $(KERNEL), also through a variable, must have the pinned kernel as a
+prerequisite, because the rule that fetches it may not have run (D-283). With KERNEL=FILE no rule
+may have it, and nothing that `make check` builds may ever have it. The two suites that build
+everything twice look for it themselves, because make does not see what their own makes do.
 
 Usage: run-test-images-test.py MAKE
 """
 
+import os
 import re
 import subprocess
 import sys
@@ -58,6 +64,8 @@ TWIN_OF = {"run-test-libc-slopcc-debug": "run-test-libc"}
 # A suite of the compiler itself, not of a component built by it: there is no default-build
 # suite it could be compared with (14n, D-219).
 NO_TWIN = {"run-test-slopcc-package"}
+# It looks at the default kernel only if that is there: `make check` does not need one.
+NO_KERNEL = {"run-qemu-test"}
 # The two suites of tests/spam/spam-build-selftest.rs, which picks its suite from its
 # fixtures and prints a final banner of its own (#403): target -> (banner, image variable).
 # Each host target must require its own suite's banner and boot its own image.
@@ -128,11 +136,11 @@ def makefile_problems(result):
     return problems
 
 
-def read_database(make):
+def read_database(make, *settings, env=None):
     """make's database: variables, rules' prerequisites and recipes."""
     result = subprocess.run(
-        [make, "--no-print-directory", "-pq", "-f", "Makefile", PROBE],
-        cwd=ROOT, capture_output=True, text=True, check=False)
+        [make, "--no-print-directory", "-pq", "-f", "Makefile", *settings, PROBE],
+        cwd=ROOT, env=env, capture_output=True, text=True, check=False)
     if "# Variables" not in result.stdout or "# Files" not in result.stdout:
         sys.exit("run-test-images-test: make printed no database\n"
                  + result.stderr.strip())
@@ -337,6 +345,59 @@ def stage6_problems(prereqs, recipes):
     return problems
 
 
+def kernel_users(variables, recipes):
+    """The rules whose recipe names $(KERNEL), or a variable whose value does."""
+    names, found = {"KERNEL"}, set()
+    while names != found:
+        found = names
+        named = re.compile(r"\$\((?:call )?(?:%s)[),]" % "|".join(sorted(names)))
+        names = found | {name for name, value in variables.items() if named.search(value)}
+    return {target for target, recipe in recipes.items()
+            if named.search("\n".join(recipe))} - NO_KERNEL
+
+
+def way(start, end, prereqs):
+    """The targets from start to end, each a prerequisite of the one before; [] if there are none."""
+    before, left = {start: None}, [start]
+    while left:
+        target = left.pop()
+        if target == end:
+            found = [target]
+            while before[found[0]] is not None:
+                found.insert(0, before[found[0]])
+            return found
+        for name in prereqs.get(target, []):
+            if name not in before:
+                before[name] = target
+                left.append(name)
+    return []
+
+
+def kernel_problems(make):
+    """(number of rules that use the kernel, those without the pinned one as a prerequisite)."""
+    env = {name: value for name, value in os.environ.items()
+           if name not in ("KERNEL", "MAKEFLAGS", "MAKEOVERRIDES", "MFLAGS")}
+    # A kernel that is there already would be a prerequisite of a rule with $(wildcard $(KERNEL)).
+    build = ROOT / "build/test/no-kernel-here"
+    variables, prereqs, recipes, _ = read_database(make, f"BUILD={build}", env=env)
+    pinned = f"{build}/kernel/vmlinuz"
+    users = kernel_users(variables, recipes)
+    if len(users) < 60 or variables.get("PINNED_KERNEL") != pinned or not recipes.get(pinned):
+        return len(users), [f"{len(users)} rules use the kernel {variables.get('PINNED_KERNEL')}; "
+                            f"expected 60 or more, and a rule that makes {pinned}"]
+    problems = [f"{target} uses the kernel, but is not in KERNEL_USERS"
+                for target in sorted(users) if pinned not in prereqs.get(target, [])]
+    if not way("run-tests", pinned, prereqs):
+        problems.append("run-tests does not need the pinned kernel; then the next check says nothing")
+    if found := way("check", pinned, prereqs):
+        problems.append(f"make check would fetch the pinned kernel: {' -> '.join(found)}")
+    variables, prereqs, *_ = read_database(make, f"BUILD={build}", "KERNEL=/another/vmlinuz",
+                                           env=env)
+    if variables.get("PINNED_KERNEL") or pinned in " ".join(sum(prereqs.values(), [])):
+        problems.append("the pinned kernel is fetched although KERNEL names another one")
+    return len(users), problems
+
+
 def main():
     if len(sys.argv) != 2:
         sys.exit("usage: run-test-images-test.py MAKE")
@@ -368,6 +429,10 @@ def main():
     for problem in stale:
         print(f"run-test-images-test: FAIL: {problem}")
     failures += len(stale)
+    users, unpinned = kernel_problems(sys.argv[1])
+    for problem in unpinned:
+        print(f"run-test-images-test: FAIL: {problem}")
+    failures += len(unpinned)
     settings = suite_settings(recipes)
     suite_diff = suite_problems(settings) + suite_swap_problems(settings)
     for problem in suite_diff:
@@ -379,14 +444,15 @@ def main():
     if failures:
         print(f"run-test-images-test: FAIL ({failures} problem(s): {len(problems)} in the "
               f"Makefile, {len(differences)} in the slopcc suites, "
-              f"{failures - len(problems) - len(differences)} of {checks} run-* images)")
+              f"{failures - len(problems) - len(differences)} in the rest)")
         return 1
     deadlines = sum(len(names) for names in TWIN_DEADLINES.values())
     print(f"run-test-images-test: PASS ({checks} run-* images, each made by a prerequisite; "
           f"{twins} slopcc suites boot as their twins do, {deadlines} deadlines of "
           f"{len(TWIN_DEADLINES)} of them set apart by D-081; the two spam-build suites "
           f"require their own banners and images; the Stage 6 images are rebuilt when their "
-          f"configuration changes; no make warning, no audit stamp with %)")
+          f"configuration changes; {users} rules that use the kernel have the pinned one as a "
+          f"prerequisite, and make check needs none; no make warning, no audit stamp with %)")
     return 0
 
 

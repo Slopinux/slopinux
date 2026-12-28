@@ -11,27 +11,11 @@ import sys
 import tempfile
 import unittest
 
+from kernelfixture import kernel, module, network_modules
+
 ROOT = Path(__file__).resolve().parents[2]
 BUILD = Path(os.environ.get('BUILD', ROOT / 'build')).resolve()
 MAKE = os.environ.get('MAKE', 'make')
-
-
-def kernel(path, release):
-    data = bytearray(8192)
-    data[0x202:0x206] = b'HdrS'
-    data[0x206:0x208] = (0x20f).to_bytes(2, 'little')
-    data[0x20e:0x210] = (0xe00).to_bytes(2, 'little')
-    text = (release + ' (synthetic test kernel)').encode() + b'\0'
-    data[0x1000:0x1000 + len(text)] = text
-    path.write_bytes(data)
-
-
-def module(release, name):
-    data = bytearray(64)
-    data[:6] = b'\x7fELF\x02\x01'
-    data[16:18] = (1).to_bytes(2, 'little')
-    data[18:20] = (62).to_bytes(2, 'little')
-    return bytes(data) + f'{release}: {name}\n'.encode()
 
 
 class KernelModules(unittest.TestCase):
@@ -50,21 +34,14 @@ class KernelModules(unittest.TestCase):
     def fixture(self, release, builtin=False):
         image = self.work / f'{release}.bzImage'
         kernel(image, release)
-        directory = self.modules / release
-        directory.mkdir(parents=True)
         if builtin:
+            directory = self.modules / release
+            directory.mkdir(parents=True)
             # A fully built-in kernel may have no modules.dep at all.
             (directory / 'modules.builtin').write_text(
                 'kernel/virtio_pci.ko\nkernel/virtio_net.ko\n')
         else:
-            names = ('pci_support', 'virtio_pci', 'virtio_net')
-            (directory / 'modules.dep').write_text(
-                'kernel/pci_support.ko:\n'
-                'kernel/virtio_pci.ko: kernel/pci_support.ko\n'
-                'kernel/virtio_net.ko:\n')
-            (directory / 'kernel').mkdir()
-            for name in names:
-                (directory / 'kernel' / f'{name}.ko').write_bytes(module(release, name))
+            network_modules(self.modules, release)
         return image
 
     def build(self, image, success=True):

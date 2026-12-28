@@ -198,7 +198,7 @@ report mke2fs   yes "Stage 6 disk images"          || true
 report fakeroot yes "Stage 6 /dev/console in disk images" || true
 report debugfs  yes "Stage 6 image shadow check"   || true
 report openssl  yes "sloptls loopback test peer, D-117" || true
-report curl     yes "fetches the pinned slopcc, D-278"  || true
+report curl     yes "fetches the pinned slopcc and kernel, D-278, D-283"  || true
 check_test_groups                     || true
 check_group "shell utilities" env grep timeout find sort cmp sed tee date cp chmod head realpath truncate awk mknod mkfifo sha256sum || true
 check_static_file crt1.o              || true

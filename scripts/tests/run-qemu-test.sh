@@ -501,8 +501,9 @@ else
         fail "in a component's sdk/: kernel-version.py did not read the version"
 fi
 
-# The default kernel is host-specific (D-010). make check must not need it: a missing,
-# unreadable or non-bzImage kernel is skipped; a malformed bzImage fails.
+# The default kernel is fetched only for what boots it (D-283). make check must not need it: a
+# missing, unreadable or non-bzImage kernel is skipped; a malformed bzImage fails. It would also
+# stop every suite with a network image, because kernel-module.py reads the version there.
 if [ -n "$KERNEL_DEFAULT" ] && [ -f "$KERNEL_DEFAULT" ]; then
     kernel_version_status "$KERNEL_DEFAULT"
     case $KV_STATUS in

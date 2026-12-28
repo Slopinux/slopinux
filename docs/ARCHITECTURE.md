@@ -313,16 +313,19 @@ are exported to another window. No network transport.
 
 ## 3. Kernel
 
-*Decided in Stage 0 (D-010):* development boots use the build host's installed Arch
-`linux-zen` kernel, loaded by QEMU with `-kernel -initrd`. It was verified to boot a cpio
-initramfs to `/init` with a serial console and without modules. The build takes the
-path from `KERNEL`. Its default is `/boot/vmlinuz-linux-zen`, the stable name that
-survives package upgrades (Stage 2 #7). Because the file behind that name changes, every
-QEMU report records the booted version, read from the bzImage header by
-`scripts/kernel-version.py`. A missing or unset kernel fails with a message naming
-`KERNEL=`. The images are to get Linux 7.4 from kernel.org instead (D-257). Its
-configuration and build scripts are in [Slopinux/kernel](https://github.com/Slopinux/kernel);
-the kernel's source is never committed.
+The images have Linux 7.4 from kernel.org, without a patch and with every driver built in (D-257).
+Its configuration and build scripts are in [Slopinux/kernel](https://github.com/Slopinux/kernel);
+the kernel's source is never committed. `scripts/kernel.lock` pins a release from there, and
+`scripts/kernel-pin.py` fetches it and checks it before the first rule that uses it (D-283).
+QEMU loads the same file with `-kernel -initrd` for the test images.
+
+`KERNEL=FILE` takes another kernel. `scripts/kernel-module.py` then looks for its drivers in
+`/usr/lib/modules`, or in `MODULES_ROOT`. Every QEMU report records the booted version, read from
+the bzImage header by `scripts/kernel-version.py`. A missing or unset kernel fails with a message
+naming `KERNEL=`.
+
+A component's repository still boots the kernel of the build host by default,
+`/boot/vmlinuz-linux-zen` (D-010), because `toolchain.mk` in the SDK says so.
 
 ## 4. Toolchain
 

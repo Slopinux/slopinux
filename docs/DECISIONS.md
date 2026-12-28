@@ -300,6 +300,7 @@ one and mark the old one `Superseded by D-NNN`.
 | D-280 | The SDK runs the recipe of a library's package, and a published number is not used again (amends D-240, D-261) | project (this file) |
 | D-281 | A package may have programs in `bin/` and in `libexec/` (amends D-264) | project (this file) |
 | D-282 | How the account programs get their repository; the images with the console login stay here | project (this file) |
+| D-283 | The builds here take the pinned release of our kernel (completes D-257, replaces D-010 here) | project (this file) |
 
 ---
 
@@ -1671,7 +1672,7 @@ one and mark the old one `Superseded by D-NNN`.
 ## D-010 — Kernel image for QEMU boots
 
 - **Date:** 2026-12-01 · **Status:** accepted; default path revised 2026-12-03 (Stage 2 #7,
-  see *Update* below)
+  see *Update* below); since D-283 only for the components' own repositories
 - **Problem:** Stages 1–8 boot in QEMU and need a kernel image; ARCHITECTURE.md §3 proposed
   starting with an image already on the build host.
 - **Options:** use the host's installed kernel image; download an upstream image (needs
@@ -3313,7 +3314,7 @@ one and mark the old one `Superseded by D-NNN`.
 
 ## D-257 — The images get Linux 7.4 from kernel.org (completes D-256)
 
-- **Date:** 2026-12-23 · **Status:** decided by the owners. The images do not use it yet.
+- **Date:** 2026-12-23 · **Status:** decided by the owners. The images use it since D-283.
 - **Problem:** D-256 left open which kernel replaces Arch's.
 - **Options:** 7.3, which kernel.org lists as longterm until October 2028; 7.4, the mainline
   release of 2026-12-20; only a kernel that the user brings.
@@ -3326,8 +3327,6 @@ one and mark the old one `Superseded by D-NNN`.
   version a few weeks after the next one, so the images then have to move to a newer version.
 - **Open:** the owners still have to decide who watches for the fixes of 7.4 (7.4.1 and later).
   `Slopinux/kernel` pins exactly 7.4, and nothing there looks for a newer version.
-- **Until the change:** an owner publishes a release of `Slopinux/kernel`, and the builds here
-  take that one by default. D-010 applies until then.
 
 ## D-258 — One repository and one package for every program and library (amends D-254, D-256)
 
@@ -4245,3 +4244,37 @@ one and mark the old one `Superseded by D-NNN`.
     and nothing compares `spam` and the programs of the test image.
 - **Evidence:** with these rules in a copy of `sloplibc`'s repository, `make release` gave the same `SHA256SUMS` as the
   published 0.1.0, for all 54 files of the package, the recipe and the source.
+
+## D-283 — The builds here take the pinned release of our kernel (completes D-257, replaces D-010 here)
+
+- **Date:** 2026-12-28 · **Status:** the kernel is the owners' decision (D-257); how it is pinned is proposed for
+  review.
+- **Problem:** the images and all QEMU suites used the kernel of the build host. It changed with each update of
+  the host, every machine had another one, and the first locks of the images would have named it.
+- **Choice:**
+  1. `scripts/kernel.lock` has one line like the other locks: the SHA-256 and the address of a release of
+     [Slopinux/kernel](https://github.com/Slopinux/kernel). `scripts/kernel-pin.py` fetches it, checks every
+     file against the list in the archive and unpacks it to `build/kernel/`. It uses `fetch()` of `slopcc-pin.py`,
+     because the same code is never in two places (D-266).
+  2. `build/kernel/vmlinuz` is the default of `KERNEL` in the `Makefile`. What uses the kernel is in
+     `KERNEL_USERS` there and has the file as a prerequisite. `run-test-images-test` looks in make's database
+     for a rule that uses the kernel without it. Each use compares the files in `build/kernel/` with the lock
+     and with their SHA-256 (0.1 s), because a changed lock can have an old time; a difference is unpacked again.
+  3. `KERNEL=FILE` takes any other kernel, as before. Then nothing is fetched.
+  4. `make check` boots nothing and fetches no kernel. Its suites that build network images need only a
+     driver list and get a stand-in (`scripts/tests/kernelfixture.py`): `split-test-NAME`, `repro-check` and
+     `slopcc-libc-repro`. `run-test-spam-repo` and `run-test-spam-publish` were in `make check` as well as in
+     `make run-tests`, without a decision; they are only in `run-tests` now. `run-test-images-test` refuses a
+     way from `check` to the kernel, and the last two suites one in the makes that they start.
+  5. CI does not install Arch's kernel any more.
+- **Not changed:** `toolchain.mk` keeps `/boot/vmlinuz-linux-zen`, because the SDK has it too: another default there
+  needs a new number of the SDK (D-280). So the components' own repositories still boot the build host's kernel.
+  The next number after 4 can bring the lock and the program to them.
+- **Alternatives:** building the kernel here: about 5 minutes, more tools, and a copy of what
+  Slopinux/kernel does. A submodule, as for SlopBoot: the same, and the images would not have the released file.
+  Fetching it when `$(KERNEL)` is expanded: no list of rules, but `make -n` would download too.
+- **Limits:** no boot here loads a driver module any more. The network's modules are loaded in `slopnet`'s
+  repository, and `kernel-module-test` has stand-ins for them. For the graphics modules (`load-gpu-modules`, and
+  `/lib/modules` of the Live image) no test is left; they matter only for `KERNEL=FILE` with a modular kernel.
+  Whether such a kernel is still to be tested is open. It has not run on real hardware. The kept
+  download has a name that begins with `slopcc-`, because `fetch()` gives it. Changing that would change the SDK.
