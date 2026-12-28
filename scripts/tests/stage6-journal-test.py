@@ -47,21 +47,21 @@ class JournalTest(unittest.TestCase):
         self.assertEqual(c.output.count(b"/bin/sloplog "), 1)
 
     def test_delayed(self):
-        c = Replay([b"stage6-journal-record: connect: No such file or directory\r\n",
-                    b"stage6-journal-record: connect: Connection refused\r\n",
+        c = Replay([b"test-journal-record: connect: No such file or directory\r\n",
+                    b"test-journal-record: connect: Connection refused\r\n",
                     b"recorded unit: marker\r\n", b"2026-12-20 21:47:19 unit[78]: marker\r\n"])
         self.assertTrue(send_record(c, b"unit", b"marker"))
         self.assertTrue(read_record(c, b"unit", b"marker"))
 
     def test_no_echo_match(self):
-        c = Replay([b"stage6-journal-record: write: Broken pipe\r\n", b""])
+        c = Replay([b"test-journal-record: write: Broken pipe\r\n", b""])
         c.output = b"slopsh$ "
         self.assertFalse(send_record(c, b"unit", b"marker"))
         self.assertFalse(read_record(c, b"unit", b"marker"))
 
     def test_history_suggestion_during_query(self):
         # slopsh redraws the previous command while typing /bin/sloplog.
-        c = Replay([b"\x1b[2mbin/stage6-journal-record unit marker\x1b[0m\r\n"])
+        c = Replay([b"\x1b[2mbin/test-journal-record unit marker\x1b[0m\r\n"])
         self.assertFalse(read_record(c, b"unit", b"marker"))
 
     def test_wrong_service(self):

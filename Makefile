@@ -29,7 +29,7 @@ ROOTFS  := $(BUILD)/rootfs
 
 COMPONENTS := sloplibc slopcrypto slopauth slopuser slophello slopinit \
               slopinit-selftest slopctl sloplogd sloplog slopbox slopgfx slopnet slopsh sloptls spam slopcc-build \
-              stage6-crash-writer stage6-journal-record stage10-firstboot stage10-install stage10 \
+              test-crash-writer test-journal-record slopsetup slopinstall stage10 \
               rust-port
 # Every file the build rules are read from; the slopcc builds depend on it.
 BUILD_FILES := Makefile scripts/toolchain.mk $(COMPONENTS:%=%/vars.mk) $(COMPONENTS:%=%/rules.mk) \
@@ -117,7 +117,7 @@ SDK_TEST_PROGRAMS  := slopbox-ubsan slopbox-guard-test slopbox-ps-race-test \
     slopgfx-ubsan slopgfx-test-ubsan slopgfx-test \
     slopcrypto-test slopcrypto-test-ubsan slopcrypto-rust-test sloptls-test-ubsan \
     sloptls-trace-ubsan sloptls-trace spam-https-test-ubsan \
-    sandbox-probe stage6-journal-record-at-path stage10-firstboot-steps stage10-install-steps \
+    sandbox-probe test-journal-record-at-path slopsetup-steps slopinstall-steps \
     sloplogd-ubsan journal-test ratelimit-test ratelimit-test-ubsan journal-fuzz journal-fuzz-ubsan \
     journal-fuzz-debug \
     slopinit-ubsan slopinit-test logfwd-test slopinit-control-test \
@@ -265,7 +265,7 @@ stage6-disk-image: $(STAGE6_DISK_TEST_AUDIT) scripts/make-disk-image.sh
 stage6-root-image: $(SLOPINIT_AUDIT) $(SLOPCTL_AUDIT) $(SLOPLOGD_AUDIT) \
                    $(SLOPLOG_AUDIT) $(SLOPBOX_AUDIT) $(SLOPSH_AUDIT) \
                    $(GETTY_AUDIT) $(LOGIN_AUDIT) $(PASSWD_AUDIT) $(SLOPUSER_AUDIT) \
-                   $(STAGE6_JOURNAL_RECORD_AUDIT) $(STAGE6_CRASH_WRITER_AUDIT) \
+                   $(TEST_JOURNAL_RECORD_AUDIT) $(TEST_CRASH_WRITER_AUDIT) \
                    $(STAGE6_ROOT_SOURCES)
 	@$(BUILD_STEP) $(LOGS)/stage6-root-image.log \
 	    env SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) \
@@ -277,7 +277,7 @@ BASE_PACKAGES := $(BUILD)/packages
 BASE_PACKAGES_AUDITS := $(SLOPINIT_AUDIT) $(SLOPCTL_AUDIT) $(SLOPLOGD_AUDIT) $(SLOPLOG_AUDIT) \
     $(SLOPBOX_AUDIT) $(SLOPSH_AUDIT) $(GETTY_AUDIT) $(LOGIN_AUDIT) $(LOGIN_VERIFY_AUDIT) \
     $(PASSWD_AUDIT) $(SLOPUSER_AUDIT) $(SLOPNET_AUDIT) \
-    $(BUILD)/.audit-spam $(SLOPGFX_AUDIT) $(STAGE10_FIRSTBOOT_AUDIT) $(STAGE10_INSTALL_AUDIT)
+    $(BUILD)/.audit-spam $(SLOPGFX_AUDIT) $(SLOPSETUP_AUDIT) $(SLOPINSTALL_AUDIT)
 
 packages: $(BASE_PACKAGES_AUDITS)
 	@$(PYTHON) scripts/base_packages.py $(BIN) $(BASE_PACKAGES)
@@ -307,8 +307,8 @@ base-commands-test: stage6-root-image packages
 
 $(UBSAN_BIN_STAMP): $(UBSAN_COMPONENT_AUDITS) $(SLOPSH_UBSAN_AUDITS) \
                     $(SLOPLOG_AUDIT) $(GETTY_AUDIT) $(SLOPINIT_SELFTEST_AUDIT) \
-                    $(SLOPINIT_SERVICE_AUDIT) $(STAGE6_JOURNAL_RECORD_AUDIT) \
-                    $(STAGE6_CRASH_WRITER_AUDIT)
+                    $(SLOPINIT_SERVICE_AUDIT) $(TEST_JOURNAL_RECORD_AUDIT) \
+                    $(TEST_CRASH_WRITER_AUDIT)
 	@rm -rf $(UBSAN_BIN)
 	@mkdir -p $(UBSAN_BIN)
 	@ln -s $(SLOPINIT_UBSAN) $(UBSAN_BIN)/slopinit
@@ -324,8 +324,8 @@ $(UBSAN_BIN_STAMP): $(UBSAN_COMPONENT_AUDITS) $(SLOPSH_UBSAN_AUDITS) \
 	@ln -s $(SLOPUSER_UBSAN) $(UBSAN_BIN)/slopuser
 	@ln -s $(SLOPINIT_SELFTEST) $(UBSAN_BIN)/slopinit-selftest
 	@ln -s $(SLOPINIT_SERVICE) $(UBSAN_BIN)/slopinit-test-service
-	@ln -s $(STAGE6_JOURNAL_RECORD) $(UBSAN_BIN)/stage6-journal-record
-	@ln -s $(STAGE6_CRASH_WRITER) $(UBSAN_BIN)/stage6-crash-writer
+	@ln -s $(TEST_JOURNAL_RECORD) $(UBSAN_BIN)/test-journal-record
+	@ln -s $(TEST_CRASH_WRITER) $(UBSAN_BIN)/test-crash-writer
 	@touch $@
 
 stage6-root-image-ubsan: $(UBSAN_BIN_STAMP) $(STAGE6_ROOT_SOURCES)
@@ -451,8 +451,8 @@ SDK_TEST_COMPONENTS := $(LIBDIR)/start.o $(SLOPLIBC_LIB) $(SLOPLIBC_UBSAN_LIB) $
     $(SLOPNET_AUDIT) $(SLOPGFX_AUDIT) $(SLOPCRYPTO_LIB) $(SLOPCRYPTO_UBSAN_LIB) \
     $(SLOPCRYPTO_RLIB) $(SLOPTLS_RLIB) $(BUILD)/.audit-spam \
     $(SLOPINIT_AUDIT) $(SLOPCTL_AUDIT) $(SLOPLOGD_AUDIT) $(SLOPLOG_AUDIT) \
-    $(STAGE6_JOURNAL_RECORD_AUDIT) $(STAGE6_CRASH_WRITER_AUDIT) \
-    $(STAGE10_FIRSTBOOT_AUDIT) $(STAGE10_INSTALL_AUDIT)
+    $(TEST_JOURNAL_RECORD_AUDIT) $(TEST_CRASH_WRITER_AUDIT) \
+    $(SLOPSETUP_AUDIT) $(SLOPINSTALL_AUDIT)
 
 # One component at a time built from its own directory and the SDK: the same bytes.
 sdk-test: sdk-archive $(SDK_TEST_COMPONENTS) \

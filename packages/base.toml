@@ -56,24 +56,24 @@ version = "0.1.0"
 description = "Graphical desktop, terminal and login"
 programs = ["bin/slopgfx"]
 
-[stage10-firstboot]
+[slopsetup]
 version = "0.1.0"
 description = "First boot setup of an installed system"
-programs = ["libexec/stage10-firstboot"]
+programs = ["libexec/slopsetup"]
 
-[stage10-install]
+[slopinstall]
 version = "0.1.0"
 description = "Installer that writes Slopinux to a blank disk"
-programs = ["libexec/stage10-install"]
+programs = ["libexec/slopinstall"]
 
-[stage6-journal-record]
+[test-journal-record]
 version = "0.1.0"
 description = "Test program that writes one record to the journal"
-programs = ["bin/stage6-journal-record"]
+programs = ["bin/test-journal-record"]
 test-only = true
 
-[stage6-crash-writer]
+[test-crash-writer]
 version = "0.1.0"
 description = "Test program that writes records which must survive a power cut"
-programs = ["bin/stage6-crash-writer"]
+programs = ["bin/test-crash-writer"]
 test-only = true

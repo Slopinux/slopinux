@@ -1211,7 +1211,7 @@ def test_changing_header(out, component, path, served, audit):
     # for all, so the others only do each step once.
     steps = [(header, way) for header in (text, marked) for way in ("old", "fetched", "broken")]
     walk = steps
-    if component == "stage6-journal-record":
+    if component == "test-journal-record":
         walk = steps[:1] * 2
         while new := [step for step in reversed(steps)
                       if (*walk[-2:], step) not in zip(walk, walk[1:], walk[2:])]:

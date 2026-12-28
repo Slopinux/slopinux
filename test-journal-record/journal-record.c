@@ -1,0 +1,77 @@
+/*
+ * Stage 6 #9 test-only journal writer: send one managed record to the root-only
+ * /run/slop/log.sock. It is installed only in the two-boot test image and proves that
+ * a record written in boot 1 is returned by sloplog in boot 2.
+ *
+ * Usage: test-journal-record SERVICE MESSAGE
+ */
+
+#include <errno.h>
+#include <slopio.h>
+#include <stddef.h>
+#include <stdio.h>
+#include <string.h>
+#include <sys/socket.h>
+#include <sys/un.h>
+#include <time.h>
+#include <unistd.h>
+
+#include "sloplogd.h"
+
+int main(int argc, char **argv)
+{
+    struct sockaddr_un address;
+    struct timespec now;
+    char header[256];
+    int header_len;
+    int fd;
+
+    if (argc != 3 || argv[1][0] == '\0' || strlen(argv[1]) >= 64) {
+        (void)fprintf(stderr, "usage: test-journal-record SERVICE MESSAGE\n");
+        return 2;
+    }
+    if (clock_gettime(CLOCK_REALTIME, &now) != 0) {
+        (void)fprintf(stderr, "test-journal-record: clock: %s\n",
+                      strerror(errno));
+        return 1;
+    }
+    fd = socket(AF_UNIX, SOCK_STREAM, 0);
+    if (fd < 0) {
+        (void)fprintf(stderr, "test-journal-record: socket: %s\n",
+                      strerror(errno));
+        return 1;
+    }
+    memset(&address, 0, sizeof address);
+    address.sun_family = AF_UNIX;
+    if (strlen(SLOPLOG_INGEST_SOCKET) >= sizeof address.sun_path) {
+        (void)close(fd);
+        return 1;
+    }
+    memcpy(address.sun_path, SLOPLOG_INGEST_SOCKET, strlen(SLOPLOG_INGEST_SOCKET) + 1);
+    if (connect(fd, (struct sockaddr *)&address, sizeof address) != 0) {
+        (void)fprintf(stderr, "test-journal-record: connect: %s\n",
+                      strerror(errno));
+        (void)close(fd);
+        return 1;
+    }
+    header_len = snprintf(header, sizeof header, SLOPLOG_RECORD,
+                          (unsigned long long)now.tv_sec * 1000000000ULL +
+                              (unsigned long long)now.tv_nsec,
+                          (int)getpid(), argv[1], "out",
+                          (unsigned long)strlen(argv[2]));
+    if (header_len < 0 || (size_t)header_len >= sizeof header ||
+        slop_write_all(fd, header, (size_t)header_len) != 0 ||
+        slop_write_all(fd, argv[2], strlen(argv[2])) != 0) {
+        (void)fprintf(stderr, "test-journal-record: write: %s\n",
+                      strerror(errno));
+        (void)close(fd);
+        return 1;
+    }
+    if (close(fd) != 0) {
+        (void)fprintf(stderr, "test-journal-record: close: %s\n",
+                      strerror(errno));
+        return 1;
+    }
+    (void)printf("recorded %s: %s\n", argv[1], argv[2]);
+    return 0;
+}

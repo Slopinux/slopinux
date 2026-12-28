@@ -30,8 +30,8 @@ Only verified facts, current state only: replace outdated text, do not add a log
 
 ### Stage 10 media
 
-Their two programs: [stage10-firstboot](../stage10-firstboot/STATUS.md) and
-[stage10-install](../stage10-install/STATUS.md).
+Their two programs: [slopsetup](../slopsetup/STATUS.md) and
+[slopinstall](../slopinstall/STATUS.md).
 
 - **State:** SYSTEM-TESTED
 - **Implemented:** UEFI disk, installer ISO and first-boot accounts (D-228); these and Live also from a lock file (D-250), each with a report of its contents, the installer also with one of the disk in it (D-251)

@@ -70,7 +70,7 @@ SLOPB_VERIFY   := $(PYTHON) scripts/slopcc-build.py verify $(SLOPB) --name slopc
 # can exceed Linux's MAX_ARG_STRLEN. Single quotes below keep it out of the shell.
 slopb = $(patsubst $(LIBDIR)/%,$$(SLOPB)/lib/%,$(patsubst $(OBJ)/%,$$(SLOPB)/obj/%,$(1)))
 SLOPB_COMPONENT_DIRS := slopcrypto/src tests/slopcrypto slopauth/src slopuser tests/slopuser \
-                        tests/login slophello tests/stage6 stage6-crash-writer stage6-journal-record \
+                        tests/login slophello tests/stage6 test-crash-writer test-journal-record \
                         slopinit slopctl sloplogd sloplog tests/sloplogd tests/slopinit \
                         tests/slopinit-selftest tests/slopctl \
                         slopbox tests/slopbox slopgfx tests/slopgfx slopnet tests/slopnet slopsh \
@@ -80,7 +80,7 @@ SLOPB_COMPONENT_DIRS := slopcrypto/src tests/slopcrypto slopauth/src slopuser te
 # directory and every -I directory, by top directory; slopcrypto, as slopauth, for src/ and
 # include/). The driver copies them for its replay, so one left out fails the replay.
 SLOPB_SOURCE_DIRS += slophello slopcrypto slopauth slopuser slopctl sloplog slopbox slopgfx \
-                     slopnet slopsh stage6-crash-writer stage6-journal-record \
+                     slopnet slopsh test-crash-writer test-journal-record \
                      tests/slopcrypto tests/slopuser tests/login tests/stage6 tests/slopinit \
                      tests/slopinit-selftest tests/slopctl \
                      tests/sloplogd tests/slopbox tests/slopgfx tests/slopnet tests/slopsh
@@ -100,8 +100,8 @@ SLOPB_AUTH_LIB   := $(SLOPB)/lib/libslopauth.a
 # inputs: the GCC build's in its order, mapped by slopb. Recursive
 # variables: some of the lists they name are defined later.
 SLOPB_COMPONENT_PROGRAMS := slophello slopcrypto-test slopuser slopuser-test getty login login-verify \
-    login-tty-survivor passwd passwd-test passwd-lock-probe slopuser-auth-test stage6-disk-test stage6-journal-record \
-    stage6-crash-writer slopinit slopctl sloplogd sloplog journal-test ratelimit-test \
+    login-tty-survivor passwd passwd-test passwd-lock-probe slopuser-auth-test stage6-disk-test test-journal-record \
+    test-crash-writer slopinit slopctl sloplogd sloplog journal-test ratelimit-test \
     journal-fuzz journal-fuzz-debug slopinit-test logfwd-test slopinit-selftest \
     slopinit-test-service slopinit-control-test slopctl-at-path slopbox slopbox-guard-test slopbox-ps-race-test \
     slopbox-find-race-test slopgfx slopgfx-test slopnet slopnet-parser-test resolv-test \
@@ -122,8 +122,8 @@ SLOPB_LINK_passwd_test = $(PASSWD_TEST_OBJS) $(SLOPB_CSL)
 SLOPB_LINK_passwd_lock_probe = $(PASSWD_LOCK_PROBE_OBJ) $(SLOPB_SL)
 SLOPB_LINK_slopuser_auth_test = $(SLOPUSER_AUTH_TEST_OBJ) $(LOGIN_REQUEST_OBJ) $(SLOPB_ASL)
 SLOPB_LINK_stage6_disk_test = $(STAGE6_DISK_TEST_OBJ) $(SLOPB_SL)
-SLOPB_LINK_stage6_journal_record = $(STAGE6_JOURNAL_RECORD_OBJ) $(SLOPB_SL)
-SLOPB_LINK_stage6_crash_writer = $(STAGE6_CRASH_WRITER_OBJ) $(SLOPB_SL)
+SLOPB_LINK_test_journal_record = $(TEST_JOURNAL_RECORD_OBJ) $(SLOPB_SL)
+SLOPB_LINK_test_crash_writer = $(TEST_CRASH_WRITER_OBJ) $(SLOPB_SL)
 SLOPB_LINK_slopinit = $(SLOPINIT_OBJS) $(SLOPB_SL)
 SLOPB_LINK_slopctl = $(SLOPCTL_OBJ) $(SLOPB_SL)
 SLOPB_LINK_sloplogd = $(SLOPLOGD_OBJ) $(SLOPB_SL)

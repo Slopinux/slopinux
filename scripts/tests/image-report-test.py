@@ -354,9 +354,9 @@ def two_builds(binaries, others, moment, waits, last):
     check((stopped, waited) == (True, waits), f"two builds, {moment}: the first one stopped: "
           f"{stopped}, the second one waited: {waited}")
     rows, _ = image_contents.read(scratch / REPORT.name)
-    program = image_contents.digest(last / "stage6-crash-writer")
-    check(rows["root/bin/stage6-crash-writer"]["CONTENT"] == program
-          == image_contents.digest(scratch / "tree/bin/stage6-crash-writer"),
+    program = image_contents.digest(last / "test-crash-writer")
+    check(rows["root/bin/test-crash-writer"]["CONTENT"] == program
+          == image_contents.digest(scratch / "tree/bin/test-crash-writer"),
           f"two builds, {moment}: not the files of the last one")
 
 
@@ -421,7 +421,7 @@ def main():
     links(binaries)
     others = scratch / "other-bin"
     shutil.copytree(binaries, others)
-    shutil.copy(BUILD / "bin/slophello", others / "stage6-crash-writer")
+    shutil.copy(BUILD / "bin/slophello", others / "test-crash-writer")
     failures(binaries, others)
     for moment, waits, last in (("filesystem", False, binaries), ("tree", True, others),
                                 ("image", True, others), ("report", True, others),

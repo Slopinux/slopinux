@@ -25,10 +25,10 @@ Edit a row only when a component's state changes.
 | SlopBoot | SYSTEM-TESTED | [stage10](stage10/STATUS.md) |
 | Slopinux Live | SYSTEM-TESTED | [stage10](stage10/STATUS.md) |
 | Stage 10 media | SYSTEM-TESTED | [stage10](stage10/STATUS.md) |
-| stage10-firstboot | SYSTEM-TESTED | [stage10-firstboot](stage10-firstboot/STATUS.md) |
-| stage10-install | SYSTEM-TESTED | [stage10-install](stage10-install/STATUS.md) |
-| stage6-journal-record | SYSTEM-TESTED | [stage6-journal-record](stage6-journal-record/STATUS.md) |
-| stage6-crash-writer | SYSTEM-TESTED | [stage6-crash-writer](stage6-crash-writer/STATUS.md) |
+| slopsetup | SYSTEM-TESTED | [slopsetup](slopsetup/STATUS.md) |
+| slopinstall | SYSTEM-TESTED | [slopinstall](slopinstall/STATUS.md) |
+| test-journal-record | SYSTEM-TESTED | [test-journal-record](test-journal-record/STATUS.md) |
+| test-crash-writer | SYSTEM-TESTED | [test-crash-writer](test-crash-writer/STATUS.md) |
 | build system | UNIT-TESTED | below |
 | Stage 6 root image | SYSTEM-TESTED | below |
 | ELF audit | UNIT-TESTED | below |
@@ -74,16 +74,16 @@ Edit a row only when a component's state changes.
 ### Stage 6 root image
 
 - **State:** SYSTEM-TESTED
-- **Implemented:** `scripts/stage10.py stage6` (D-247), `scripts/make-disk-image.sh --tree`, `config/slop/services-stage6`, `config/slop/stage6-overlay`, the test programs [stage6-journal-record](stage6-journal-record/STATUS.md) and [stage6-crash-writer](stage6-crash-writer/STATUS.md); 256 MiB ext4 with the ext4 journal and `errors=remount-ro` (D-080) on virtio with slopinit, slopuser, getty/login, sloplogd, slopbox/slopsh, alice/root fixtures and a per-user service; `--installed` builds the same image from an installed SPAM profile, with `passwd` from `libexec/` (D-237, D-243, `stage6-packages-test`)
+- **Implemented:** `scripts/stage10.py stage6` (D-247), `scripts/make-disk-image.sh --tree`, `config/slop/services-stage6`, `config/slop/stage6-overlay`, the test programs [test-journal-record](test-journal-record/STATUS.md) and [test-crash-writer](test-crash-writer/STATUS.md); 256 MiB ext4 with the ext4 journal and `errors=remount-ro` (D-080) on virtio with slopinit, slopuser, getty/login, sloplogd, slopbox/slopsh, alice/root fixtures and a per-user service; `--installed` builds the same image from an installed SPAM profile, with `passwd` from `libexec/` (D-237, D-243, `stage6-packages-test`)
 - **Missing:** larger root, independent review, a Slopinux `fsck` (none: the kernel's journal replay is the only repair, D-080)
-- **Builds:** ok 2026-12-05 (ELF audits; fixed UUID/hash seed and `SOURCE_DATE_EPOCH=0`; reproducible); journaled image and `stage6-crash-writer` ok 2026-12-06 in the dev container (ELF audit 7/7, two image builds identical)
+- **Builds:** ok 2026-12-05 (ELF audits; fixed UUID/hash seed and `SOURCE_DATE_EPOCH=0`; reproducible); journaled image and `test-crash-writer` ok 2026-12-06 in the dev container (ELF audit 7/7, two image builds identical)
 - **Tests:** `run-test-stage6-system` 33 checks PASS 2026-12-05 across two boots, and the same suite PASS with the UBSan image; `repro-check` compares the normal image byte for byte; `run-test-stage6-crash` (D-080) 93 checks PASS 2026-12-06 in the dev container under TCG: three SIGKILLs mid-write, every next boot replayed the journal and kept every acknowledged record (96, 1,792 and 5,680); on x86_64 with KVM (CI runs 47644461746 and 47646208347, 2026-12-06) the crash suite (93), the 36-check two-boot suite and its UBSan build PASS; `run-test-stage6-packages` (D-243) 10 checks PASS 2026-12-23 with KVM and with TCG
 - **Known problems:** fixture passwords/salts are public test data; the image is a test system, not a deployment recipe
 
 ### ELF audit
 
 - **State:** UNIT-TESTED
-- **Implemented:** `scripts/elf-audit.py` (seven checks of ARCHITECTURE.md §4.1; check 7 and `--rust-sysroot` added by Stage 8 #1, D-065), wired into `make`; audits slophello, libc-test, libc-test-debug, libc-test-ubsan, libc-test-ubsan-debug, malloc-debug, malloc-debug-ubsan, ubsan-trap, slopinit, slopctl, sloplogd, sloplog, journal-test, slopbox, slopbox-guard-test, slopbox-ps-race-test, slopgfx, slopgfx-ubsan, slopgfx-test, slopgfx-test-ubsan, slopsh, slopsh-fault-test, slopuser, slopuser-test, getty, login, login-verify, login-tty-survivor, passwd, passwd-test, slopuser-auth-test, slopcrypto-test, slopcrypto-test-ubsan, logfwd-test, slopinit-test, slopinit-selftest, slopinit-test-service, slopnet, slopnet-parser-test, resolv-test, stage6-disk-test, stage6-journal-record, stage6-crash-writer, journal-fuzz, journal-fuzz-debug, journal-fuzz-ubsan, slopinit-ubsan, slopctl-ubsan, sloplogd-ubsan, slopbox-ubsan, slopuser-ubsan, slopuser-test-ubsan, login-ubsan, login-verify-ubsan, passwd-ubsan, passwd-test-ubsan, rust-test, spam, spam-unit, spam-fuzz, spam-codec, spam-package, spam-core-fixture, spam-fault, spam-core-selftest, the C probe and the Rust probe; self-tests in `scripts/tests/`
+- **Implemented:** `scripts/elf-audit.py` (seven checks of ARCHITECTURE.md §4.1; check 7 and `--rust-sysroot` added by Stage 8 #1, D-065), wired into `make`; audits slophello, libc-test, libc-test-debug, libc-test-ubsan, libc-test-ubsan-debug, malloc-debug, malloc-debug-ubsan, ubsan-trap, slopinit, slopctl, sloplogd, sloplog, journal-test, slopbox, slopbox-guard-test, slopbox-ps-race-test, slopgfx, slopgfx-ubsan, slopgfx-test, slopgfx-test-ubsan, slopsh, slopsh-fault-test, slopuser, slopuser-test, getty, login, login-verify, login-tty-survivor, passwd, passwd-test, slopuser-auth-test, slopcrypto-test, slopcrypto-test-ubsan, logfwd-test, slopinit-test, slopinit-selftest, slopinit-test-service, slopnet, slopnet-parser-test, resolv-test, stage6-disk-test, test-journal-record, test-crash-writer, journal-fuzz, journal-fuzz-debug, journal-fuzz-ubsan, slopinit-ubsan, slopctl-ubsan, sloplogd-ubsan, slopbox-ubsan, slopuser-ubsan, slopuser-test-ubsan, login-ubsan, login-verify-ubsan, passwd-ubsan, passwd-test-ubsan, rust-test, spam, spam-unit, spam-fuzz, spam-codec, spam-package, spam-core-fixture, spam-fault, spam-core-selftest, the C probe and the Rust probe; self-tests in `scripts/tests/`
 - **Builds:** n/a
 - **Tests:** ok 2026-12-05 (51 audit runs plus parser unit tests, including the Rust cases (std linked dynamically and statically, runtime rlib placement, look-alike/symlink/fake-sysroot paths) and check 7 (foreign, unlisted and file-local helpers, two-line map entries, a probe without `memcpy` must not link); including the two Stage 6 test binaries; dynamic, static-CRT/libgcc, missing/unreadable/no-LOAD map, dotted/double-slash, unrecognised/malformed LOAD, relocation and hex-size cases rejected)
 - **Known problems:** linker scripts are outside the map check
@@ -198,7 +198,7 @@ Shared build, test, CI and image issues. Component issues are in the component's
     [the order](DECENTRALIZATION.md#the-order). `slopbox`, `slopsh`, `slopgfx`,
     `sloptls`, `sloplibc`, `slopnet` and `sloplogd` are changed only in their own repositories since
     2026-12-27, `spam`, `sloplog`, `slopinit` and `slopctl` since 2026-12-28. All of them are released
-    from there. Next is `stage6-journal-record`, which pins `sloplogd`'s header (D-272). `slopcrypto`'s repository can be written (D-263). After that come the SDK from a
+    from there. Next is `test-journal-record`, which pins `sloplogd`'s header (D-272). `slopcrypto`'s repository can be written (D-263). After that come the SDK from a
     pinned release and `slopcc`'s package without the library
     ([#523](https://github.com/Slopinux/slopinux/issues/523)). The twelve programs that need `slopcc` 0.1.2 (D-277) no longer wait for it. `slopcc` is changed only in its own
     repository, and `slopcc-build/slopcc.lock` pins its release here (D-278).

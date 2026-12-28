@@ -94,10 +94,10 @@ def publish(*names):
     trees = [scratch / "trees" / name for name in names]
     for tree in trees:
         base_packages.write(tree, tree.name, BIN, "1.0.0")
-        if tree.name == "stage6-crash-writer":
+        if tree.name == "test-crash-writer":
             # At another place, another program of the same name.
             (tree / "payload/libexec").mkdir()
-            shutil.copy(BIN / "slophello", tree / "payload/libexec/stage6-crash-writer")
+            shutil.copy(BIN / "slophello", tree / "payload/libexec/test-crash-writer")
     repository.publish(*trees)
     return repository
 
@@ -551,20 +551,20 @@ def host():
         lock.write_text(original)
 
     # A newer version changes nothing, until the lock is written again.
-    changed = scratch / "changed/stage6-crash-writer"
-    base_packages.write(changed, "stage6-crash-writer", BIN, "2.0.0")
-    shutil.copy(BIN / "slophello", changed / "payload/bin/stage6-crash-writer")
+    changed = scratch / "changed/test-crash-writer"
+    base_packages.write(changed, "test-crash-writer", BIN, "2.0.0")
+    shutil.copy(BIN / "slophello", changed / "payload/bin/test-crash-writer")
     locks.repository.publish(changed)
     locks.build("stage6")
     check(digest(image) == normal, "a newer package changed the image")
     locks.write("stage6")
     lines = set(lock.read_text().splitlines()) ^ set(original.splitlines())
     check(sorted(line.rsplit(" ", 1)[0] for line in lines)
-          == ["package stage6-crash-writer 1.0.0", "package stage6-crash-writer 2.0.0"],
+          == ["package test-crash-writer 1.0.0", "package test-crash-writer 2.0.0"],
           f"the new lock differs in {lines}")
     locks.build("stage6")
     check(digest(image) != normal, "the newly locked package is not in the image")
-    check_report(image.name, os.environ["IMAGE"], stage6_crash_writer="2.0.0")
+    check_report(image.name, os.environ["IMAGE"], test_crash_writer="2.0.0")
     lock.write_text(original)
     locks.build("stage6")
     check(digest(image) == normal, "the old lock no longer gives the old image")
@@ -575,8 +575,8 @@ def host():
     edited(line["slopsh"], "", "has no package slopsh")
     edited("slopsh 1.0.0", "slopsh 3.0.0", "offers no slopsh@3.0.0")
     edited(slopsh, "0" * 64, f"package slopsh: locked 1.0.0 {'0' * 64}, found 1.0.0 {slopsh}")
-    edited("stage6-crash-writer 1.0.0", "stage6-crash-writer 2.0.0",
-           "package stage6-crash-writer: locked 2.0.0")
+    edited("test-crash-writer 1.0.0", "test-crash-writer 2.0.0",
+           "package test-crash-writer: locked 2.0.0")
     # Every line has four fields.
     number = original.splitlines().index(line["slopsh"].strip()) + 1
     for wrong in ("package slopsh 1.0.0", "package slopsh  ", f"package slopsh  {slopsh}",
@@ -668,7 +668,7 @@ def host():
     # in no image, or not in this one, changes nothing.
     file = checkout / "packages/base.toml"
     content = file.read_text()
-    for old, new in (('"bin/stage6-crash-writer"', '"libexec/stage6-crash-writer"'),
+    for old, new in (('"bin/test-crash-writer"', '"libexec/test-crash-writer"'),
                      ('"bin/slopnet"', '"libexec/slopnet"'), ("0.1.0", "0.1.9")):
         check(old in content, f"packages/base.toml has no {old}")
         file.write_text(content.replace(old, new))
@@ -685,10 +685,10 @@ def host():
     check("libexec/slopnet" in error, error)
     check((scratch / "disk.lock").read_bytes() == before, "a refused lock was written")
     # A program with two places: which one is used would depend on their order.
-    one, two = '"bin/stage6-crash-writer"', '"libexec/stage6-crash-writer"'
+    one, two = '"bin/test-crash-writer"', '"libexec/test-crash-writer"'
     for both in (f"{one}, {two}", f"{two}, {one}"):
         file.write_text(content.replace(one, both))
-        refused("stage6", "packages/base.toml has more than one place for stage6-crash-writer")
+        refused("stage6", "packages/base.toml has more than one place for test-crash-writer")
     # A place outside the package: the file there can change without any change in the lock.
     elsewhere = scratch / "elsewhere/slopnet"
     elsewhere.parent.mkdir()
@@ -745,10 +745,10 @@ def host():
     manifest = changed / "package.toml"
     text = manifest.read_text()
     check("runtime = []" in text, "the template names dependencies")
-    manifest.write_text(text.replace("runtime = []", 'runtime = ["stage6-crash-writer"]'))
+    manifest.write_text(text.replace("runtime = []", 'runtime = ["test-crash-writer"]'))
     locks.repository.publish(changed)
     error = locks.write("disk", fails=True)
-    check("stage6-crash-writer: installed as a dependency" in error, error)
+    check("test-crash-writer: installed as a dependency" in error, error)
 
 
 # ---------------------------------------------------------------------------

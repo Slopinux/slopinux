@@ -5,8 +5,8 @@ The suite boots a scratch copy of the real root image several times. Each boot w
 for the login prompt and checks the kernel's mount lines (root mounted read-write; after
 an unclean end, the journal replay line and no "unchecked fs"/error line), logs in as
 root, checks that / is writable, verifies every earlier cycle's data with
-`stage6-crash-writer verify`, and checks that sloplogd accepts and returns a record.
-In the first boots it then starts `stage6-crash-writer write`, which appends records
+`test-crash-writer verify`, and checks that sloplogd accepts and returns a record.
+In the first boots it then starts `test-crash-writer write`, which appends records
 and fsyncs every 16, printing a "durable N" line only after the fsync; once a fixed
 number of those lines has been seen, plus a fixed extra delay, QEMU is killed with
 SIGKILL while the writer is still writing. The last boot also logs in as alice and
@@ -227,7 +227,7 @@ def probe_root(console, boot):
 
 def verify_cycle(console, label, tag, acked):
     """Run the verifier for one earlier cycle and check it against what was acked."""
-    console.type(b"/bin/stage6-crash-writer verify " + DATA_DIR + b" " + tag + b"\n")
+    console.type(b"/bin/test-crash-writer verify " + DATA_DIR + b" " + tag + b"\n")
     pattern = re.compile(rb"crash-writer: verify " + re.escape(tag) +
                          rb" records=(\d+) state=(\d+|none) tail=(\d+)\r\n")
     start = console.seen
@@ -330,7 +330,7 @@ def boot(accel, image, index, history, kill):
 
         lines, delay = kill
         tag = f"c{index + 1}".encode()
-        console.type(b"/bin/stage6-crash-writer write " + DATA_DIR + b" " + tag + b"\n")
+        console.type(b"/bin/test-crash-writer write " + DATA_DIR + b" " + tag + b"\n")
         started = check(f"{label}: the writer starts",
                         console.wait_for(b"crash-writer: " + tag + b" started", 30))
         durable = b"crash-writer: " + tag + b" durable "

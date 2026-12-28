@@ -5,7 +5,7 @@
 
 CHECK_TARGETS += stage10-test
 
-stage10-test: $(STAGE10_FIRSTBOOT_AUDIT) $(STAGE10_INSTALL_AUDIT) slopboot-pin-test
+stage10-test: $(SLOPSETUP_AUDIT) $(SLOPINSTALL_AUDIT) slopboot-pin-test
 	$(PYTHON) scripts/tests/stage10-layout.py
 	$(PYTHON) scripts/tests/live-mounts-test.py
 	$(PYTHON) scripts/tests/stage10-hang-test.py
@@ -28,10 +28,10 @@ else
 endif
 	$(MAKE) -C slopboot BUILD="$(abspath $(BUILD))/slopboot" check
 
-image: $(STAGE10_FIRSTBOOT_AUDIT) $(STAGE10_BASE)
+image: $(SLOPSETUP_AUDIT) $(STAGE10_BASE)
 	$(STAGE10_BUILD) image
 
-iso: image $(STAGE10_INSTALL_AUDIT)
+iso: image $(SLOPINSTALL_AUDIT)
 	$(STAGE10_BUILD) iso
 
 live-iso: $(STAGE10_BASE) slopgfx login-verify $(GPU_KMODS)/load-order

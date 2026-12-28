@@ -1,8 +1,8 @@
 # stage10 tests
 
 The programs of the first boot and of the installer have tests of their own:
-[stage10-firstboot](../stage10-firstboot/TESTING.md) and
-[stage10-install](../stage10-install/TESTING.md).
+[slopsetup](../slopsetup/TESTING.md) and
+[slopinstall](../slopinstall/TESTING.md).
 
 Shared rules, deadlines and quality gates: [TESTING.md](../TESTING.md). Statements that cite
 STATUS.md for a result from before 2026-12-22 mean [STATUS-ARCHIVE.md](../STATUS-ARCHIVE.md).
