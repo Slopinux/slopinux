@@ -87,7 +87,7 @@ the one place where the source is changed, also if there is already a copy elsew
 | `sloptls` | library (Rust) | its own repository; a copy in `sloptls/` | its own repository | nothing | `spam` | moved as source: 0.1.0 is [released](https://github.com/Slopinux/sloptls/releases/tag/v0.1.0), which `spam`'s repository pins. Its package follows together with the optional Rust package, because a compiled Rust library works only with the `rustc` that made it (D-266) |
 | `slopcc` | the compiler: `slopcc`, `slopas`, `slopld`, `sloparc`, `cc` and the library that they share (D-266) | its own repository | its own repository | nothing | recipes, users; `slopcc-build/` here, which pins its release (D-278) | moved: 0.1.2 is published in `dev`; no files here any more; `sloplibc`'s files in its package and the second package `slopcc-bootstrap` are transitional |
 | `sloplibc` | library, `start.o`, headers, Rust interface | its own repository; a copy in `sloplibc/` | its own repository | nothing | every program, SDK, `slopcc`'s package | moved (D-260): 0.1.0 is published in `dev`, and its source is [released](https://github.com/Slopinux/sloplibc/releases/tag/v0.1.0) for programs that pin it. `slopcc` compiles its package with the recipe (sloplibc-001 there; D-266, items 8 and 9). [D-261](DECISIONS.md) has the order in which `slopcc` starts to use its package ([#523](https://github.com/Slopinux/slopinux/issues/523)) |
-| `slopcrypto` | library, header, Rust interface | `slopcrypto/` | here | nothing | `sloptls`, `spam`, the account programs, SDK | prepared (D-263) |
+| `slopcrypto` | library, header, Rust interface | its own repository; a copy in `slopcrypto/` | its own repository | nothing | `sloptls`, `spam`, the account programs, SDK | moved (D-263) on 2026-12-28. Its first release there, 0.1.0, waits for the recipe of its package, which `slopcc` compiles (D-266, item 9; D-280) |
 | `slopnet` | program | its own repository; a copy in `slopnet/` | its own repository | nothing | images, SDK | moved: 0.1.1 is published in `dev` |
 | `slopinit` | program | its own repository; a copy in `slopinit/` | its own repository | nothing but two headers: its own `slopinit/include/slopinit.h`, which `slopctl` uses, and `sloplogd.h`, which its repository pins (D-272) | images, SDK | moved (D-274): 0.1.1 is published in `dev` |
 | `slopctl` | program | its own repository; a copy in `slopctl/` | its own repository | `slopinit`: `slopinit.h`, which its repository pins (D-272) | images, SDK | moved (D-274): 0.1.1 is published in `dev` |
@@ -115,8 +115,8 @@ gets its repository when it becomes a package.
    follow [the steps below](#moving-a-component). All seven have moved; `spam`, the last one, pins
    the first release of `sloptls`, 0.1.0.
 2. **`sloplibc`, then `slopcrypto`.** After that the SDK is made from their pinned releases, not
-   from files here. The work can be prepared side by side with item 1. `sloplibc` has moved,
-   `slopcrypto` is prepared, and neither needs a release of the other for a changed function of `slopcrypto` (D-263).
+   from files here. The work can be prepared side by side with item 1. Both
+   have moved, and neither needs a release of the other for a changed function of `slopcrypto` (D-263).
 3. **`slopnet`**, which shares no code. It has moved.
 4. **`sloplogd`, `sloplog`, `slopinit`, `slopctl`**, in this order: the program that listens before
    those that use its header. `sloplogd` and `slopinit` have a header each for their protocol
@@ -732,8 +732,8 @@ change before they are removed (step 9):
   `ld_diff.py` and `test_arc.py`. `ubsan-check.sh` refuses a UBSan program that links the plain `libslopcrypto.a`, by that
   name.
 - **`released_inputs.py`** compares `slopcrypto/` here with the SDK's commit (D-259). It does not yet
-  compare it with a release of `slopcrypto`, as it does for `sloplibc`: it would stop as long as
-  there is no such repository. Add that when the repository is there, before the first release.
+  compare it with a release of `slopcrypto`, as it does for `sloplibc`. The repository exists now: add that
+  before the first release.
 
 ## Rules
 

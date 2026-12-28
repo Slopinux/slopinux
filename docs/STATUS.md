@@ -48,7 +48,7 @@ Edit a row only when a component's state changes.
 | slopsh editor | SYSTEM-TESTED | [its own repository](https://github.com/Slopinux/slopsh/blob/main/docs/slopsh/STATUS.md) |
 | slopsh UBSan and lexer/parser suite | UNIT-TESTED | [its own repository](https://github.com/Slopinux/slopsh/blob/main/docs/slopsh/STATUS.md) |
 | SPAM | SYSTEM-TESTED | [its own repository](https://github.com/Slopinux/spam/blob/main/docs/spam/STATUS.md); [the live repository](spam/LIVE-REPO.md) is described here |
-| slopcrypto | UNIT-TESTED | [slopcrypto](slopcrypto/STATUS.md) |
+| slopcrypto | UNIT-TESTED | [its own repository](https://github.com/Slopinux/slopcrypto/blob/main/docs/slopcrypto/STATUS.md) |
 | sloptls | UNIT-TESTED | [its own repository](https://github.com/Slopinux/sloptls/blob/main/docs/sloptls/STATUS.md) |
 | slopnet | SYSTEM-TESTED | [its own repository](https://github.com/Slopinux/slopnet/blob/main/docs/slopnet/STATUS.md) |
 | slopcc | UNIT-TESTED | [its own repository](https://github.com/Slopinux/slopcc/blob/main/docs/slopcc/STATUS.md); 0.1.2 is pinned here ([tests](slopcc-build/TESTING.md)) |
@@ -198,7 +198,8 @@ Shared build, test, CI and image issues. Component issues are in the component's
     [the order](DECENTRALIZATION.md#the-order). `slopbox`, `slopsh`, `slopgfx`,
     `sloptls`, `sloplibc`, `slopnet` and `sloplogd` are changed only in their own repositories since
     2026-12-27, `spam`, `sloplog`, `slopinit` and `slopctl` since 2026-12-28. All of them are released
-    from there. Next is `test-journal-record`, which pins `sloplogd`'s header (D-272). `slopcrypto`'s repository can be written (D-263). After that come the SDK from a
+    from there. Next is `test-journal-record`, which pins `sloplogd`'s header (D-272). `slopcrypto` has moved too (D-263); its first
+    release needs a recipe, for which SDK 4 has the rules (D-280). After that come the SDK from a
     pinned release and `slopcc`'s package without the library
     ([#523](https://github.com/Slopinux/slopinux/issues/523)). The twelve programs that need `slopcc` 0.1.2 (D-277) no longer wait for it. `slopcc` is changed only in its own
     repository, and `slopcc-build/slopcc.lock` pins its release here (D-278).
