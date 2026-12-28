@@ -11,7 +11,7 @@ ways and exits 1, one that is killed, one that hangs, a test image without a scr
 that prints the expected text in a longer line. A program slopinit must run as /init: with this
 build's slopinit a boot test passes, with slophello in its place it fails.
 
-Environment: that of sdk-test.py, and KERNEL and optionally TIMEOUT and QEMU_ACCEL.
+Environment: that of sdk-test.py, and KERNEL and optionally MODULES_ROOT, TIMEOUT and QEMU_ACCEL.
 """
 from concurrent.futures import ThreadPoolExecutor
 import importlib.util
@@ -91,7 +91,7 @@ BOOTS = [
 
 
 def make(repository, *args):
-    settings = [f"{n}={os.environ[n]}" for n in ("KERNEL", "TIMEOUT", "QEMU_ACCEL")
+    settings = [f"{n}={os.environ[n]}" for n in ("KERNEL", "MODULES_ROOT", "TIMEOUT", "QEMU_ACCEL")
                 if os.environ.get(n)]
     # A component in C, the SDK's spam included, may not need Rust.
     rust = any(path.suffix == ".rs" for part in ("src", "rust")

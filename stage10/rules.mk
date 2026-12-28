@@ -1,7 +1,8 @@
 # Rules of stage10, read by the top Makefile after every vars.mk.
 
 .PHONY: image iso stage10-test slopboot slopboot-pin-test live-iso run-test-live \
-    run-test-stage10 run-tests-media image-locks locked-images run-test-locked-media
+    run-test-stage10 run-tests-media image-locks locked-images run-test-locked-media \
+    run-test-medium
 
 CHECK_TARGETS += stage10-test
 
@@ -61,6 +62,16 @@ locked-images: $(BUILD)/.audit-spam slopboot $(GPU_KMODS)/load-order
 run-test-locked-media: iso live-iso
 	@BUILD="$(BUILD)" MAKE="$(MAKE_COMMAND)" KERNEL="$(KERNEL)" \
 	    $(PYTHON) scripts/tests/locked-image-test.py "$(OVMF)"
+
+# The installer from packages (D-284). MEDIUM_PROGRAMS is a directory with spam, slopdisk and
+# slopinstall from their own repositories. When they are released, a pin takes its place, and this
+# joins run-tests-media.
+run-test-medium: slopboot packages
+	@test -n "$(MEDIUM_PROGRAMS)" || { \
+	    echo "$@: set MEDIUM_PROGRAMS to a directory with spam, slopdisk and slopinstall" >&2; \
+	    exit 1; }
+	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" PROGRAMS="$(MEDIUM_PROGRAMS)" \
+	    $(PYTHON) -B scripts/tests/medium-test.py "$(OVMF)"
 
 # Every suite that boots a medium through UEFI: one CI job (D-244). They are not in
 # run-tests, which must not need SlopBoot and the media tools.

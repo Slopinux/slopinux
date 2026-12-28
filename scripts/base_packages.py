@@ -3,7 +3,8 @@
 
 base_packages.py BIN OUT
   OUT/NAME/     package.toml and payload/, for `spam package`: one for each package of
-                packages/base.toml that is not test-only, with its programs from BIN
+                packages/base.toml that is not test-only, with its programs from BIN. slopbase
+                has no programs and no payload/: a `spam` with spam-004 is needed to sign it
   OUT/SHA256SUMS
   OUT is below the repository's build/ and is replaced. The output depends only on the
   definitions and the programs. Nothing is signed and no key is read.
@@ -31,18 +32,22 @@ def load():
     return packages
 
 
-PACKAGES = load()
+EVERY = load()
+# Those that are written from the programs of this tree.
+PACKAGES = {name: package for name, package in EVERY.items() if "repository" not in package}
 
 
-def manifest(name, version, description):
+def manifest(name, version, description, runtime=()):
     return release.fill(ROOT / "packages/package.toml.in",
-                        {"NAME": name, "VERSION": version, "DESCRIPTION": description})
+                        {"NAME": name, "VERSION": version, "DESCRIPTION": description,
+                         "RUNTIME": ", ".join(f'"{package}"' for package in runtime)})
 
 
 def write(tree, name, binaries, version=None):
     """The tree of a package, by default in the version of its definition."""
     package = PACKAGES[name]
-    release.write_tree(tree, manifest(name, version or package["version"], package["description"]),
+    release.write_tree(tree, manifest(name, version or package["version"], package["description"],
+                                      package.get("runtime", ())),
                        {place: release.contents(binaries / Path(place).name)
                         for place in package["programs"]}, {})
 

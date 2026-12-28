@@ -313,16 +313,19 @@ are exported to another window. No network transport.
 
 ## 3. Kernel
 
-*Decided in Stage 0 (D-010):* development boots use the build host's installed Arch
-`linux-zen` kernel, loaded by QEMU with `-kernel -initrd`. It was verified to boot a cpio
-initramfs to `/init` with a serial console and without modules. The build takes the
-path from `KERNEL`. Its default is `/boot/vmlinuz-linux-zen`, the stable name that
-survives package upgrades (Stage 2 #7). Because the file behind that name changes, every
-QEMU report records the booted version, read from the bzImage header by
-`scripts/kernel-version.py`. A missing or unset kernel fails with a message naming
-`KERNEL=`. The images are to get Linux 7.4 from kernel.org instead (D-257). Its
-configuration and build scripts are in [Slopinux/kernel](https://github.com/Slopinux/kernel);
-the kernel's source is never committed.
+The images have Linux 7.4 from kernel.org, without a patch and with every driver built in (D-257).
+Its configuration and build scripts are in [Slopinux/kernel](https://github.com/Slopinux/kernel);
+the kernel's source is never committed. `scripts/kernel.lock` pins a release from there, and
+`scripts/kernel-pin.py` fetches it and checks it before the first rule that uses it (D-283).
+QEMU loads the same file with `-kernel -initrd` for the test images.
+
+`KERNEL=FILE` takes another kernel. `scripts/kernel-module.py` then looks for its drivers in
+`/usr/lib/modules`, or in `MODULES_ROOT`. Every QEMU report records the booted version, read from
+the bzImage header by `scripts/kernel-version.py`. A missing or unset kernel fails with a message
+naming `KERNEL=`.
+
+A component's repository still boots the kernel of the build host by default,
+`/boot/vmlinuz-linux-zen` (D-010), because `toolchain.mk` in the SDK says so.
 
 ## 4. Toolchain
 
@@ -798,7 +801,9 @@ lines describe the arguments. Real releases are signed by an owner
 
 `packages/base.toml` defines the packages of the programs in the images: version,
 description and programs (D-245). A program added to an image needs a place there, or `make
-check` fails. `scripts/base_packages.py` writes the packages. `packages/released.txt` says which
+check` fails. `slopbase` there has no programs: it depends on every package of an installed disk (D-284),
+and signing it needs a `spam` with
+[spam-004](https://github.com/Slopinux/spam/blob/main/docs/spam/DECISIONS.md). `scripts/base_packages.py` writes the packages. `packages/released.txt` says which
 commit each published archive was made from, and `scripts/released_inputs.py` checks with it
 which SDK and libraries the packages of an image contain (D-259). For a package made here that is
 the commit of its tag `NAME-vX.Y.Z` (D-267).
@@ -931,7 +936,8 @@ network drivers are requested (D-100).
   and Live (D-247). The installer's root has only the installer and the disk image. What an
   image has that another has not (`/init`, programs, units, accounts, extra files, modes) is
   in `STAGE6`, `DISK` and `LIVE` at the top of that part of the file; the slopbox links,
-  directories and common modes are there once. A new program or unit has to be added there.
+  directories and common modes are there once. `INSTALLED` and `MEDIUM` are for the installer from
+  packages ([stage10](stage10/README.md), D-284): there the programs of the disk are links into the SPAM profile. A new program or unit has to be added there.
 - `scripts/locked_image.py` builds the same images for a release, from the packages, kernel,
   loader and tools that a lock file names, and stops at any difference (D-250).
   `scripts/locked_set.py` runs it for all media and replaces the old files as one set. All other

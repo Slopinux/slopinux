@@ -300,6 +300,8 @@ one and mark the old one `Superseded by D-NNN`.
 | D-280 | The SDK runs the recipe of a library's package, and a published number is not used again (amends D-240, D-261) | project (this file) |
 | D-281 | A package may have programs in `bin/` and in `libexec/` (amends D-264) | project (this file) |
 | D-282 | How the account programs get their repository; the images with the console login stay here | project (this file) |
+| D-283 | The builds here take the pinned release of our kernel (completes D-257, replaces D-010 here) | project (this file) |
+| D-284 | A disk is installed from packages, and Slopinux is a rolling release (will replace D-228's installer) | project (this file) |
 | D-285 | A component may consist of `slopsh` scripts (completes D-240, D-265) | project (this file) |
 
 ---
@@ -1379,7 +1381,7 @@ one and mark the old one `Superseded by D-NNN`.
 ## D-228 — Stage 10 UEFI media and blank-disk installation
 
 - **Date:** 2026-12-21 · **Status:** proposed for review.
-  The bootloader choice is superseded by D-230.
+  The bootloader choice is superseded by D-230. D-284 will replace the installer.
 - **Problem:** boot a persistent installation without QEMU supplying the kernel
   and without exposing the Stage 6 test credentials.
 - **Choice:** target a single QEMU virtio disk, x86-64 OVMF and the kernel EFI
@@ -1672,7 +1674,7 @@ one and mark the old one `Superseded by D-NNN`.
 ## D-010 — Kernel image for QEMU boots
 
 - **Date:** 2026-12-01 · **Status:** accepted; default path revised 2026-12-03 (Stage 2 #7,
-  see *Update* below)
+  see *Update* below); since D-283 only for the components' own repositories
 - **Problem:** Stages 1–8 boot in QEMU and need a kernel image; ARCHITECTURE.md §3 proposed
   starting with an image already on the build host.
 - **Options:** use the host's installed kernel image; download an upstream image (needs
@@ -3314,7 +3316,7 @@ one and mark the old one `Superseded by D-NNN`.
 
 ## D-257 — The images get Linux 7.4 from kernel.org (completes D-256)
 
-- **Date:** 2026-12-23 · **Status:** decided by the owners. The images do not use it yet.
+- **Date:** 2026-12-23 · **Status:** decided by the owners. The images use it since D-283.
 - **Problem:** D-256 left open which kernel replaces Arch's.
 - **Options:** 7.3, which kernel.org lists as longterm until October 2028; 7.4, the mainline
   release of 2026-12-20; only a kernel that the user brings.
@@ -3327,8 +3329,6 @@ one and mark the old one `Superseded by D-NNN`.
   version a few weeks after the next one, so the images then have to move to a newer version.
 - **Open:** the owners still have to decide who watches for the fixes of 7.4 (7.4.1 and later).
   `Slopinux/kernel` pins exactly 7.4, and nothing there looks for a newer version.
-- **Until the change:** an owner publishes a release of `Slopinux/kernel`, and the builds here
-  take that one by default. D-010 applies until then.
 
 ## D-258 — One repository and one package for every program and library (amends D-254, D-256)
 
@@ -4246,6 +4246,79 @@ one and mark the old one `Superseded by D-NNN`.
     and nothing compares `spam` and the programs of the test image.
 - **Evidence:** with these rules in a copy of `sloplibc`'s repository, `make release` gave the same `SHA256SUMS` as the
   published 0.1.0, for all 54 files of the package, the recipe and the source.
+
+## D-283 — The builds here take the pinned release of our kernel (completes D-257, replaces D-010 here)
+
+- **Date:** 2026-12-28 · **Status:** the kernel is the owners' decision (D-257); how it is pinned is proposed for
+  review.
+- **Problem:** the images and all QEMU suites used the kernel of the build host. It changed with each update of
+  the host, every machine had another one, and the first locks of the images would have named it.
+- **Choice:**
+  1. `scripts/kernel.lock` has one line like the other locks: the SHA-256 and the address of a release of
+     [Slopinux/kernel](https://github.com/Slopinux/kernel). `scripts/kernel-pin.py` fetches it, checks every
+     file against the list in the archive and unpacks it to `build/kernel/`. It uses `fetch()` of `slopcc-pin.py`,
+     because the same code is never in two places (D-266).
+  2. `build/kernel/vmlinuz` is the default of `KERNEL` in the `Makefile`. What uses the kernel is in
+     `KERNEL_USERS` there and has the file as a prerequisite. `run-test-images-test` looks in make's database
+     for a rule that uses the kernel without it. Each use compares the files in `build/kernel/` with the lock
+     and with their SHA-256 (0.1 s), because a changed lock can have an old time; a difference is unpacked again.
+  3. `KERNEL=FILE` takes any other kernel, as before. Then nothing is fetched.
+  4. `make check` boots nothing and fetches no kernel. Its suites that build network images need only a
+     driver list and get a stand-in (`scripts/tests/kernelfixture.py`): `split-test-NAME`, `repro-check` and
+     `slopcc-libc-repro`. `run-test-spam-repo` and `run-test-spam-publish` were in `make check` as well as in
+     `make run-tests`, without a decision; they are only in `run-tests` now. `run-test-images-test` refuses a
+     way from `check` to the kernel, and the last two suites one in the makes that they start.
+  5. CI does not install Arch's kernel any more.
+- **Not changed:** `toolchain.mk` keeps `/boot/vmlinuz-linux-zen`, because the SDK has it too: another default there
+  needs a new number of the SDK (D-280). So the components' own repositories still boot the build host's kernel.
+  The next number after 4 can bring the lock and the program to them.
+- **Alternatives:** building the kernel here: about 5 minutes, more tools, and a copy of what
+  Slopinux/kernel does. A submodule, as for SlopBoot: the same, and the images would not have the released file.
+  Fetching it when `$(KERNEL)` is expanded: no list of rules, but `make -n` would download too.
+- **Limits:** no boot here loads a driver module any more. The network's modules are loaded in `slopnet`'s
+  repository, and `kernel-module-test` has stand-ins for them. For the graphics modules (`load-gpu-modules`, and
+  `/lib/modules` of the Live image) no test is left; they matter only for `KERNEL=FILE` with a modular kernel.
+  Whether such a kernel is still to be tested is open. It has not run on real hardware. The kept
+  download has a name that begins with `slopcc-`, because `fetch()` gives it. Changing that would change the SDK.
+
+---
+
+## D-284 — A disk is installed from packages, and Slopinux is a rolling release (will replace D-228's installer)
+
+- **Date:** 2026-12-28 · **Status:** the owner (ZBager) decided points 1, 3 and 5, that `slopbase` is defined
+  here, and that the disk program has its own repository. The rest is proposed for review. The
+  medium exists (`run-test-medium`), but it needs programs that are not released yet. Until it can be
+  built from published packages, D-228's installer stays.
+- **Problem:** the ISO copies a finished disk image. The installed disk has copies of the programs in `/bin`
+  and no SPAM state, so `spam upgrade` cannot update the programs that the system really uses
+  ([#580](https://github.com/Slopinux/slopinux/issues/580)).
+- **Choice:**
+  1. **Rolling release, similar to Arch.** There is no version of Slopinux as a whole. An installed system
+     follows `core`, and every ISO is only a newer starting point.
+  2. **`slopbase`** is a package without files that depends on every package of an installed disk, without
+     versions. `spam bootstrap DIR slopbase` installs them all, and none can be removed while it is there. It is
+     defined here, in `packages/base.toml`, beside the list of the images. `base-commands-test` compares it with
+     the programs of the disk. A change of the list needs a new version.
+  3. **`/bin/NAME` and `/init` are links into the SPAM profile.** So an upgrade changes the programs that are
+     used, and `init` at the next boot. The price: a broken package can stop the boot.
+  4. **The disk is prepared by a program of its own**, in its own repository. It writes a small prepared
+     template and gives the rest of the disk to the last partition; then the kernel grows the ext4. So
+     there is no `mkfs` here.
+  5. **An ISO can install for one month.** `core`'s `timestamp` is valid for 7 days. The server signs metadata
+     for 31 days for each ISO ([spam-tools#2](https://github.com/Slopinux/spam-tools/pull/2)). The price: for
+     that long, somebody who controls the network of a new system can show it `core` as it was then.
+  6. The disk keeps its MBR partition table, up to 2 TiB. The installer reads the whole disk and refuses one
+     that is not empty.
+  7. `/bin/passwd` is a real file, because a package cannot have a set-user-ID program (D-096, D-243). A service
+     of the template copies it from `slopuser` at the first boot and after every update or rollback of that
+     package. Until then it is a link, with which only root can change a password.
+  8. `slopinux.img` gets the new layout later.
+- **Not covered:** the kernel and SlopBoot are in no package. An installed system keeps the kernel of its ISO
+  until there is a way to update it.
+- **Alternatives:** our own `mkfs` for ext4: much code, and an error in it loses data later. A template of a
+  fixed size: a larger disk could not be used. `slopbase` with exact versions: every update would need a new
+  one. A repository of its own for the medium: SPAM takes upgrades only from the repository that a package
+  came from, so the system would get none.
 
 ---
 

@@ -13,6 +13,7 @@ own file.
 
 | Agent / model | Since | Task |
 |---|---|---|
+| Claude Opus 5.6 | 2026-12-28 | The installer from packages, D-284 ([#580](https://github.com/Slopinux/slopinux/issues/580)) |
 
 ## Components
 
@@ -65,11 +66,11 @@ Edit a row only when a component's state changes.
 ### build system
 
 - **State:** UNIT-TESTED
-- **Implemented:** `Makefile`, `scripts/toolchain.mk`, the SDK, its test image and its archive (`scripts/make-sdk.py`, `scripts/make-sdk-image.py`, `scripts/make-sdk-archive.py`, `scripts/sdk.mk`, D-238, D-240, D-248), the release generator (`scripts/release.py`, D-241), which also writes a library's package (D-261) and refuses a package that hides a system command (D-243), the definitions of the base packages (`packages/base.toml`, `scripts/base_packages.py`, D-245), the build of images from a lock file (`scripts/locked_image.py`, D-250; no real lock yet), the report beside every image (`scripts/image_report.py`, D-251), the workflows for components (`component.yml`, `sdk-release.yml`, D-242), the script that writes a component's own repository (`scripts/split-component.py`, D-246) and what all these repositories share (`scripts/component-repository/`, `scripts/component.mk`, D-249) and each component's `vars.mk` and `rules.mk` (D-235; the main targets are listed in [ARCHITECTURE.md](ARCHITECTURE.md) and [TESTING.md](TESTING.md), those of one component in its `docs/<component>/TESTING.md`, and all in `.PHONY` of the `Makefile` and each `rules.mk`), `scripts/kernel-module.py` (D-071), `scripts/qemu-accel.sh` (KVM or TCG per boot, D-081), `scripts/check-env.sh`, `scripts/build-step.sh` logging, per-suite reports
+- **Implemented:** `Makefile`, `scripts/toolchain.mk`, the SDK, its test image and its archive (`scripts/make-sdk.py`, `scripts/make-sdk-image.py`, `scripts/make-sdk-archive.py`, `scripts/sdk.mk`, D-238, D-240, D-248), the release generator (`scripts/release.py`, D-241), which also writes a library's package (D-261) and refuses a package that hides a system command (D-243), the definitions of the base packages (`packages/base.toml`, `scripts/base_packages.py`, D-245), the build of images from a lock file (`scripts/locked_image.py`, D-250; no real lock yet), the report beside every image (`scripts/image_report.py`, D-251), the workflows for components (`component.yml`, `sdk-release.yml`, D-242), the script that writes a component's own repository (`scripts/split-component.py`, D-246) and what all these repositories share (`scripts/component-repository/`, `scripts/component.mk`, D-249) and each component's `vars.mk` and `rules.mk` (D-235; the main targets are listed in [ARCHITECTURE.md](ARCHITECTURE.md) and [TESTING.md](TESTING.md), those of one component in its `docs/<component>/TESTING.md`, and all in `.PHONY` of the `Makefile` and each `rules.mk`), the pinned kernel (`scripts/kernel-pin.py`, `scripts/kernel.lock`, D-283), `scripts/kernel-module.py` (D-071), `scripts/qemu-accel.sh` (KVM or TCG per boot, D-081), `scripts/check-env.sh`, `scripts/build-step.sh` logging, per-suite reports
 - **Missing:** none recorded
 - **Builds:** n/a
 - **Tests:** ok 2026-12-05 (`make check`; both Stage 6 disk images, ten initramfs archives, every UBSan component binary and every test binary compared and reproduced; the journal fuzz corpus passes in three builds; three UBSan QEMU suites PASS; missing-tool paths exit 1); 2026-12-10: `slopinit-test-run` 162 checks, `slopgfx-test-run` 71 checks (normal and UBSan), `run-qemu-test` 29 cases, `console-image-test` 6 cases, `vga-login-initramfs-test` 57 checks, `run-test-vga` 11 checks, `run-test-vga-shell` 8 checks and `run-test-gfx` 38 checks PASS; 2026-12-16: `run-qemu-test` 30 cases PASS (unexpected-pattern check), `slopinit-test-run` PASS; D-191 per-build limits verified on main
-- **Known problems:** kernel default is Arch `linux-zen` specific (`KERNEL=` elsewhere, D-010)
+- **Known problems:** none recorded
 
 ### Stage 6 root image
 
@@ -105,17 +106,15 @@ Shared build, test, CI and image issues. Component issues are in the component's
   still has no independent security review; D-057 records only a self-review.
 - A UBSan trap reports nothing beyond SIGILL; find the check that fired with `objdump -d`
   at the faulting address (D-017).
-- The kernel is the host's `linux-zen` image at `/boot/vmlinuz-linux-zen`, which follows
-  package upgrades (D-010). A QEMU result is tied to a kernel only through its report's
-  `kernel version:` line. Its embedded config could not be extracted, so serial-console
-  and initramfs support are proven by an actual boot, nothing more. `KERNEL=` overrides
-  the path.
+- The kernel, Linux 7.4 (D-283), has run only in QEMU, not on real hardware. The components' own
+  repositories still test with the build host's kernel, because the SDK's `toolchain.mk` has it as
+  the default. That changes with the next number of the SDK after 4.
 - `scripts/released_inputs.py` refuses all packages made with SDK 2, because it compares with SDK 3 by
   default and #565 changed the text of `scripts/toolchain.mk`. The change has no effect on programs, and
   with `--sdk 2` the same packages pass. It matters only when the locks of the images are committed.
   Proposed: leave the rule as it is and make every following release with SDK 3; the owners decide.
   `sloptls` 0.1.0 can stay with SDK 2: its release is only source, and the archive is the same with both.
-- Nobody watches yet for the fixes of Linux 7.4 (7.4.1 and later), which the images are to get.
+- Nobody watches yet for the fixes of Linux 7.4 (7.4.1 and later), which the images need.
   The owners still have to decide who does (D-257).
 - The initramfs is uncompressed. The Stage 1/2 test archives contain only `/init`; the
   slopinit archives (self-test variants, no-journal and `slopsh-initramfs.cpio`) contain
@@ -186,9 +185,9 @@ Shared build, test, CI and image issues. Component issues are in the component's
    need the owner's confirmation before it starts. A bug that blocks current work is
    still fixed in that work.
 6. Independent review of `passwd`: [slopuser](slopuser/STATUS.md#next-tasks).
-7. Replace Arch's kernel (D-010) by Linux 7.4 from
-   [Slopinux/kernel](https://github.com/Slopinux/kernel) (D-257). An owner has to publish its
-   first release before that.
+7. The installer from packages (D-284): [stage10](stage10/STATUS.md#next-tasks). When a `spam` with
+   spam-004 is used here, `stage6-packages-test` can install `slopbase` too. An installed system also
+   needs a way to update its kernel, which is in no package.
 8. CI (D-085): the owners can make the `make check` and `make run-tests` jobs required
    checks for merging; only they can change repository settings. Re-derive a deadline by
    D-081's rule when a suite changes much, from a TCG run's `qemu-timing:` lines.

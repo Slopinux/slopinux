@@ -81,7 +81,8 @@ if [ "$mode" = probe ]; then
         exit 2
     fi
 else
-    if [ ! -d "$source_path" ] || [ ! -f "$source_path/init" ]; then
+    # A link leads to a place in the image, never to one of this computer.
+    if [ ! -d "$source_path" ] || { [ ! -L "$source_path/init" ] && [ ! -f "$source_path/init" ]; }; then
         echo "make-disk-image: tree needs an /init: $source_path" >&2
         exit 2
     fi
@@ -107,8 +108,11 @@ if [ "$mode" = probe ]; then
     chmod 1777 "$rootfs/persist"
 else
     cp -a "$source_path"/. "$rootfs"/
-    chmod 0755 "$rootfs" "$rootfs/init"
-    if [ -e "$rootfs/bin/passwd" ]; then
+    chmod 0755 "$rootfs"
+    if [ ! -L "$rootfs/init" ]; then
+        chmod 0755 "$rootfs/init"
+    fi
+    if [ -f "$rootfs/bin/passwd" ] && [ ! -L "$rootfs/bin/passwd" ]; then
         chmod 4755 "$rootfs/bin/passwd"
     fi
     if [ -e "$rootfs/etc/shadow" ]; then
@@ -148,7 +152,7 @@ E2FSPROGS_FAKE_TIME="${SOURCE_DATE_EPOCH}" fakeroot sh -c '
     if [ -d "$rootfs/home/locked" ]; then
         chown -R 1001:1001 "$rootfs/home/locked"
     fi
-    if [ -e "$rootfs/bin/passwd" ]; then
+    if [ -f "$rootfs/bin/passwd" ] && [ ! -L "$rootfs/bin/passwd" ]; then
         chmod 4755 "$rootfs/bin/passwd"
     fi
     # shellcheck disable=SC2086
