@@ -27,7 +27,7 @@ ROOTFS  := $(BUILD)/rootfs
 # The default goal is all, whichever rule is read first.
 .DEFAULT_GOAL := all
 
-COMPONENTS := sloplibc slopcrypto slopauth slopuser slophello slopinit \
+COMPONENTS := sloplibc slopcrypto slopauth slopuser login-images slophello slopinit \
               slopinit-selftest slopctl sloplogd sloplog slopbox slopgfx slopnet slopsh sloptls spam slopcc-build \
               test-crash-writer test-journal-record slopsetup slopinstall stage10 \
               rust-port
@@ -143,9 +143,7 @@ include $(COMPONENTS:%=%/vars.mk)
 # on the host.
 UBSAN_COMPONENT_AUDITS := $(SLOPINIT_UBSAN_AUDIT) $(SLOPCTL_UBSAN_AUDIT) \
                           $(SLOPLOGD_UBSAN_AUDIT) $(SLOPBOX_UBSAN_AUDIT) \
-                          $(SLOPUSER_UBSAN_AUDIT) $(SLOPUSER_TEST_UBSAN_AUDIT) \
-                          $(LOGIN_UBSAN_AUDIT) $(LOGIN_VERIFY_UBSAN_AUDIT) $(PASSWD_UBSAN_AUDIT) \
-                          $(PASSWD_TEST_UBSAN_AUDIT) $(SLOPGFX_UBSAN_AUDIT) \
+                          $(SLOPUSER_UBSAN_AUDITS) $(SLOPGFX_UBSAN_AUDIT) \
                           $(SLOPGFX_TEST_UBSAN_AUDIT)
 
 .PHONY: all check check-env toolchain-check analyze analyze-test mkcpio-test \
@@ -223,10 +221,11 @@ clippy: $(CLIPPY_TARGETS)
 # on the host). The probes in ubsan-trap-test.sh check every *-ubsan binary for traps and
 # for a UBSan library in its linker map.
 
-$(UBSAN_COMPONENT_AUDITS): $(BUILD)/.audit-%-ubsan: $(BIN)/%-ubsan scripts/elf-audit.py
+# slopuser/rules.mk has the rule for its own, which must also have no test hook (D-083).
+$(filter-out $(SLOPUSER_UBSAN_AUDITS),$(UBSAN_COMPONENT_AUDITS)): \
+    $(BUILD)/.audit-%-ubsan: $(BIN)/%-ubsan scripts/elf-audit.py
 	@$(BUILD_STEP) $(LOGS)/audit-$*-ubsan.log \
 	    $(PYTHON) scripts/elf-audit.py --map $<.map $<
-	$(no_test_hooks)
 	@touch $@
 	@echo "$*-ubsan: audited"
 

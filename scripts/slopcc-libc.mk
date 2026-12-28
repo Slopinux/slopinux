@@ -101,7 +101,7 @@ $(O)/passwd-test/%.o: slopuser/%.c
 $(O)/tests/slopuser/%.o: tests/slopuser/%.c
 	$(call COMPILE,-S,-Islopuser -Islopauth/include -Islopauth/src)
 
-$(O)/tests/login/%.o: tests/login/%.c
+$(O)/tests/login-images/%.o: tests/login-images/%.c
 	$(call COMPILE,-S,)
 
 $(O)/slophello/%.o: slophello/%.c

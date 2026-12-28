@@ -133,7 +133,7 @@ STATUS.md for a result from before 2026-12-22 mean [STATUS-ARCHIVE.md](../STATUS
   `build/reports/login-initramfs-*.txt` (#5b, issue #140).
 - `make run-test-login-termios` (part of `run-tests`) — boots
   `build/login-survivor-initramfs.cpio`, the console-login image plus the test-only
-  helper `tests/login/tty-survivor.c`, through `make run-login-survivor`
+  helper `tests/login-images/tty-survivor.c`, through `make run-login-survivor`
   (`scripts/tests/login-termios-test.py`). It checks that each session's terminal
   state is reset by the next getty: Ctrl-C at `Password:` (ECHO), `no-icrnl`,
   `verase-a`, `iuclc` with an upper-case password, suspended output (`tcooff` and Ctrl-S),
