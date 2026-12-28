@@ -100,7 +100,7 @@ $(OBJ)/passwd-test/%.o: slopuser/%.c
 	@mkdir -p $(dir $@)
 	@$(BUILD_STEP) $(LOGS)/compile-passwd-test-$(notdir $@).log \
 	    $(CC) $(CFLAGS) -DSLOPPASSWD_TEST=1 -Islopuser -Islopauth/include -Islopauth/src \
-	    -I$(SLOPCRYPTO_INCLUDE) -Isloplogd/include -I$(SLOPLIBC_PRIVATE) -c -o $@ $<
+	    -I$(SLOPCRYPTO_INCLUDE) -Isloplogd/include -I$(SLOPUSER_USERDB_INCLUDE) -c -o $@ $<
 
 $(PASSWD_TEST): $(PASSWD_TEST_OBJS) $(SLOPCRYPTO_LIB) $(SLOPLIBC_START) $(SLOPLIBC_LIB)
 	@mkdir -p $(dir $@)
@@ -180,7 +180,7 @@ $(OBJ)/ubsan/passwd-test/%.o: slopuser/%.c
 	@$(BUILD_STEP) $(LOGS)/compile-ubsan-passwd-test-$(notdir $@).log \
 	    $(CC) $(CFLAGS) $(UBSAN_FLAGS) -DSLOPPASSWD_TEST=1 -Islopuser -Islopauth/include \
 	    -Islopauth/src \
-	    -I$(SLOPCRYPTO_INCLUDE) -Isloplogd/include -I$(SLOPLIBC_PRIVATE) -c -o $@ $<
+	    -I$(SLOPCRYPTO_INCLUDE) -Isloplogd/include -I$(SLOPUSER_USERDB_INCLUDE) -c -o $@ $<
 
 $(SLOPUSER_UBSAN): $(SLOPUSER_UBSAN_OBJS) $(SLOPAUTH_UBSAN_LIB) $(SLOPCRYPTO_UBSAN_LIB) \
                    $(SLOPLIBC_UBSAN_START) $(SLOPLIBC_UBSAN_LIB)

@@ -6,9 +6,10 @@ without a split test, which builds, beside them, and none is there twice. From
 .github/workflows/ci.yml: `make check` has a job as the ordinary user and one as root. `make
 run-tests-media` runs every suite that boots a medium through UEFI and has a job as the
 ordinary user, which requires KVM. The Makefiles may not use a variable before it is defined:
-a target added to a list that way is nothing, and is silently never made (#495). A recipe names
-$(MAKE) only to call it: make also runs such a line under `make -n`, so a test that only gets
-make's name takes $(MAKE_COMMAND) (#537). The test then breaks each rule itself and must notice it.
+a target added to a list that way is nothing, and is silently never made (#495). No variable may
+be set in two of them, because the later file changes the rules of the other one without a word. A
+recipe names $(MAKE) only to call it: make also runs such a line under `make -n`, so a test that only
+gets make's name takes $(MAKE_COMMAND) (#537). The test then breaks each rule itself and must notice it.
 
 Usage: check-parts-test.py MAKE
 """
@@ -52,6 +53,24 @@ def database(make, *options):
     for name, prereqs in re.findall(r"^([^\s#:=]+):(?![:=])([^=\n]*)$", text, re.M):
         rules.setdefault(name, []).extend(prereqs.split("|")[0].split())
     return rules, undefined
+
+
+def read_together():
+    """{name: text} of the files that one make here reads. scripts/sdk.mk and scripts/component.mk
+    are for the components' own repositories."""
+    names = ["Makefile", "scripts/toolchain.mk", *(str(path.relative_to(ROOT)) for path in
+             sorted((*ROOT.glob("*/vars.mk"), *ROOT.glob("*/rules.mk"), *ROOT.glob("*/library.mk"))))]
+    return {name: (ROOT / name).read_text() for name in names}
+
+
+def set_twice(files):
+    """The variables that two files set. `?=` only fills a gap, and `+=` adds."""
+    places = {}
+    for name, text in files.items():
+        for variable in re.findall(r"^(?:export |override )?([\w.-]+)[ \t]*:{0,3}=", text, re.M):
+            places.setdefault(variable, set()).add(name)
+    return [f"{variable} is set in {' and in '.join(sorted(where))}"
+            for variable, where in sorted(places.items()) if len(where) > 1]
 
 
 def last(prereqs):
@@ -134,7 +153,11 @@ def main():
                  ROOT / "scripts/component-repository/Makefile"]
     named = [problem for path in makefiles
              for problem in names_make(path.relative_to(ROOT), path.read_text())]
-    problems = undefined + named + check(rules, workflow) or self_test(rules, workflow)
+    problems = undefined + named + set_twice(read_together()) + check(rules, workflow) or \
+        self_test(rules, workflow)
+    if set_twice({"a/vars.mk": "X := 1\nY = 1\n", "b/vars.mk": "Y ?= 2\nX += 2\n",
+                  "c/rules.mk": "export X = 3\n"}) != ["X is set in a/vars.mk and in c/rules.mk"]:
+        problems.append("not noticed: a variable that two files set")
     if not database(sys.argv[1], "--eval=PROBE := $(NOT_YET_DEFINED)")[1]:
         problems.append("not noticed: a variable used before it is defined")
     for p in problems:
