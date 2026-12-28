@@ -10,6 +10,8 @@
 #                     command line can change it, because the recipe has the place too
 #   RELEASE_LIBEXEC   with the directory bin, those of the RELEASE_PROGRAMS that the package has in
 #                     libexec anyway, such as passwd (D-243). It is checked like RELEASE_DIRECTORY
+#   RELEASE_SCRIPTS   those of the RELEASE_PROGRAMS that are slopsh scripts. They have no linker map to
+#                     check, and if all are scripts, the component needs no C or Rust source
 #   RELEASE_SOURCES   the files that the recipe builds them from; none for a program that
 #                     cannot be built on Slopinux: the package then has no recipe
 #   RELEASE_TEST_ONLY yes for a package that no official channel may have, because its program is
@@ -87,6 +89,7 @@ BUILD_FILES := Makefile settings.mk $(SDK)/SHA256SUMS $(COMPONENT)/vars.mk $(COM
                $(LIBRARIES:%=%/vars.mk) $(LIBRARIES:%=%/library.mk)
 RELEASE_DIRECTORY := bin
 RELEASE_LIBEXEC   :=
+RELEASE_SCRIPTS   :=
 RELEASE_TEST_ONLY :=
 RECIPE_TREE := $(BUILD)/package/tree
 include settings.mk
@@ -153,8 +156,10 @@ run-tests: $(QEMU_SUITES)
 # GCC's static analyzer for every C source and Clippy for every Rust program.
 clippy: $(CLIPPY_TARGETS)
 
+COMPILED = $(RELEASE_LIBRARY) $(filter-out $(RELEASE_SCRIPTS),$(RELEASE_PROGRAMS))
 analyze: clippy
 	@BUILD="$(BUILD)" CC="$(CC)" CFLAGS="$(CFLAGS)" CLIPPY_ROOTS="$(CLIPPY_ROOTS)" \
+	    ONLY_SCRIPTS="$(if $(strip $(COMPILED)),,$(RELEASE_SCRIPTS))" \
 	    $(SDK)/analyze.sh
 
 # A second build in another directory gives the same programs.
@@ -183,7 +188,15 @@ ubsan-check: $(UBSAN_PROGRAMS:%=$(BUILD)/.audit-%)
 # library that takes the place of the SDK's own (D-260). Its linker map names all but source/, and
 # that is in the dependency files, which are beside its objects or come from rustc.
 sdk-parts-check: $(RELEASE_PROGRAMS:%=$(BUILD)/.audit-%)
-	@for program in $(RELEASE_PROGRAMS); do \
+	@for program in $(RELEASE_SCRIPTS); do \
+	    case " $(RELEASE_PROGRAMS) " in *" $$program "*) ;; \
+	        *) echo "sdk-parts-check: $$program is not in RELEASE_PROGRAMS" >&2; exit 1 ;; \
+	    esac; \
+	    if ! printf '%s\n' '#!/bin/slopsh' | cmp -s -n 14 - $(BIN)/$$program; then \
+	        echo "sdk-parts-check: $$program is not a slopsh script" >&2; exit 1; \
+	    fi; \
+	done
+	@for program in $(filter-out $(RELEASE_SCRIPTS),$(RELEASE_PROGRAMS)); do \
 	    map=$(BIN)/$$program.map; \
 	    if cat $$map $$(sed -n 's/^LOAD \(.*\)\.o$$/\1.d/p' $$map) \
 	            $(RUST_DEPS)/$$program.d 2>/dev/null | \
