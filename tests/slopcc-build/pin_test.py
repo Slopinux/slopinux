@@ -206,6 +206,23 @@ def main():
         shutil.rmtree(OUT)
         good(files, f"{what}, deleted", 0)
 
+    # What the program did not make is not removed, neither in the place of OUT nor of its part.
+    part, own = OUT.with_name(f"{OUT.name}.new"), OWN / "own"
+    own.mkdir()
+    (own / "slopcc.lock").write_text("")
+    for path in (OUT, part):
+        for what, make in (("a directory", path.mkdir), ("a link", lambda: path.symlink_to(own))):
+            shutil.rmtree(OUT, ignore_errors=True)
+            make()
+            (path / "mine").write_text("kept\n")
+            refused(f"{path} is there, but was not made by", f"{what} at {path.name}", 0)
+            check((path / "mine").read_text() == "kept\n", f"{what} at {path.name} was changed")
+            path.unlink() if path.is_symlink() else shutil.rmtree(path)
+    part.mkdir()  # what a stopped run leaves
+    (part / "slopcc.lock").write_text(PIN.read_text())
+    good(files, "after a stopped run", 0)
+    check(not part.exists(), "the part of a stopped run is left")
+
     # Another release: slopas has one more byte, which changes only its hash.
     mode, content = files["slopcc/tree/payload/bin/slopas"]
     other = with_sums({**files, "slopcc/tree/payload/bin/slopas": (mode, content + b"\0")})
