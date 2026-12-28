@@ -20,6 +20,10 @@ SLOPLIBC_INCLUDE := sloplibc/include
 SLOPLIBC_CANDIDATE :=
 SLOPCRYPTO_INCLUDE := slopcrypto/include
 INCLUDES   := -I$(SLOPLIBC_INCLUDE) -Isloplibc/arch/x86_64 -Islopinit -Isloplogd
+# The kernel of the images and of every QEMU suite is the release that scripts/kernel.lock pins
+# (D-283). KERNEL=FILE takes another one. toolchain.mk, which the SDK shares, has the build host's
+# kernel as its default, so this comes first.
+KERNEL ?= $(BUILD_ABS)/kernel/vmlinuz
 include scripts/toolchain.mk
 
 ROOTFS  := $(BUILD)/rootfs
@@ -158,7 +162,7 @@ UBSAN_COMPONENT_AUDITS := $(SLOPINIT_UBSAN_AUDIT) $(SLOPCTL_UBSAN_AUDIT) \
     stage6-disk-image run-test-stage6-disk \
     run-test-stage6-crash stage6-root-image stage6-root-image-ubsan run-test-stage6-system \
     run-test-userdb-recovery clean elf-audit-test clippy-toolchain-probe-rust clippy \
-    kernel-module-test rust-version-test run-network-test attribution-test stage6-journal-test \
+    kernel-module-test kernel-pin-test rust-version-test run-network-test attribution-test stage6-journal-test \
     journal-chain-test journal-chain-test-ubsan \
     check-parts-test docs-only-test stage6-packages-test \
     locked-image-test image-report-test run-test-stage6-packages packages base-commands-test sdk sdk-archive \
@@ -169,7 +173,8 @@ UBSAN_COMPONENT_AUDITS := $(SLOPINIT_UBSAN_AUDIT) $(SLOPCTL_UBSAN_AUDIT) \
     gpu-kernel-selection-force
 
 ALL_TARGETS += $(STAGE6_DISK_TEST_AUDIT) $(UBSAN_COMPONENT_AUDITS)
-CHECK_TARGETS += stage6-journal-test journal-chain-test journal-chain-test-ubsan check-env rust-version-test kernel-module-test all \
+CHECK_TARGETS += stage6-journal-test journal-chain-test journal-chain-test-ubsan check-env rust-version-test kernel-module-test \
+    kernel-pin-test all \
     toolchain-check ubsan-components analyze analyze-test mkcpio-test initramfs-deps-test \
     checkout-path-test \
     object-deps-test run-test-images-test run-tests-order-test component-limits-test \
@@ -185,6 +190,27 @@ QEMU_SUITES += run-test-stage6-disk run-test-stage6-system run-test-stage6-packa
     run-test-vga run-test-vga-shell run-test-gfx
 
 include $(COMPONENTS:%=%/rules.mk)
+
+# ---------------------------------------------------------------------------
+# The pinned kernel (D-283)
+
+# What uses the kernel, so that it is fetched before. run-test-images-test finds what is missing here.
+KERNEL_USERS := $(QEMU_SUITES) $(SLOPCC_QEMU_SUITES) run run-vga run-vga-login run-gfx \
+    run-login run-login-ubsan run-login-survivor run-login-slopcc run-login-ubsan-slopcc \
+    run-slophello run-test-rust-std run-test-rust-native \
+    $(GPU_KMODS)/selected-kernel $(GPU_KMODS)/load-order \
+    $(NET_KMODS)/selected-kernel $(NET_KMODS)/load-order \
+    image iso live-iso image-locks locked-images run-test-locked-media
+
+PINNED_KERNEL :=
+ifeq ($(origin KERNEL),file)
+PINNED_KERNEL := $(KERNEL)
+# Where kernel-module.py finds the lists of its drivers, also in a make that a suite starts.
+export MODULES_ROOT := $(BUILD_ABS)/kernel/lib/modules
+$(PINNED_KERNEL): scripts/kernel.lock scripts/kernel-pin.py scripts/slopcc-pin.py scripts/release.py
+	@$(PYTHON) -B scripts/kernel-pin.py $< "$(SLOPCC_DOWNLOADS)" $(BUILD_ABS)/kernel
+endif
+$(KERNEL_USERS): $(PINNED_KERNEL)
 
 # ---------------------------------------------------------------------------
 # The main targets
@@ -692,6 +718,10 @@ run-qemu-test:
 # Check kernel-specific network packaging without booting synthetic fixtures.
 kernel-module-test: $(SLOPSH_INITRAMFS) $(SLOPNET_AUDIT)
 	@BUILD="$(BUILD)" MAKE="$(MAKE_COMMAND)" $(PYTHON) scripts/tests/kernel-module-test.py
+
+# The pinned kernel, with a curl that has no network (D-283).
+kernel-pin-test:
+	@BUILD="$(BUILD)" $(PYTHON) scripts/tests/kernel-pin-test.py
 
 # Check the supported Rust versions using scratch compiler executables.
 rust-version-test:

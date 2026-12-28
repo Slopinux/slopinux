@@ -98,7 +98,7 @@ the one place where the source is changed, also if there is already a copy elsew
 | `slopinstall` | program, `/init` of the installer; until 2026-12-28 `stage10-install` (D-279) | its own repository; a copy in `slopinstall/` | its own repository | nothing | installer | moved (D-264) on 2026-12-28: 0.1.0 is published in `dev` and `core`. `core` also has the program under its old name (D-279). After the move to separate repositories a `slopsh` script replaces it ([#580](https://github.com/Slopinux/slopinux/issues/580)) |
 | `test-journal-record` | test program; never published in an official channel; until 2026-12-28 `stage6-journal-record` (D-279) | its own repository; a copy in `test-journal-record/` | its own repository | `sloplogd`: `sloplogd.h`, which its repository pins (D-272) | Stage 6 image, its tests | moved (D-265) on 2026-12-28: 0.1.0 is [released](https://github.com/Slopinux/test-journal-record/releases/tag/v0.1.0) |
 | `test-crash-writer` | test program; never published in an official channel; until 2026-12-28 `stage6-crash-writer` (D-279) | its own repository; a copy in `test-crash-writer/` | its own repository | nothing | Stage 6 image, its tests | moved (D-265) on 2026-12-28: 0.1.0 is [released](https://github.com/Slopinux/test-crash-writer/releases/tag/v0.1.0) |
-| `kernel` | configuration and build scripts; no SPAM package | own repository | its own repository | nothing | images | exists (D-257), no release yet |
+| `kernel` | configuration and build scripts; no SPAM package | own repository | its own repository | nothing | images | exists (D-257); its release v7.4-1 of 2026-12-28 is the kernel of the images and of the QEMU suites here (D-283) |
 | `slopboot` | the boot loader; no SPAM package | own repository | its own repository | nothing | images | exists |
 
 The two test programs of Stage 6 get a repository each too. `test-only` stays in their entries in
@@ -200,8 +200,8 @@ Item 1 is done: the CI job `make run-tests-media` boots the disk, the installer 
 Stage 6 image, of the disk, which the installer carries, and of Live (D-247). The build of
 item 3 exists and is tested with keys made by the test (D-250). Item 4 is done: every build
 writes `IMAGE.report` beside the image, and that of the installer also a report of the disk in
-it, `slopinux.iso.disk.report` (D-251). Still open for phase 2: the first real locks,
-which need the first release of our kernel. The next section has the steps.
+it, `slopinux.iso.disk.report` (D-251). Still open for phase 2: the first real locks. The next
+section has the steps.
 
 Done when: every program in a released image comes from a verified package, all four images
 pass their QEMU suites, and a missing package stops the build.
@@ -211,16 +211,14 @@ pass their QEMU suites, and a missing package stops the build.
 The twelve base packages 0.1.0 are in `core` since 2026-12-26, signed by ZBager (D-275), and
 `sdk-2` is released, so step 2 is done for them. Images built from them passed the suites of step 6
 as a trial with Arch's kernel. On 2026-12-28 `core` also got `slopsetup` and `slopinstall` 0.1.0 and the
-nine packages 0.1.1 from the components' own repositories, and the same suites passed again. There is
-no lock in this repository yet, because the kernel of step 1 is missing, and the check of step 4 still
-refuses `slopuser` 0.1.0, `slopcc` 0.1.2, `slopcc-bootstrap` 0.1.0 and `slopfetch` 0.1.3. Until then
+nine packages 0.1.1 from the components' own repositories, and the same suites passed again. Step 1 is
+done too: the kernel is Linux 7.4 (D-283). There is no lock in this repository yet, because the check of
+step 4 still refuses `slopuser` 0.1.0, `slopcc` 0.1.2, `slopcc-bootstrap` 0.1.0 and `slopfetch` 0.1.3. Until then
 every image is a development image, built from this tree. Only an owner signs, publishes and merges:
 
-1. **Owner:** publish the first release of
-   [Slopinux/kernel](https://github.com/Slopinux/kernel), Linux 7.4 (D-257).
-   **Agent:** then a pull request here that makes this kernel the default in place of Arch's,
-   pinned by its SHA-256. It is not written yet, and without it the locks would name Arch's
-   kernel. **Owner:** merge it.
+1. **Owner:** publish a release of [Slopinux/kernel](https://github.com/Slopinux/kernel) (D-257).
+   **Agent:** then a pull request here that writes its SHA-256 and address into `scripts/kernel.lock`
+   (D-283). **Owner:** merge it. Done for v7.4-1.
 2. **Owner:** publish the SDK of the merged commit if its number has no release yet ([step
    2](#moving-a-component)), because the checks here and in step 4 compare with its libraries. Then
    [tag each package](#the-tag-of-a-package-made-here) on the same commit and check the tags. Only

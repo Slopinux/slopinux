@@ -1,0 +1,109 @@
+#!/usr/bin/env python3
+"""Fetch and unpack the kernel release that a lock names (D-283).
+
+usage: kernel-pin.py LOCK DOWNLOADS OUT
+
+LOCK is scripts/kernel.lock, one line like the other locks: the SHA-256 and the https address of the
+archive that the CI of Slopinux/kernel made and an owner put on the release page. The file is kept in
+DOWNLOADS, and curl runs only if it is not there with that sum.
+
+OUT then has the files of the archive without its top directory:
+  lib/modules/RELEASE/   the kernel and the lists of its drivers, for MODULES_ROOT
+  SHA256SUMS             the archive's own list, which must name exactly its other files
+and beside them vmlinuz, a copy of the kernel under a name without its version, and pinned, a copy of
+LOCK. An OUT without `pinned` was not made by this program and is never removed.
+"""
+import gzip
+import hashlib
+import importlib.util
+import io
+import os
+from pathlib import Path
+import re
+import shutil
+import sys
+import tarfile
+import zlib
+
+import release
+
+# slopcc-pin.py has a dash in its name, so it is loaded by path. Its fetch() is used here too.
+_spec = importlib.util.spec_from_file_location("slopcc_pin", Path(__file__).with_name("slopcc-pin.py"))
+slopcc_pin = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(slopcc_pin)
+
+KERNEL = re.compile(r"lib/modules/[^/]+/vmlinuz")
+
+
+def refuse(message):
+    sys.exit(f"kernel-pin: {message}")
+
+
+slopcc_pin.refuse = refuse
+
+
+def read(content):
+    """{name: bytes} of an archive with one top directory, whose SHA256SUMS names its other files."""
+    files, tops = {}, set()
+    try:
+        with tarfile.open(fileobj=io.BytesIO(gzip.decompress(content)), mode="r:") as tar:
+            for member in tar:
+                top, _, name = member.name.partition("/")
+                tops.add(top)
+                if member.isdir():
+                    continue
+                if not member.isfile() or not name or name in files:
+                    refuse(f"the archive has the entry {member.name}")
+                files[release.plain(name)] = tar.extractfile(member).read()
+    except (OSError, EOFError, zlib.error, tarfile.TarError) as error:
+        refuse(f"the archive cannot be read: {error}")
+    if len(tops) != 1:
+        refuse(f"the archive has {len(tops)} top directories, not 1")
+    expected = slopcc_pin.listed(files, "SHA256SUMS")
+    for name in sorted((files.keys() | expected.keys()) - {"SHA256SUMS"}):
+        if name not in files or name not in expected or \
+                expected[name] != hashlib.sha256(files[name]).hexdigest():
+            refuse(f"{name} in the archive is not what its SHA256SUMS says")
+    kernels = [name for name in files if KERNEL.fullmatch(name)]
+    if len(kernels) != 1:
+        refuse(f"the archive has {len(kernels)} kernels, not 1")
+    for name in ("vmlinuz", "pinned"):
+        if name in files:
+            refuse(f"the archive has the entry {name}")
+    return files, files[kernels[0]]
+
+
+def main():
+    if len(sys.argv) != 4:
+        sys.exit(__doc__.split("\n\n")[1])
+    path, downloads, out = map(Path, sys.argv[1:])
+    os.umask(0o022)
+    try:
+        lock = path.read_bytes()
+    except OSError as error:
+        refuse(f"{path}: {error.strerror}")
+    pin = release.PIN.fullmatch(lock)
+    if not pin:
+        refuse(f"{path} is not one line with a SHA-256 and an https address")
+    digest, url = (part.decode() for part in pin.groups())
+    files, kernel = read(slopcc_pin.fetch(digest, url, downloads))
+
+    # Written beside its place first, so that a stopped run leaves no part of it there. `pinned` is
+    # the first file, so a part has it too.
+    new = out.with_name(f"{out.name}.new")
+    old = [place for place in (new, out) if os.path.lexists(place)]
+    for place in old:
+        if place.is_symlink() or not (place / "pinned").is_file():
+            refuse(f"{place} is there, but was not made by this program: move it or delete it")
+    for place in old:
+        shutil.rmtree(place)
+    release.write(new / "pinned", lock)
+    for name, content in files.items():
+        release.write(new / name, content)
+    release.write(new / "vmlinuz", kernel)
+    new.rename(out)
+    print(f"kernel-pin: {len(files)} files of {url} in {out}")
+
+
+if __name__ == "__main__":
+    main()

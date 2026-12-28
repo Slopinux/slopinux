@@ -50,8 +50,8 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
-  # Arch Linux Archive date: GCC 16.2.1, binutils 2.47, Python 3.14.10, QEMU 11.1.4,
-  # linux-zen 7.3.6-zen1-2 (docs/DEPENDENCIES.md).
+  # Arch Linux Archive date: GCC 16.2.1, binutils 2.47, Python 3.14.10, QEMU 11.1.4
+  # (docs/DEPENDENCIES.md). The kernel is the one that scripts/kernel.lock pins (D-283).
   ARCH_SNAPSHOT: "2026/12/05"
   LANG: C.UTF-8
 
@@ -168,10 +168,8 @@ jobs:
           install -Suu \
               gcc binutils make python git curl cpio diffutils grep sed gawk findutils \
               coreutils e2fsprogs fakeroot qemu-system-x86 qemu-system-x86-firmware \
-              linux-zen rustup openssl ${{ matrix.packages }}
-          # linux-zen's mkinitcpio hook installs D-010's default kernel path.
-          test -f /boot/vmlinuz-linux-zen
-          pacman -Q gcc binutils python qemu-system-x86 linux-zen fakeroot rustup \
+              rustup openssl ${{ matrix.packages }}
+          pacman -Q gcc binutils python qemu-system-x86 fakeroot rustup \
               openssl ${{ matrix.packages }}
 
       - uses: actions/checkout@v7

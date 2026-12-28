@@ -125,9 +125,9 @@ make run-slophello       # interactive Stage 1 image
 make clean
 ```
 
-The kernel image defaults to the build host's `/boot/vmlinuz-linux-zen` (D-010); override
-it with `make run-tests KERNEL=/path/to/vmlinuz`. Each QEMU report records the kernel
-version that booted.
+The kernel is Linux 7.4 from [Slopinux/kernel](https://github.com/Slopinux/kernel): `make` fetches the
+release that `scripts/kernel.lock` pins, 14 MB, before the first boot (D-283). Another one is used with
+`make run-tests KERNEL=/path/to/vmlinuz`. Each QEMU report records the kernel version that booted.
 
 `make run` includes a virtio network card on QEMU user networking (NAT), with
 address, default route and DNS configured before the prompt. Inside Slopinux:
