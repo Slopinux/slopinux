@@ -22,7 +22,8 @@ HEADER = """\
 # PATH: below esp/ (the FAT partition), iso/ (the ISO 9660 files), root/ (the root
 #   filesystem) or initrd/ (the root filesystem in RAM).
 # CONTENT: the SHA-256 of a file, the target of a link, the numbers of a device.
-# PACKAGE, VERSION: "-" for what no installed package holds.
+# PACKAGE, VERSION: "-" for what no installed package holds. A link into the packages of the
+#   system on the disk has those, and AUDIT and SOURCE, of the program that it leads to.
 # AUDIT, for programs: how many of the seven checks of scripts/elf-audit.py passed here. The
 #   others need the linker map, which only the build of the program has. One failed check
 #   stops the build of the image.
@@ -111,7 +112,8 @@ class Report:
     def tree(self, prefix, top, sources, *, programs=(), texts=(), modes=True):
         """Every entry of the directory `top`. sources: {path: its source}, a file or, for
         what is no file of the repository or build, a text. programs: the paths that have to
-        be programs, whatever is there. texts: the paths where text follows after the source."""
+        be programs, whatever is there, or links to one, whose source is the program that the
+        link will lead to. texts: the paths where text follows after the source."""
         for path in [top, *top.rglob("*")]:
             name = path.relative_to(top).as_posix()
             status = path.lstat()
@@ -120,7 +122,9 @@ class Report:
             if kind == "file":
                 row = self.origin(path, sources.get(name), name in programs, name in texts)
             elif kind == "link":
-                row = {"content": str(path.readlink())}
+                if name in programs:
+                    row = self.origin(sources[name], sources[name], True, False)
+                row["content"] = str(path.readlink())
             self.add(prefix if name == "." else f"{prefix}/{name}", kind,
                      stat.S_IMODE(status.st_mode) if modes else None, **row)
 

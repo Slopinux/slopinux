@@ -300,6 +300,12 @@ def media(options, stage, repository, versions):
     output(options.spam, "lock", "--root", state)
     shutil.copyfile(state / "profiles/default/lock.json", top / "base.lock.json")
     (top / f"{name}.sha256").write_text(f"{root}\n")
+    # What slopinstall asks for, when the disk is written already. Above each package was named, but
+    # here all of them have to come with slopbase, or SPAM refuses.
+    state = stage / "media-install"
+    add(options.spam, state, name, top / name, root)
+    output(options.spam, "install", "slopbase", "--locked-from", top / "base.lock.json",
+           "--root", state)
 
 
 def install(image, options, stage, repository, versions):

@@ -53,7 +53,8 @@ class Image(NamedTuple):
 
 
 class Placed(NamedTuple):
-    """A regular file of a tree. Its bytes are those of the source plus Image.text."""
+    """A regular file of a tree. Its bytes are those of the source plus Image.text. Or a link to
+    a program that will be in a package's place, with the program as its source."""
     path: str
     source: Path | None
     mode: int
@@ -145,18 +146,19 @@ def prepare_tree(image, tree, binaries, *, installed=False, modules=None):
     """Replace the directory `tree` by the root tree of an image; returns its files.
 
     A missing program or account file is a FileNotFoundError, before the old tree is
-    touched. Links, directories and FIFOs are not in the result.
+    touched. Links, directories and FIFOs are not in the result, but the links to the
+    programs of image.linked are, with the program in `binaries` as their source.
     """
     names = {"init": image.init} | {f"bin/{name}": name for name in image.programs.split()}
-    files, links = {}, {f"bin/{name}": "slopbox" for name in SLOPBOX_LINKS}
+    files = {path: program(name, binaries, installed) for path, name in names.items()}
+    programs, linked = set(files), {}
+    links = {f"bin/{name}": "slopbox" for name in SLOPBOX_LINKS}
     if image.linked:
+        files, linked = {}, files
         links |= {path: f"{PROFILE}/{PLACES[name]}" for path, name in names.items()}
-    else:
-        files = {path: program(name, binaries, installed) for path, name in names.items()}
-    programs = set(files)
     for name in image.scripts.split():
         files[f"bin/{name}"] = program(name, binaries, installed)
-    for path, source in files.items():
+    for path, source in (files | linked).items():
         if not source.is_file():
             raise FileNotFoundError(errno.ENOENT, "missing binary", str(source))
         if path not in programs and not source.read_bytes().startswith(b"#!/bin/slopsh\n"):
@@ -197,7 +199,7 @@ def prepare_tree(image, tree, binaries, *, installed=False, modules=None):
     for path in image.fifos:
         os.mkfifo(tree / path)
         (tree / path).chmod(modes[path])
-    return placed
+    return placed + [Placed(path, source, 0o777, True, False) for path, source in linked.items()]
 
 
 def ext4(tree, image, work, epoch="0", size=256):

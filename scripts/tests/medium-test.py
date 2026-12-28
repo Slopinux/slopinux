@@ -127,6 +127,37 @@ def refusals(repository, good):
     check((scratch / "medium.lock").read_bytes() == lock, "a refused write changed the lock")
 
 
+def unusable(out):
+    """Signed packages from which an installation would fail when the disk is written already. No
+    medium is made from them, and the one that is there stays."""
+    lock = scratch / "medium.lock"
+    before = {path: path.read_bytes() for path in (lock, *out.iterdir())}
+
+    def broken(package):
+        package.write_bytes(b"not an ELF program\n")
+
+    def incomplete(manifest):
+        text = manifest.read_text()
+        check(text.count('"slopnet"') == 1, "slopbase does not name slopnet once")
+        manifest.write_text(re.sub(r'\s*"slopnet",?', "", text))
+
+    for number, (path, change, *messages) in enumerate((
+            ("slopsetup-1.0.0/payload/libexec/slopsetup", broken,
+             "libexec/slopsetup does not pass the ELF audit", "E_ELF"),
+            ("slopbase-1.0.0/package.toml", incomplete, "slopnet@1.0.0 would be missing"))):
+        work = scratch / f"unusable-{number}"
+        work.mkdir()
+        made = [shutil.copytree(tree, work / "trees" / tree.name) for tree in trees("1.0.0")]
+        change(work / "trees" / path)
+        repository = Repository(work, PROGRAMS / "spam", "core")
+        repository.publish(*made)
+        error = locked("write", repository, metadata(repository, f"unusable-{number}.tar"), fails=True)
+        check(all(message in error for message in messages) and "Traceback" not in error,
+              f"{messages} not in {error}")
+        check(before == {path: path.read_bytes() for path in (lock, *out.iterdir())},
+              f"{path}: the lock or the medium changed")
+
+
 def contents(out):
     """The reports are right, and the medium has only the packages of the disk."""
     iso, report = out / "slopinux-medium.iso", out / "slopinux-medium.iso.report"
@@ -147,8 +178,13 @@ def contents(out):
                     f"{stage10.PROFILE}/{stage10.PLACES[name]}"
                     for name in (stage10.DISK.init, *stage10.DISK.programs.split())},
           f"the links of the template: {links}")
-    check(not [path for path, row in disk.items() if row["AUDIT"] != "-"],
-          "the template has a program")
+    # A link has the package and the audit of its program, which is in no file of the template.
+    audited = {path: (row["PACKAGE"], row["VERSION"], row["AUDIT"]) for path, row in disk.items()
+               if row["PACKAGE"] != "-" or row["AUDIT"] != "-"}
+    owner = {place: package for package in needed()
+             for place in base_packages.EVERY[package]["programs"]}
+    check(audited == {path: (owner[target.removeprefix(f"{stage10.PROFILE}/")], "1.0.0", "4/7")
+                      for path, target in links.items()}, f"the programs of the template: {audited}")
 
 
 # ---------------------------------------------------------------------------
@@ -343,6 +379,7 @@ def main():
     locked("build", repository, good)
     out = scratch / "out"
     contents(out)
+    unusable(out)
     first = digest(out / "slopinux-medium.iso")
     locked("build", repository, good)
     check(digest(out / "slopinux-medium.iso") == first, "two builds from one lock differ")
