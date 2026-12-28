@@ -698,6 +698,26 @@ def test_program_release():
         check(status != 0 and "must name some of the RELEASE_PROGRAMS" in output and not files,
               f"{more}: {output}")
 
+    # RELEASE_SCRIPTS: a slopsh script has no linker map, and nothing else may be named there.
+    (top / "build/bin/slophello.map").rename(top / "build/bin/other.map")
+    script.write_text(in_bin)
+    program = top / "build/bin/slophello"
+    scripts = "RELEASE_SCRIPTS := slophello\n"
+    for content, more, wanted in (
+            (b"#!/bin/slopsh\necho hello\n", scripts, "rolled back"),
+            (program.read_bytes(), scripts, "slophello is not a slopsh script"),
+            (b"#!/bin/sh\necho hello\n", scripts, "slophello is not a slopsh script"),
+            (b"#!/bin/slop\0sh\necho hello\n", scripts, "slophello is not a slopsh script"),
+            (b"#!/bin/slopsh\r\necho hello\r\n", scripts, "slophello is not a slopsh script"),
+            (b"#!/bin/slopsh", scripts, "slophello is not a slopsh script"),
+            (b"#!/bin/slopsh\necho hello\n", scripts.replace("hello", "hello other"),
+             "other is not in RELEASE_PROGRAMS")):
+        program.write_bytes(content)
+        status, output, files = make(more)
+        check((status == 0) == (wanted == "rolled back") and wanted in output
+              and bool(files) == (status == 0), f"{more}{content[:20]}: {output}")
+    (top / "build/bin/other.map").rename(top / "build/bin/slophello.map")
+
     # RELEASE_TEST_ONLY (D-265): empty or yes, only from settings.mk, and with the manifest's line.
     script.write_text(in_bin)
     manifest = top / "recipe/package.toml.in"

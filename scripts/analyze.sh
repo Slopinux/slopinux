@@ -9,6 +9,9 @@
 # root (a file with #![no_std]) exists that no Clippy target covers, so a new crate
 # cannot be skipped because nobody added it to the Makefile. The known-bad audit
 # fixtures in tests/toolchain/audit/ use std on purpose and are not crates of Slopinux.
+#
+# Finding neither C nor Rust is an error, because then the search is wrong. Only a component that
+# consists of slopsh scripts has none: component.mk names them in ONLY_SCRIPTS.
 set -u
 
 root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
@@ -84,7 +87,8 @@ fi
 rm -f "$find_out" "$find_err"
 
 # A component may be Rust only: then the search below must find its crates.
-if [ -z "$sources" ] && { [ -n "${ANALYZE_ROOTS:-}" ] || [ -z "${CLIPPY_ROOTS:-}" ]; }; then
+if [ -z "$sources" ] && [ -z "${ONLY_SCRIPTS:-}" ] &&
+    { [ -n "${ANALYZE_ROOTS:-}" ] || [ -z "${CLIPPY_ROOTS:-}" ]; }; then
     discovery_failed "no C sources found under: $search_desc"
 fi
 
@@ -134,7 +138,7 @@ if [ -z "${ANALYZE_ROOTS:-}" ]; then
         esac
     done <"$find_out.sorted"
     rm -f "$find_out" "$find_err" "$find_out.sorted"
-    if [ "$checked" -eq 0 ] && [ "$rust_crates" -eq 0 ]; then
+    if [ "$checked" -eq 0 ] && [ "$rust_crates" -eq 0 ] && [ -z "${ONLY_SCRIPTS:-}" ]; then
         discovery_failed "no C sources and no Rust crates found under: $search_desc"
     fi
 fi

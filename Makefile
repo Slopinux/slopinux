@@ -704,7 +704,7 @@ run-network-test:
 # The console suites through their real make targets, using a fake QEMU (#101).
 console-image-test: $(LOGIN_INITRAMFS) $(LOGIN_UBSAN_INITRAMFS) $(LOGIN_SURVIVOR_INITRAMFS) \
                     $(SLOPSH_INITRAMFS) $(VGA_LOGIN_INITRAMFS) $(VGA_INITRAMFS)
-	@BUILD="$(BUILD)" MAKE="$(MAKE)" scripts/tests/console-image-test.sh
+	@BUILD="$(BUILD)" MAKE="$(MAKE_COMMAND)" scripts/tests/console-image-test.sh
 
 repro-check:
 	@BUILD="$(BUILD)" scripts/tests/repro-test.sh
@@ -723,15 +723,15 @@ mkcpio-test:
 # Every $(BIN) initramfs must depend on each binary make-slopinit-initramfs.sh packs
 # (a dry run against an empty build directory; the gfx image once missed getty).
 initramfs-deps-test:
-	@$(PYTHON) scripts/tests/initramfs-deps-test.py "$(MAKE)"
+	@$(PYTHON) scripts/tests/initramfs-deps-test.py "$(MAKE_COMMAND)"
 
 # Every run-* rule's INITRAMFS/IMAGE is made by one of its prerequisites (Stage 8 #14j).
 run-test-images-test:
-	@$(PYTHON) scripts/tests/run-test-images-test.py "$(MAKE)"
+	@$(PYTHON) scripts/tests/run-test-images-test.py "$(MAKE_COMMAND)"
 
 # The limits of the component suites, for GCC's build and slopcc's (Stage 8 #14j, D-149).
 component-limits-test:
-	@BUILD="$(BUILD)" $(PYTHON) scripts/tests/component-limits-test.py "$(MAKE)"
+	@BUILD="$(BUILD)" $(PYTHON) scripts/tests/component-limits-test.py "$(MAKE_COMMAND)"
 
 # Whitespace-only build/archive selectors of the component suites must fail (#392).
 component-selectors-test:
@@ -739,7 +739,7 @@ component-selectors-test:
 
 # run-tests runs the slopcc build's QEMU suites after the default build's (Stage 8 #14j).
 run-tests-order-test:
-	@$(PYTHON) scripts/tests/run-tests-order-test.py "$(MAKE)"
+	@$(PYTHON) scripts/tests/run-tests-order-test.py "$(MAKE_COMMAND)"
 
 # make refuses a checkout whose path the shell would split or expand, before it deletes anything.
 checkout-path-test:
@@ -748,7 +748,7 @@ checkout-path-test:
 # Every C and assembly object's dependency file must be read, or a header change
 # leaves the object stale (make's own database and a dry run; builds nothing).
 object-deps-test:
-	@$(PYTHON) scripts/tests/object-deps-test.py "$(MAKE)"
+	@$(PYTHON) scripts/tests/object-deps-test.py "$(MAKE_COMMAND)"
 
 # The guard that keeps "refused without privilege" cases off a privileged host (#84).
 hostcaps-test:
@@ -769,7 +769,7 @@ component-ci-test:
 	@$(PYTHON) -B scripts/tests/component-ci-test.py
 
 check-parts-test:
-	@$(PYTHON) -B scripts/tests/check-parts-test.py "$(MAKE)"
+	@$(PYTHON) -B scripts/tests/check-parts-test.py "$(MAKE_COMMAND)"
 
 # Every package in a committed image lock has a record of what it was made from (D-259). What
 # the packages contain is checked by the same program without the option, from the network.

@@ -151,11 +151,11 @@ run-test-stage6-system-ubsan-slopcc: $(SLOPCC_STAGE6_ROOT_IMAGE_UBSAN)
 # SLOPSH_LEFT_OUT applies only to D-149's three small-stack tests on the unoptimised
 # slopcc build; another test, another build or an empty selection is refused (#393).
 slopsh-left-out-test:
-	@BUILD="$(BUILD)" $(PYTHON) scripts/tests/slopsh-left-out-test.py "$(MAKE)"
+	@BUILD="$(BUILD)" $(PYTHON) scripts/tests/slopsh-left-out-test.py "$(MAKE_COMMAND)"
 
 # The slopcc slopsh suites' SLOPSH_SPAM is absolute even with a relative BUILD (issue #394).
 slopsh-spam-path-test:
-	@$(PYTHON) scripts/tests/slopsh-spam-path-test.py "$(MAKE)"
+	@$(PYTHON) scripts/tests/slopsh-spam-path-test.py "$(MAKE_COMMAND)"
 
 # The slopcc build of sloplibc and libc-test (14i, D-145, README §15) and of every other
 # C component (14j, D-149, README §17; variables SLOPB_*):

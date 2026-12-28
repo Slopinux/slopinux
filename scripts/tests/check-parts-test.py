@@ -7,8 +7,9 @@ without a split test, which builds, beside them, and none is there twice. From
 run-tests-media` runs every suite that boots a medium through UEFI and has a job as the
 ordinary user, which requires KVM. The Makefiles may not use a variable before it is defined:
 a target added to a list that way is nothing, and is silently never made (#495). No variable may
-be set in two of them, because the later file changes the rules of the other one without a word.
-The test then breaks each rule itself and must notice it.
+be set in two of them, because the later file changes the rules of the other one without a word. A
+recipe names $(MAKE) only to call it: make also runs such a line under `make -n`, so a test that only
+gets make's name takes $(MAKE_COMMAND) (#537). The test then breaks each rule itself and must notice it.
 
 Usage: check-parts-test.py MAKE
 """
@@ -54,7 +55,7 @@ def database(make, *options):
     return rules, undefined
 
 
-def makefiles():
+def read_together():
     """{name: text} of the files that one make here reads. scripts/sdk.mk and scripts/component.mk
     are for the components' own repositories."""
     names = ["Makefile", "scripts/toolchain.mk", *(str(path.relative_to(ROOT)) for path in
@@ -100,6 +101,16 @@ def check(rules, workflow):
     return problems
 
 
+def names_make(path, text):
+    """The recipe lines of a makefile that name $(MAKE) without calling it."""
+    problems = []
+    for line in re.sub(r"\\\n", " ", text).splitlines():
+        if line.startswith("\t") and re.search(r"\$[({]MAKE[)}]", line) and \
+                not re.match(r"\t[@+-]*\s*\$[({]MAKE[)}] ", line):
+            problems.append(f"{path}: `make -n` runs this line, use $(MAKE_COMMAND): {line.strip()}")
+    return problems
+
+
 def self_test(rules, workflow):
     suites = rules[CHECK]
     broken = {
@@ -126,6 +137,10 @@ def self_test(rules, workflow):
                      ('env "${accel[@]}" make', "make")):
         if old not in workflow or not check(rules, workflow.replace(old, new)):
             missed.append(f"{new} instead of {old} in ci.yml")
+    for recipe, bad in (('\t@test.py "$(MAKE)"\n', True), ('\t@MAKE="${MAKE}" \\\n\t    test.sh\n', True),
+                        ('\t+@$(MAKE) -C x\n', False), ('\t@test.py "$(MAKE_COMMAND)"\n', False)):
+        if bool(names_make("rules.mk", recipe)) != bad:
+            missed.append(f"{'a' if bad else 'no'} problem in {recipe!r}")
     return [f"not noticed: {m}" for m in missed]
 
 
@@ -134,8 +149,12 @@ def main():
         sys.exit("usage: check-parts-test.py MAKE")
     rules, undefined = database(sys.argv[1])
     workflow = (ROOT / ".github" / "workflows" / "ci.yml").read_text()
-    files = makefiles()
-    problems = undefined + set_twice(files) + check(rules, workflow) or self_test(rules, workflow)
+    makefiles = [ROOT / "Makefile", *sorted(ROOT.glob("*/*.mk")),
+                 ROOT / "scripts/component-repository/Makefile"]
+    named = [problem for path in makefiles
+             for problem in names_make(path.relative_to(ROOT), path.read_text())]
+    problems = undefined + named + set_twice(read_together()) + check(rules, workflow) or \
+        self_test(rules, workflow)
     if set_twice({"a/vars.mk": "X := 1\nY = 1\n", "b/vars.mk": "Y ?= 2\nX += 2\n",
                   "c/rules.mk": "export X = 3\n"}) != ["X is set in a/vars.mk and in c/rules.mk"]:
         problems.append("not noticed: a variable that two files set")
