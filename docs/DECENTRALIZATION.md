@@ -94,10 +94,10 @@ the one place where the source is changed, also if there is already a copy elsew
 | `sloplogd` | program | its own repository; a copy in `sloplogd/` | its own repository | nothing but its own header `sloplogd/include/sloplogd.h`, which `slopinit`, `sloplog`, the account programs and `test-journal-record` use | images, SDK | moved (D-273): 0.1.1 is published in `dev`. Programs here use the copy of the header |
 | `sloplog` | program | its own repository; a copy in `sloplog/` | its own repository | `sloplogd`: `sloplogd.h`, which its repository pins (D-272) | images | moved (D-273): 0.1.1 is published in `dev` |
 | `slopuser` | the five account programs `getty`, `login`, `login-verify`, `passwd` and `slopuser`, and the library `slopauth` that they share: checking passwords and changing accounts (D-270, D-271) | `slopuser/`, `slopauth/` | here | `sloplogd`: `sloplogd.h` | images; `slopgfx` starts `login-verify` | not prepared |
-| `slopsetup` | program, `/init` of a fresh disk; until 2026-12-28 `stage10-firstboot` (D-279) | `slopsetup/` | here | nothing; starts `slopuser` and `passwd` | disk | prepared (D-264) |
-| `slopinstall` | program, `/init` of the installer; until 2026-12-28 `stage10-install` (D-279) | `slopinstall/` | here | nothing | installer | prepared (D-264) |
-| `test-journal-record` | test program; never published in an official channel; until 2026-12-28 `stage6-journal-record` (D-279) | `test-journal-record/` | here | `sloplogd`: `sloplogd.h`, which its repository pins (D-272) | Stage 6 image, its tests | prepared (D-265) |
-| `test-crash-writer` | test program; never published in an official channel; until 2026-12-28 `stage6-crash-writer` (D-279) | `test-crash-writer/` | here | nothing | Stage 6 image, its tests | prepared (D-265) |
+| `slopsetup` | program, `/init` of a fresh disk; until 2026-12-28 `stage10-firstboot` (D-279) | its own repository; a copy in `slopsetup/` | its own repository | nothing; starts `slopuser` and `passwd` | disk | moved (D-264) on 2026-12-28. The first release there, 0.1.0, is next; `core` has the program under its old name (D-279) |
+| `slopinstall` | program, `/init` of the installer; until 2026-12-28 `stage10-install` (D-279) | its own repository; a copy in `slopinstall/` | its own repository | nothing | installer | moved (D-264) on 2026-12-28. The first release there, 0.1.0, is next; `core` has the program under its old name (D-279). After the move to separate repositories a `slopsh` script replaces it ([#580](https://github.com/Slopinux/slopinux/issues/580)) |
+| `test-journal-record` | test program; never published in an official channel; until 2026-12-28 `stage6-journal-record` (D-279) | its own repository; a copy in `test-journal-record/` | its own repository | `sloplogd`: `sloplogd.h`, which its repository pins (D-272) | Stage 6 image, its tests | moved (D-265) on 2026-12-28. The first release there, 0.1.0, is next |
+| `test-crash-writer` | test program; never published in an official channel; until 2026-12-28 `stage6-crash-writer` (D-279) | its own repository; a copy in `test-crash-writer/` | its own repository | nothing | Stage 6 image, its tests | moved (D-265) on 2026-12-28. The first release there, 0.1.0, is next |
 | `kernel` | configuration and build scripts; no SPAM package | own repository | its own repository | nothing | images | exists (D-257), no release yet |
 | `slopboot` | the boot loader; no SPAM package | own repository | its own repository | nothing | images | exists |
 
@@ -129,7 +129,7 @@ gets its repository when it becomes a package.
 6. **`slopsetup` and `slopinstall`, then `test-journal-record` and
    `test-crash-writer`.** None of the four has to wait for item 5. `test-journal-record` pins
    `sloplogd.h`, from the release 0.1.1 of `sloplogd` on (D-272); the other
-   three wait for nothing in item 4. All four are prepared.
+   three wait for nothing in item 4. All four have moved.
 7. **`slopcc-bootstrap`** is dropped when SPAM lets a recipe build with the published binary of its
    own package (D-266, proposed). The five programs of the compiler are not split.
 
