@@ -87,7 +87,11 @@ def start():
 
 def run(process=None):
     process = process or start()
-    output, _ = process.communicate()
+    try:
+        output, _ = process.communicate(timeout=60)
+    except subprocess.TimeoutExpired:
+        process.kill()
+        return None, "it hangs"
     return process.returncode, output
 
 
@@ -232,6 +236,33 @@ def main():
         check([status for status, _ in ended] == [0] * 4 and tree() == whole and
               sum("files of" in output for _, output in ended) == 1, f"four runs at a time: {ended}")
 
+    # Links and pipes in OUT are neither read nor followed. They go, and the target of a link stays.
+    beside = WORK / "beside"
+    (beside / "directory").mkdir(parents=True)
+    (beside / "directory/file").write_text("theirs")
+
+    def linked(name):
+        (OUT / name).rename(beside / Path(name).name)
+        (OUT / name).symlink_to(beside / Path(name).name)
+
+    for what, change in (("a pipe", lambda: os.mkfifo(OUT / "lib/pipe")),
+                         ("a link to a directory", lambda: (OUT / "more").symlink_to(beside / "directory")),
+                         ("a link to nothing", lambda: (OUT / "more").symlink_to("nothing")),
+                         ("a link to the same kernel", lambda: linked("vmlinuz")),
+                         ("a link to the same list", lambda: linked(f"{MODULES}/modules.builtin"))):
+        change()
+        kept = {path: path.read_bytes() for path in beside.rglob("*") if path.is_file()}
+        status, output = run()
+        check(status == 0 and tree() == whole, f"{what} in OUT: {status}: {output}")
+        check(not [path for path in OUT.rglob("*") if path.is_symlink() or path.is_fifo()], f"{what} stayed")
+        check(kept == {path: path.read_bytes() for path in beside.rglob("*") if path.is_file()},
+              f"{what}: its target changed")
+
+    # Stopped while the old tree is deleted: `pinned` goes last, so the next run knows its own.
+    shutil.rmtree(OUT / "lib")
+    status, output = run()
+    check(status == 0 and tree() == whole, f"after a stopped run: {output}")
+
     broken = "is not what its SHA256SUMS says"
     link = entry("kernel-7.4-1/link", tarfile.SYMTYPE, "/etc/passwd")
     lines = [f"{hashlib.sha256(content).hexdigest()}  {name}\n" for name, content in FILES.items()]
@@ -266,8 +297,13 @@ def main():
 
     # What this program did not make stays.
     serve(good)
-    (OUT / "pinned").unlink()
-    refused("an OUT of somebody else", "was not made by this program")
+    for what, change in (("without `pinned`", lambda: None),
+                         ("with a pipe", lambda: os.mkfifo(OUT / "pinned")),
+                         ("with another `pinned`", lambda: (OUT / "pinned").write_text("theirs\n")),
+                         ("with a link", lambda: (OUT / "pinned").symlink_to(LOCK))):
+        (OUT / "pinned").unlink(missing_ok=True)
+        change()
+        refused(f"an OUT of somebody else, {what}", "was not made by this program")
     shutil.rmtree(OUT)
     (WORK / "elsewhere").mkdir()
     (WORK / "elsewhere/pinned").touch()
