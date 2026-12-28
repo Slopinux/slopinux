@@ -125,6 +125,11 @@ for file in passwd group shadow; do
     fi
 done
 checked alice "second secret" 1 "$refused"
+# Alice's directory is still there. The next user must not get her ID and with it the directory (#586).
+contains "slopuser add" "$(slopuser add bob)" "added bob (uid 1001, gid 1001)"
+is /home/alice 0700 1000 1000
+is /home/bob 0700 1001 1001
+is /etc/.slopuser.ids 0600 0 0
 slopuser check
 for file in /etc/*.tmp* /etc/.slopuser.intent*; do
     [ ! -e "$file" ] || fail "$file is left"

@@ -1053,7 +1053,9 @@ network drivers are requested (D-100).
   account-attempt state (D-194); it has its own lock file and atomic writer, stale
   `.slopuser.attempts.tmp.PID.RANDOM` files are removed under that lock, and a
   malformed or unsafe attempts file fails closed until root removes it (for example
-  from the `slop.rescue` shell); `slopuser check` does not validate it. The test builds' fault hooks
+  from the `slop.rescue` shell); `slopuser check` does not validate it. `/etc/.slopuser.ids` has the
+  highest IDs of deleted users and groups, so that no new one gets them (slopuser-001); `slopuser check`
+  validates it. The test builds' fault hooks
   (`SLOPUSER_TEST_*`) and `passwd-test`'s identity options never reach an image: the
   audit of the installed tools fails if their names are in the binary.
 - **Recovering a broken account database:** add the word `slop.rescue` to the kernel

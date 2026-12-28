@@ -38,6 +38,10 @@
 #define DB_LOCK_NAME ".slopuser.lock"
 #define DB_INTENT_NAME ".slopuser.intent"
 #define DB_INTENT_HEADER "slopuser-intent 1\n"
+#define DB_IDS_NAME ".slopuser.ids"
+#define DB_IDS_HEADER "slopuser-ids 1\n"
+/* An automatic user or group ID is higher than this. */
+#define DB_ID_FLOOR 999UL
 /* How long an edit waits for another passwd or slopuser to release the lock. */
 #define DB_LOCK_WAIT_SECONDS 10UL
 
@@ -481,7 +485,7 @@ static int is_temporary_name(const char *name, const char *base)
 }
 
 static const char *const temporary_bases[] = {
-    "passwd", "shadow", "group", DB_INTENT_NAME
+    "passwd", "shadow", "group", DB_INTENT_NAME, DB_IDS_NAME
 };
 
 static int is_leftover(const char *name)
@@ -1121,9 +1125,123 @@ int db_lock_shared(const char *root)
     return 0;
 }
 
+/*
+ * The highest user and group ID of all accounts and groups that were deleted (#586). Files
+ * of them may still be on the disk, so a new one gets a higher ID, unless root names one.
+ * The file has the header and the line "UID GID", and is written only by remember_ids().
+ */
+struct used_ids {
+    unsigned long uid;
+    unsigned long gid;
+};
+
+static int format_ids(const struct used_ids *ids, char *out, size_t size)
+{
+    return snprintf(out, size, DB_IDS_HEADER "%lu %lu\n", ids->uid, ids->gid);
+}
+
+/* Without the file no ID was used. A file with anything but the exact bytes that
+ * format_ids() gives is refused with EINVAL. */
+static int read_ids(const char *path, struct used_ids *ids)
+{
+    static const char header[] = DB_IDS_HEADER;
+    struct text_file file;
+    char expected[80];
+    char text[80];
+    char *uid;
+    char *gid;
+    char *end;
+
+    ids->uid = DB_ID_FLOOR;
+    ids->gid = DB_ID_FLOOR;
+    if (db_read(path, &file) != 0)
+        return -1;
+    if (!file.exists)
+        return 0;
+    if (file.length < sizeof header - 1 || file.length >= sizeof text ||
+        memcmp(file.data, header, sizeof header - 1) != 0) {
+        free(file.data);
+        errno = EINVAL;
+        return -1;
+    }
+    memcpy(text, file.data, file.length + 1);
+    free(file.data);
+    uid = text + sizeof header - 1;
+    gid = strchr(uid, ' ');
+    end = strchr(uid, '\n');
+    if (gid == NULL || end == NULL || gid > end)
+        goto invalid;
+    *gid++ = '\0';
+    *end = '\0';
+    if (db_parse_uint(uid, 4294967294UL, &ids->uid) != 0 ||
+        db_parse_uint(gid, 4294967294UL, &ids->gid) != 0 ||
+        ids->uid < DB_ID_FLOOR || ids->gid < DB_ID_FLOOR)
+        goto invalid;
+    /* Put the two separators back and compare: no other spelling, nothing after it. */
+    gid[-1] = ' ';
+    *end = '\n';
+    if (format_ids(ids, expected, sizeof expected) < 0 || strcmp(text, expected) != 0)
+        goto invalid;
+    return 0;
+
+invalid:
+    errno = EINVAL;
+    return -1;
+}
+
+static const char *ids_reason(int error)
+{
+    return error == EINVAL ? "not as slopuser writes it; remove it if no files of deleted "
+                             "users and groups are left" : strerror(error);
+}
+
+/* The path of the record in `path`, and what is in it. */
+static int load_ids(const char *root, char *path, size_t size, struct used_ids *ids)
+{
+    int saved;
+
+    if (db_etc_path(path, size, root, DB_IDS_NAME) != 0) {
+        errno = ENAMETOOLONG;
+        return -1;
+    }
+    if (read_ids(path, ids) == 0)
+        return 0;
+    saved = errno;
+    (void)snprintf(explanation, sizeof explanation, "%s: %s", path, ids_reason(saved));
+    explained = saved;
+    errno = saved;
+    return -1;
+}
+
+/* Record the IDs of what is going to be deleted, before it is deleted: after a crash in
+ * between an ID may be passed over, but none is given twice. */
+static int remember_ids(const char *root, unsigned long uid, unsigned long gid)
+{
+    struct used_ids ids;
+    char path[4096];
+    char text[80];
+    int length;
+
+    if (load_ids(root, path, sizeof path, &ids) != 0)
+        return -1;
+    if (uid <= ids.uid && gid <= ids.gid)
+        return 0;
+    if (uid > ids.uid)
+        ids.uid = uid;
+    if (gid > ids.gid)
+        ids.gid = gid;
+    length = format_ids(&ids, text, sizeof text);
+    if (length < 0 || (size_t)length >= sizeof text) {
+        errno = EOVERFLOW;
+        return -1;
+    }
+    return db_write_atomic(path, text, (size_t)length, 0600);
+}
+
 long db_check_leftovers(const char *root, db_leftover_fn report, void *context)
 {
     char path[4096];
+    struct used_ids ids;
     struct stat st;
     DIR *dir;
     struct dirent *entry;
@@ -1140,6 +1258,14 @@ long db_check_leftovers(const char *root, db_leftover_fn report, void *context)
         problems++;
     } else if (errno != ENOENT) {
         return -1;
+    }
+    if (db_etc_path(path, sizeof path, root, DB_IDS_NAME) != 0) {
+        errno = ENAMETOOLONG;
+        return -1;
+    }
+    if (read_ids(path, &ids) != 0) {
+        report(context, path, ids_reason(errno));
+        problems++;
     }
     dir = opendir(root);
     if (dir == NULL)
@@ -1360,12 +1486,15 @@ int db_group_exists(const char *root, const char *name)
 int db_next_uid(const char *root, uid_t *value)
 {
     struct text_file file;
+    struct used_ids ids;
     char path[4096];
-    unsigned long maximum = 999;
+    unsigned long maximum;
     char *line;
 
-    if (user_line(path, sizeof path, root) != 0)
+    if (load_ids(root, path, sizeof path, &ids) != 0 ||
+        user_line(path, sizeof path, root) != 0)
         return -1;
+    maximum = ids.uid;
     if (db_read(path, &file) != 0)
         return -1;
     for (line = file.data; line != NULL && *line != '\0'; ) {
@@ -1374,7 +1503,7 @@ int db_next_uid(const char *root, uid_t *value)
         unsigned long id;
 
         if (line_length > 0 && field_is_uint(line, line_length, 2, &id) == 0 &&
-            id > maximum && id >= 1000)
+            id > maximum)
             maximum = id;
         if (end == NULL)
             break;
@@ -1392,12 +1521,15 @@ int db_next_uid(const char *root, uid_t *value)
 int db_next_gid(const char *root, gid_t *value)
 {
     struct text_file file;
+    struct used_ids ids;
     char path[4096];
-    unsigned long maximum = 999;
+    unsigned long maximum;
     char *line;
 
-    if (group_line(path, sizeof path, root) != 0)
+    if (load_ids(root, path, sizeof path, &ids) != 0 ||
+        group_line(path, sizeof path, root) != 0)
         return -1;
+    maximum = ids.gid;
     if (db_read(path, &file) != 0)
         return -1;
     for (line = file.data; line != NULL && *line != '\0'; ) {
@@ -1406,7 +1538,7 @@ int db_next_gid(const char *root, gid_t *value)
         unsigned long id;
 
         if (line_length > 0 && field_is_uint(line, line_length, 2, &id) == 0 &&
-            id > maximum && id >= 1000)
+            id > maximum)
             maximum = id;
         if (end == NULL)
             break;
@@ -1736,7 +1868,8 @@ int db_del_group(const char *root, const char *name)
     }
     if (remove_line(&file, line, length) != 0)
         goto fail;
-    if (db_write_database(path, SLOP_USERDB_GROUP, file.data, file.length, 0644) != 0)
+    if (remember_ids(root, 0, gid) != 0 ||
+        db_write_database(path, SLOP_USERDB_GROUP, file.data, file.length, 0644) != 0)
         goto fail;
     free(file.data);
     return 0;
@@ -1983,6 +2116,7 @@ int db_del_user(const char *root, const char *name)
     char group_path[4096];
     char *line;
     size_t length;
+    unsigned long uid;
     int committed = 0;
     int result = -1;
 
@@ -2000,6 +2134,10 @@ int db_del_user(const char *root, const char *name)
     line = find_line(&passwd, name, &length);
     if (line == NULL) {
         errno = ENOENT;
+        goto fail;
+    }
+    if (field_is_uint(line, length, 2, &uid) != 0) {
+        errno = EINVAL;
         goto fail;
     }
     if (remove_line(&passwd, line, length) != 0)
@@ -2023,6 +2161,8 @@ int db_del_user(const char *root, const char *name)
     files[2].name = "group";
     files[2].contents = &group;
     files[2].mode = 0644;
+    if (remember_ids(root, uid, 0) != 0)
+        goto fail;
     if (commit_files(root, files, 3, &committed) != 0)
         goto fail;
     result = 0;
