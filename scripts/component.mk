@@ -8,6 +8,8 @@
 #   RELEASE_DIRECTORY where it has them: bin, the default, or libexec for a program that is no
 #                     command (D-264). Only settings.mk counts: neither the environment nor the
 #                     command line can change it, because the recipe has the place too
+#   RELEASE_LIBEXEC   with the directory bin, those of the RELEASE_PROGRAMS that the package has in
+#                     libexec anyway, such as passwd (D-243). It is checked like RELEASE_DIRECTORY
 #   RELEASE_SOURCES   the files that the recipe builds them from; none for a program that
 #                     cannot be built on Slopinux: the package then has no recipe
 #   RELEASE_TEST_ONLY yes for a package that no official channel may have, because its program is
@@ -84,6 +86,7 @@ include $(LIBRARIES:%=%/library.mk)
 BUILD_FILES := Makefile settings.mk $(SDK)/SHA256SUMS $(COMPONENT)/vars.mk $(COMPONENT)/rules.mk \
                $(LIBRARIES:%=%/vars.mk) $(LIBRARIES:%=%/library.mk)
 RELEASE_DIRECTORY := bin
+RELEASE_LIBEXEC   :=
 RELEASE_TEST_ONLY :=
 RECIPE_TREE := $(BUILD)/package/tree
 include settings.mk
@@ -92,6 +95,13 @@ ifneq ($(origin RELEASE_DIRECTORY) $(RELEASE_DIRECTORY),file libexec)
 $(error RELEASE_DIRECTORY must be bin or libexec and set in settings.mk only, not \
     "$(RELEASE_DIRECTORY)" from $(origin RELEASE_DIRECTORY))
 endif
+endif
+ifneq ($(origin RELEASE_LIBEXEC),file)
+$(error RELEASE_LIBEXEC must be set in settings.mk only, not from $(origin RELEASE_LIBEXEC))
+endif
+ifneq ($(filter-out $(if $(filter bin,$(RELEASE_DIRECTORY)),$(RELEASE_PROGRAMS)),$(RELEASE_LIBEXEC)),)
+$(error RELEASE_LIBEXEC must name some of the RELEASE_PROGRAMS, with RELEASE_DIRECTORY bin, not \
+    "$(RELEASE_LIBEXEC)")
 endif
 ifneq ($(origin RELEASE_TEST_ONLY):$(RELEASE_TEST_ONLY),file:)
 ifneq ($(origin RELEASE_TEST_ONLY):$(RELEASE_TEST_ONLY),file:yes)
@@ -222,7 +232,8 @@ ifdef RELEASE_PROGRAMS
 RELEASE_FILES = $(if $(RELEASE_TEST_ONLY),--test-only) \
                 $(if $(RELEASE_SOURCES),--sources $(sort $(RELEASE_SOURCES))) \
                 --programs $(foreach program,$(RELEASE_PROGRAMS),\
-                    $(RELEASE_DIRECTORY)/$(program)=build/bin/$(program))
+                    $(if $(filter $(program),$(RELEASE_LIBEXEC)),libexec,$(RELEASE_DIRECTORY))/$(strip \
+                    $(program))=build/bin/$(program))
 release: $(RELEASE_PROGRAMS:%=$(BUILD)/.audit-%) sdk-parts-check
 	$(CHECK_VERSION)
 	@$(PYTHON) $(SDK)/release.py prepare recipe 0.0.0 build/previous $(RELEASE_FILES)

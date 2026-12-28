@@ -298,6 +298,7 @@ one and mark the old one `Superseded by D-NNN`.
 | D-278 | `slopcc` is pinned to a release, and its files here are gone (amends D-236, D-253, D-255) | project (this file) |
 | D-279 | No program is named after a stage of the roadmap (amends D-264, D-265) | project (this file) |
 | D-280 | The SDK runs the recipe of a library's package, and a published number is not used again (amends D-240, D-261) | project (this file) |
+| D-281 | A package may have programs in `bin/` and in `libexec/` (amends D-264) | project (this file) |
 
 ---
 
@@ -4159,6 +4160,19 @@ one and mark the old one `Superseded by D-NNN`.
 - **Consequences:** older entries and [STATUS-ARCHIVE.md](STATUS-ARCHIVE.md) have the old names, except step 3 of
   D-261: that is a list of work that is still open, and `release-test` reads it. The old names are also in
   `packages/released.txt` and [LIVE-REPO.md](spam/LIVE-REPO.md) for what was published.
+
+## D-281 — A package may have programs in `bin/` and in `libexec/` (amends D-264)
+
+- **Date:** 2026-12-28 · **Status:** proposed for review.
+- **Problem:** the package `slopuser` has four programs in `bin/`, and `passwd` in `libexec/`, because a package
+  cannot hold the set-user-ID bit and may not hide `/bin/passwd` (D-243). `RELEASE_DIRECTORY` gives all programs
+  of a component's package the same place (D-264), so `slopuser` could not be released from its own repository.
+- **Choice:** `RELEASE_LIBEXEC` in `settings.mk` names those of the `RELEASE_PROGRAMS` that are in `libexec/`
+  although the directory is `bin`. As with `RELEASE_DIRECTORY`, neither the environment nor the command line can
+  change it, and `release.py` requires the same place in the recipe. A name that is not in `RELEASE_PROGRAMS`
+  stops make.
+- **Alternatives:** a place with each program, `libexec/passwd` in `RELEASE_PROGRAMS`; but these names are also
+  those of `build/bin`, of the audits and of the linker maps. Two packages; D-271 decided for one.
 
 ## D-280 — The SDK runs the recipe of a library's package, and a published number is not used again (amends D-240, D-261)
 
