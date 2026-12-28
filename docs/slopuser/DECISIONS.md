@@ -657,3 +657,22 @@ D-161 scopes the last database diagnostic to the calling thread.
   or kill the process to test cleanup, and a waiting root edit must complete.
   The tests check access denial and plaintext absence in the staged file; they
   do not claim a privileged scan of process memory.
+
+## slopuser-001 — The ID of a deleted user or group is not given again
+
+- **Date:** 2026-12-28 · **Status:** proposed for review.
+- **Problem:** `add` and `groupadd` took the highest ID in `passwd` or `group` plus one. `del` keeps the home
+  directory. So after the newest user was deleted, the next one got the same ID and owned the old files (#586).
+- **Choice:** `/etc/.slopuser.ids` has the highest user ID and the highest group ID that were deleted: a header
+  and the line `UID GID`, root's and 0600. `del` and `groupdel` write it before they change the database, with
+  the same atomic writer, and only when a number grows. An automatic ID is higher than these numbers and than
+  all that are in use. After a crash in between an ID may be passed over, but none is given twice.
+- **Root may name an old ID**, as in `slopuser add alice 1000 1000`, to give a user their files back.
+- **A record that is not exactly what `slopuser` writes** is refused, as is one that is a link, that others may
+  write, or that is not root's. Then there is no automatic ID and no deletion, `check` reports it, and the
+  message says when it may be removed. `lock` still works.
+- **Alternatives:** the owners of the directories in `/home`: needs no file, but misses files in other places
+  and a home that root has moved. Deleting the home with the user: data would be lost without a question.
+  Keeping the deleted name in `passwd`: every program that reads it would have to know that.
+- **Limits:** accounts that were deleted before this version are not in the record. If the highest possible ID,
+  4294967294, was deleted, root must name each new ID.

@@ -176,7 +176,7 @@ static int command_add(const char *root, int argc, char **argv)
     } else {
         if (db_next_uid(root, &uid) != 0 || db_next_gid(root, &gid) != 0) {
             fprintf(stderr, "%s: cannot choose uid/gid: %s\n", program,
-                    strerror(errno));
+                    db_strerror(errno));
             return 1;
         }
     }
@@ -312,7 +312,8 @@ static int command_groupadd(const char *root, int argc, char **argv)
         }
         gid = (gid_t)value;
     } else if (db_next_gid(root, &gid) != 0) {
-        fprintf(stderr, "%s: cannot choose gid: %s\n", program, strerror(errno));
+        fprintf(stderr, "%s: cannot choose gid: %s\n", program,
+                db_strerror(errno));
         return 1;
     }
     if (db_add_group(root, argv[1], gid) != 0) {

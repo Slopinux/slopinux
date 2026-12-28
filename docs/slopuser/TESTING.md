@@ -49,6 +49,10 @@ STATUS.md for a result from before 2026-12-22 mean [STATUS-ARCHIVE.md](../STATUS
   resets the target's `/etc/.slopuser.attempts` record and that malformed attempt
   state refuses the change untouched (D-194). A refused shadow edit and
   SIGKILL at `staged:shadow` must preserve both shadow and the attempt file.
+  A new user or group must get a higher ID than any deleted one, unless root names the ID (#586,
+  slopuser-001). `/etc/.slopuser.ids` must be what `slopuser` writes, byte for byte; otherwise `add`, `del`,
+  `groupadd`, `groupdel` and `check` refuse it and change nothing. A `del` that fails or is killed at that
+  file leaves the account as it was.
   Report in
   `build/reports/slopuser-*.txt` (#3).
 - `make slopuser-auth-test-run` (part of `make check`) — the D-045 hash format against
@@ -218,7 +222,9 @@ STATUS.md for a result from before 2026-12-22 mean [STATUS-ARCHIVE.md](../STATUS
   - in that session `/etc/shadow` cannot be read, `slopuser` and `login-verify` refuse the user, and `passwd`,
     which the script made set-user-ID root as an image has it, refuses another account and a wrong old
     password and changes the user's own;
-  - `getty` refuses to run without a terminal.
+  - `getty` refuses to run without a terminal;
+  - after the user and the group are deleted, the next user gets another ID, and the old home directory
+    is not theirs (#586).
 
 ## Suites that stay in Slopinux/slopinux
 

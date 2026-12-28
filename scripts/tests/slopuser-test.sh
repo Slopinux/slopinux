@@ -380,7 +380,9 @@ if ! run add rollback 3400 3400; then
     fail "add rollback"
 fi
 snapshot_db
-for fail_at in 1 2 3 4; do
+# For del, write 1 is the record of the used IDs (#586), which is written only if it changes.
+for fail_at in 1 2 3 4 5; do
+    rm -f "$ETC/.slopuser.ids"
     if run_injected "$fail_at" del rollback; then
         fail "del with injected write $fail_at failure was accepted"
     fi
@@ -418,6 +420,80 @@ if run del bob; then :; else fail "del bob"; fi
 if run add clone 0 0; then
     fail "duplicate uid/gid were accepted"
 fi
+
+# A new user or group never gets the ID of a deleted one by itself: files of the old one may be left
+# (#586). Root may name an old ID.
+CHECK_OUT=$SCRATCH/check.out
+WRITE_OUT=$SCRATCH/write.out
+IDS=$SCRATCH/ids
+mkdir -p "$IDS/home" || exit 1
+printf 'root:x:0:0:root:/root:/bin/sh\n' >"$IDS/passwd"
+printf 'root:x:0:\n' >"$IDS/group"
+printf 'root:!:19000:0:99999:7:::\n' >"$IDS/shadow"
+chmod 0600 "$IDS/shadow"
+
+# says STATUS TEXT ARGUMENT...: slopuser ends with STATUS and prints TEXT.
+says() {
+    want=$1
+    text=$2
+    shift 2
+    "$BIN" --root "$IDS" "$@" >"$WRITE_OUT" 2>&1
+    status=$?
+    cat "$WRITE_OUT" >>"$log"
+    if [ "$status" -ne "$want" ] || ! grep -qF "$text" "$WRITE_OUT"; then
+        fail "$*: status $status, not $want with '$text': $(cat "$WRITE_OUT")"
+    fi
+}
+
+record_is() {
+    if [ "$(cat "$IDS/.slopuser.ids")" != "slopuser-ids 1
+$1" ] || [ "$(stat -c %a "$IDS/.slopuser.ids")" != 600 ]; then
+        fail "the record of the used IDs is not '$1' with mode 600: $(cat "$IDS/.slopuser.ids")"
+    fi
+}
+
+says 0 'added alice (uid 1000, gid 1000)' add alice
+[ ! -e "$IDS/.slopuser.ids" ] || fail "there is a record of used IDs before anything was deleted"
+says 0 'deleted alice' del alice
+record_is '1000 999'
+says 0 'deleted group alice' groupdel alice
+record_is '1000 1000'
+says 0 'added bob (uid 1001, gid 1001)' add bob
+says 0 'deleted bob' del bob
+says 0 'added carol (uid 1002, gid 1002)' add carol
+says 0 'added alice (uid 1000, gid 1000)' add alice 1000 1000
+says 0 'deleted alice' del alice
+record_is '1001 1000'
+says 0 'added group staff (gid 1003)' groupadd staff
+says 0 'deleted group staff' groupdel staff
+says 0 'added group staff (gid 1004)' groupadd staff
+says 0 'are valid' check
+# A record that slopuser did not write is refused, and nothing changes.
+cp -p "$IDS/.slopuser.ids" "$SCRATCH/ids.good" || exit 1
+cp "$IDS/passwd" "$SCRATCH/ids.passwd" && cp "$IDS/group" "$SCRATCH/ids.group" || exit 1
+for text in '' 'garbage\n' 'slopuser-ids 1\n' 'slopuser-ids 2\n1000 1000\n' 'slopuser-ids 1\n1000\n' \
+        'slopuser-ids 1\n1000 1000' 'slopuser-ids 1\n01000 1000\n' 'slopuser-ids 1\n1000 1000 \n' \
+        'slopuser-ids 1\n 1000 1000\n' 'slopuser-ids 1\n1000 1000\nmore\n' \
+        'slopuser-ids 1\n4294967295 1000\n' 'slopuser-ids 1\n5 1000\n' 'slopuser-ids 1\n1000 5\n' 'slopuser-ids 1\n1000 -1\n' \
+        'slopuser-ids 1\n1000 1000\n\0'; do
+    printf "$text" >"$IDS/.slopuser.ids"
+    for command in 'add dave' 'groupadd dave' 'del carol' 'groupdel staff' check; do
+        # shellcheck disable=SC2086
+        says 1 "$IDS/.slopuser.ids: not as slopuser writes it" $command
+    done
+done
+rm -f "$IDS/.slopuser.ids"
+ln -s "$SCRATCH/ids.good" "$IDS/.slopuser.ids"
+says 1 "$IDS/.slopuser.ids: " add dave
+says 1 "$IDS/.slopuser.ids: " del carol
+rm -f "$IDS/.slopuser.ids"
+if ! cmp -s "$IDS/passwd" "$SCRATCH/ids.passwd" || ! cmp -s "$IDS/group" "$SCRATCH/ids.group"; then
+    fail "a refused edit changed the database"
+fi
+# No ID is left after the highest one.
+printf 'slopuser-ids 1\n4294967294 1000\n' >"$IDS/.slopuser.ids"
+says 1 'cannot choose uid/gid' add dave
+says 0 'added dave (uid 2000, gid 2000)' add dave 2000 2000
 if run passwd ghost <<EOF
 secret
 secret
@@ -466,7 +542,6 @@ expect_ok test "$(stat -c %a "$ETC/.slopuser.lock")" = 600
 
 # slopuser check: one line per problem as FILE:LINE: REASON, status 0 only when every
 # lookup can read all three files (D-077).
-CHECK_OUT=$SCRATCH/check.out
 if ! "$BIN" --root "$ETC" check >"$CHECK_OUT" 2>&1; then
     fail "check rejected a valid database: $(cat "$CHECK_OUT")"
 fi
@@ -503,7 +578,6 @@ fi
 if ! grep -q '^slopuser: check: 2 problem(s) found$' "$CHECK_OUT"; then
     fail "check did not summarise the problems: $(cat "$CHECK_OUT")"
 fi
-WRITE_OUT=$SCRATCH/write.out
 if "$BIN" --root "$ETC" add newbie 4100 4100 >"$WRITE_OUT" 2>&1; then
     fail "add wrote a database with a malformed passwd line"
 fi
@@ -552,7 +626,7 @@ fi
 # D-083: the next locked edit removes exactly the temporary files an edit killed
 # earlier can leave (NAME.tmp.PID.16-hex-digits, regular files only); other names,
 # symlinks and directories stay. `check` reports them first.
-STALE="shadow.tmp.4242.0123456789abcdef passwd.tmp.1.fedcba9876543210 .slopuser.intent.tmp.77.00112233445566aa"
+STALE="shadow.tmp.4242.0123456789abcdef passwd.tmp.1.fedcba9876543210 .slopuser.intent.tmp.77.00112233445566aa .slopuser.ids.tmp.8.00112233445566bb"
 KEPT="shadow.tmp.4242.0123456789ABCDEF shadow.tmp.x.0123456789abcdef group.tmp.12.0123456789abcdef0 group.tmp.5.0123456789abcdef passwd.tmp.6.0123456789abcdef"
 for name in $STALE shadow.tmp.4242.0123456789ABCDEF shadow.tmp.x.0123456789abcdef \
         group.tmp.12.0123456789abcdef0; do
@@ -573,7 +647,7 @@ if "$BIN" --root "$ETC" groupadd tempprobe 5200 >"$WRITE_OUT" 2>&1; then :; else
     fail "an edit with stale temporary files present failed: $(cat "$WRITE_OUT")"
 fi
 cat "$WRITE_OUT" >>"$log"
-if ! grep -qF 'slopuser: removed 3 stale temporary file(s)' "$WRITE_OUT"; then
+if ! grep -qF 'slopuser: removed 4 stale temporary file(s)' "$WRITE_OUT"; then
     fail "the edit did not report the removed files: $(cat "$WRITE_OUT")"
 fi
 for name in $STALE; do
@@ -713,9 +787,10 @@ if ! run add crash 3700 3700; then
     fail "add crash"
 fi
 snapshot_db
-for step in staged:passwd staged:shadow staged:group staged:.slopuser.intent \
+for step in staged:.slopuser.ids staged:passwd staged:shadow staged:group staged:.slopuser.intent \
         renamed:.slopuser.intent renamed:passwd renamed:shadow renamed:group; do
     label="del killed at $step"
+    rm -f "$ETC/.slopuser.ids"  # so that every del writes it
     SLOPUSER_TEST_KILL_AT=$step "$BIN" --root "$ETC" del crash >>"$log" 2>&1
     status=$?
     if [ "$status" -ne 137 ]; then
@@ -744,6 +819,17 @@ for step in staged:passwd staged:shadow staged:group staged:.slopuser.intent \
             ;;
     esac
 done
+
+# Killed after the record of the used IDs and before the rest: the account is there, and nothing is to be
+# repaired.
+snapshot_db
+rm -f "$ETC/.slopuser.ids"
+SLOPUSER_TEST_KILL_AT=renamed:.slopuser.ids "$BIN" --root "$ETC" del crash >>"$log" 2>&1
+status=$?
+if [ "$status" -ne 137 ] || ! db_unchanged || [ -n "$(leftovers)" ] || ! run check ||
+        [ "$(tail -n 1 "$ETC/.slopuser.ids")" != "3700 999" ]; then
+    fail "del killed at renamed:.slopuser.ids (status $status): $(cat "$ETC/.slopuser.ids")"
+fi
 
 # `slopuser repair` finishes a committed change without another edit (killed after
 # the first of the three files was published).
