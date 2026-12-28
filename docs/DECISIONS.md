@@ -4227,7 +4227,7 @@ one and mark the old one `Superseded by D-NNN`.
      `slopsh` of the test image. The script gets the released source and the packages that `package.toml`
      names: `slopcc` and `slopcc-bootstrap` from the pinned release, and of `sloplibc` only the headers, because
      a library is compiled and not linked.
-  4. The script must write exactly the files that `RELEASE_RECIPE` names, with the mode 0644.
+  4. The script must write exactly the files that `RELEASE_RECIPE` names, regular ones with the mode 0644.
   5. The package is made again when the content or the list of what it is made from has changed, so a
      source that was removed cannot stay in it.
 - **Choice, the number:** `scripts/sdk-published` has a line for each published SDK, with a SHA-256 of the files

@@ -63,9 +63,9 @@ def dependencies(manifest, deps, packages, include):
 
 
 def made(tree):
-    """{place: mode} of all that the script wrote. A link, and a directory with nothing in it,
-    count as files that nobody asked for."""
-    return {path.relative_to(tree).as_posix(): stat.S_IMODE(path.lstat().st_mode)
+    """{place: type and mode} of all that the script wrote. A link, and a directory with nothing in
+    it, count as files that nobody asked for."""
+    return {path.relative_to(tree).as_posix(): path.lstat().st_mode
             for path in tree.rglob("*")
             if path.is_symlink() or not path.is_dir() or not any(path.iterdir())}
 
@@ -82,10 +82,10 @@ def main():
     args = parser.parse_args()
 
     os.umask(0o022)
-    # An earlier result is removed, so the place is checked first. A link in it could lead to another
-    # directory of build/.
-    out = Path(os.path.abspath(release.below_build(args.out)))
-    if out != Path(os.path.realpath(out)):
+    # An earlier result is removed, so the place is checked first, and only the checked path is used. A
+    # link could lead to another directory of build/.
+    out = release.below_build(args.out)
+    if out != Path(os.path.abspath(args.out)):
         release.refuse(f"{args.out}: goes through a link")
     if out.is_dir():
         shutil.rmtree(out)
@@ -109,11 +109,11 @@ def main():
                             env={"PATH": "/usr/bin:/bin", "DESTDIR": str(out / "tree")})
     if result.returncode:
         release.refuse(f"the recipe failed with status {result.returncode}")
-    wanted, found = dict.fromkeys(args.files, 0o644), made(out / "tree")
+    wanted, found = dict.fromkeys(args.files, stat.S_IFREG | 0o644), made(out / "tree")
     if found != wanted:
         wrong = sorted(place for place in found.keys() | wanted.keys()
                        if found.get(place) != wanted.get(place))
-        release.refuse(f"not the files of the package, or not with the mode 0644: {wrong}")
+        release.refuse(f"not the files of the package, or not regular ones with the mode 0644: {wrong}")
     print(f"run-recipe.py: the recipe of {args.name} {args.version} made {len(wanted)} files")
 
 

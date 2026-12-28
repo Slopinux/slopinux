@@ -417,7 +417,7 @@ the file of the component it tests.
   what a compiler made (D-280). No earlier number may be missing there.
 - `make run-recipe-test` (part of `check`) — `run-recipe.py` in the SDK, with small recipes that compile
   nothing (D-280). The good one must make exactly the files of the package. Refused are a file too many, a
-  missing one, a link, an empty directory, another mode, a failure, a source that is not released, a package
+  missing one, a link, a pipe, an empty directory, another mode, a failure, a source that is not released, a package
   that `package.toml` does not name, and a place outside `build/` or behind a link; what is there must stay.
 - `make split-test` (part of `check`) — writes the own repository of each component that has a
   `repository/split.toml` with `scripts/split-component.py`

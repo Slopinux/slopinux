@@ -775,14 +775,14 @@ script = "./build.sh"
     check(status == 0 and output.count("run-recipe.py: the recipe of") == 1,
           f"the package was made again without a reason: {output}")
     # A source that was removed is in neither the archive nor the package, without `make clean`.
+    # Nothing else changes between the two builds.
+    recipe.write_text(RECIPE)
     extra = out / "slopcrypto/src/extra.c"
     extra.write_text("int slopcrypto_extra(void) { return 1; }\n")
     give(extra)
     status, output = release(str(built / "lib/libslopcrypto.a"))
     check(status == 0 and b"extra.o" in (built / "lib/libslopcrypto.a").read_bytes(), output)
     extra.unlink()
-    recipe.write_text(RECIPE)
-    os.utime(recipe, (0, 0))  # nothing is newer than the package now
     status, output = release()
     check(status == 0 and (package / "lib/libslopcrypto.a").read_bytes() == library
           and (built / "lib/libslopcrypto.a").read_bytes() == library,
