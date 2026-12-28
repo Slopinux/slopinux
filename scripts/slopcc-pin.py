@@ -13,8 +13,9 @@ OUT then has, for each package NAME of the release,
   recipes/NAME/{package.toml,build.sh,sources/}  the recipe, if the package has one
 and beside them slopcc.lock, a copy of LOCK, and SHA256SUMS of all these files. If OUT was made
 from the same LOCK, nothing is written, and any file that is changed, new, missing or has another
-mode stops the program. If LOCK is another one, OUT is made again. An OUT without a slopcc.lock is
-never removed.
+mode stops the program. If LOCK is another one, OUT is made again. An OUT that has anything else
+beside these four, or has some of them without slopcc.lock, was not made by this program and is never
+removed.
 """
 import hashlib
 import io
@@ -117,15 +118,28 @@ def read(content):
     return out
 
 
+def ours(path):
+    """Whether unpack made this directory. The lock is its first file and the last that goes, so a
+    stopped run leaves one that has it or is empty."""
+    if path.is_symlink() or not path.is_dir():
+        return False
+    names = set(os.listdir(path))
+    return not names or "slopcc.lock" in names and \
+        names <= {"slopcc.lock", "SHA256SUMS", "packages", "recipes"}
+
+
 def unpack(files, lock, out):
-    """Write OUT beside its place first, so that a stopped run leaves no part of it there. Only what
-    has a slopcc.lock is replaced: that is written first, so a part has it too."""
+    """Write OUT beside its place first, so that a stopped run leaves no part of it there."""
     new = out.with_name(f"{out.name}.new")
     old = [path for path in (new, out) if os.path.lexists(path)]
     for path in old:
-        if path.is_symlink() or not (path / "slopcc.lock").is_file():
+        if not ours(path):
             refuse(f"{path} is there, but was not made by this program: move it or delete it")
     for path in old:
+        for name in ("packages", "recipes"):
+            if (path / name).exists():
+                shutil.rmtree(path / name)
+        (path / "SHA256SUMS").unlink(missing_ok=True)
         shutil.rmtree(path)
     release.write(new / "slopcc.lock", lock)
     for name, content in files.items():

@@ -25,7 +25,9 @@ make fetches nothing when that file has the right sum.
   Another line in the lock must give the other release's tools to the build. A wrong sum, a truncated
   or failed download, a damaged kept file, a lock that is not one https line, a release whose lists do
   not name exactly its files and any change of what was unpacked must be noticed, and the next make
-  must work when the cause is gone. About 1 minute.
+  must work when the cause is gone. A directory that it did not make must stay, also one with a file
+  `slopcc.lock` like `slopcc-build/`. An update is stopped at each of its changes, and the next run
+  must go on. About 20 seconds.
 - `make recipe-compiler-test` (part of `make check`; D-277,
   `tests/slopcc-build/recipe_compiler_test.py`) — the recipe of every component that builds with
   `slopcc`, as its release has it. With a local repository that has only stand-ins for 0.1.0 and

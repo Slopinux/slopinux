@@ -12,7 +12,9 @@ writes down each call. make runs with a lock, a download directory and a BUILD o
     lock that is not one https line and any change of what was unpacked must be noticed. After the
     cause is gone the next make must work;
   - so must a release whose lists do not name exactly its files, one with a link, a device or two
-    entries of one name, and a host without curl.
+    entries of one name, and a host without curl;
+  - a directory that the program did not make must stay, also one that has a slopcc.lock as
+    slopcc-build/ has. A run that is stopped at any of its changes must not stop the next one.
 Last, slopcc-build/slopcc.lock must have the form that released_inputs.py accepts.
 
 Environment: BUILD, MAKE.
@@ -45,6 +47,23 @@ echo "$*" >>"{CALLS}"
 name="{SERVED}/${{11##*/}}"
 [ -e "$name" ] || {{ echo half >"${{10}}"; echo "curl: broken" >&2; exit 18; }}
 exec cp "$name" "${{10}}"
+"""
+# Runs slopcc-pin.py, but ends it at its change number N below a directory.
+STOP = """
+import os, runpy, sys
+top, left = sys.argv.pop(1), int(sys.argv.pop(1))
+CHANGES = {"os.mkdir", "os.remove", "os.rename", "os.rmdir", "os.chmod"}
+def hook(event, args):
+    global left
+    if event == "open" and isinstance(args[2], int) and args[2] & (os.O_WRONLY | os.O_RDWR) \\
+            and str(args[0]).startswith(top) or event in CHANGES:
+        left -= 1
+        if left < 0:
+            os._exit(9)
+sys.addaudithook(hook)
+sys.path.insert(0, os.path.dirname(sys.argv[1]))
+del sys.argv[0]
+runpy.run_path(sys.argv[0], run_name="__main__")
 """
 checks = 0
 
@@ -149,6 +168,33 @@ def good(files, what, fetches, target=None):
     check(calls == fetches, f"{what}: curl ran {calls} times, not {fetches}")
 
 
+def stopped():
+    """Every place where an update can be stopped; the next run must go on."""
+    small = [with_sums({"slopcc/tree/package.toml": (0o644, text),
+                        "slopcc/tree/payload/bin/slopcc": (0o755, text),
+                        "slopcc/recipe/build.sh": (0o644, text)}) for text in (b"one", b"two")]
+    pin("small-0.tar", archive(small[0]))
+    old = PIN.read_text()
+    good(small[0], "a small release", 1)
+    pin("small-1.tar", archive(small[1]))
+    new = PIN.read_text()
+    good(small[1], "another small release", 1)
+    points = 0
+    while True:
+        PIN.write_text(old)
+        good(small[0], f"the old release before stop {points}", 0)
+        PIN.write_text(new)
+        status = subprocess.run([sys.executable, "-B", "-c", STOP, OUT.parent, str(points),
+                                 "scripts/slopcc-pin.py", PIN, DOWNLOADS, OUT], cwd=ROOT,
+                                capture_output=True, check=False).returncode
+        good(small[1], f"after a run that was stopped at its change {points}", 0)
+        if status == 0:
+            break
+        check(status == 9, f"stop {points}: status {status}")
+        points += 1
+    check(points > 15, f"an update has only {points} changes to stop at")
+
+
 def main():
     global OUT, STAMP
     shutil.rmtree(WORK, ignore_errors=True)
@@ -222,6 +268,18 @@ def main():
     (part / "slopcc.lock").write_text(PIN.read_text())
     good(files, "after a stopped run", 0)
     check(not part.exists(), "the part of a stopped run is left")
+    # A foreign directory can have a file with the name of the lock, or one of the other names.
+    for names in (("slopcc.lock", "rules.mk"), ("packages/theirs",)):
+        shutil.rmtree(OUT)
+        for name in names:
+            (OUT / name).parent.mkdir(parents=True, exist_ok=True)
+            (OUT / name).write_text("theirs\n")
+        refused(f"{OUT} is there, but was not made by", f"a directory with {names}", 0)
+        check(all((OUT / name).read_text() == "theirs\n" for name in names),
+              f"a directory with {names} was changed")
+    shutil.rmtree(OUT)
+    stopped()
+    pin("one.tar", real)
 
     # Another release: slopas has one more byte, which changes only its hash.
     mode, content = files["slopcc/tree/payload/bin/slopas"]
