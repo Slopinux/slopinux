@@ -53,10 +53,10 @@ Edit a row only when a component's state changes.
 | sloptls | UNIT-TESTED | [its own repository](https://github.com/Slopinux/sloptls/blob/main/docs/sloptls/STATUS.md) |
 | slopnet | SYSTEM-TESTED | [its own repository](https://github.com/Slopinux/slopnet/blob/main/docs/slopnet/STATUS.md) |
 | slopcc | UNIT-TESTED | [its own repository](https://github.com/Slopinux/slopcc/blob/main/docs/slopcc/STATUS.md); 0.1.2 is pinned here ([tests](slopcc-build/TESTING.md)) |
-| slopauth | SYSTEM-TESTED | [slopauth](slopauth/STATUS.md) |
-| slopuser | SYSTEM-TESTED | [slopuser](slopuser/STATUS.md) |
-| getty/login | SYSTEM-TESTED | [slopuser](slopuser/STATUS.md) |
-| passwd | SYSTEM-TESTED | [slopuser](slopuser/STATUS.md) |
+| slopauth | SYSTEM-TESTED | [slopuser's repository](https://github.com/Slopinux/slopuser/blob/main/docs/slopauth/STATUS.md) |
+| slopuser | SYSTEM-TESTED | [its own repository](https://github.com/Slopinux/slopuser/blob/main/docs/slopuser/STATUS.md) |
+| getty/login | SYSTEM-TESTED | [its own repository](https://github.com/Slopinux/slopuser/blob/main/docs/slopuser/STATUS.md) |
+| passwd | SYSTEM-TESTED | [its own repository](https://github.com/Slopinux/slopuser/blob/main/docs/slopuser/STATUS.md) |
 
 ## Shared infrastructure
 
@@ -184,7 +184,7 @@ Shared build, test, CI and image issues. Component issues are in the component's
    collects the *Known issues* here and in the component files; its proposed criteria
    need the owner's confirmation before it starts. A bug that blocks current work is
    still fixed in that work.
-6. Independent review of `passwd`: [slopuser](slopuser/STATUS.md#next-tasks).
+6. Independent review of `passwd`: [slopuser](https://github.com/Slopinux/slopuser/blob/main/docs/slopuser/STATUS.md#next-tasks).
 7. The installer from packages (D-284): [stage10](stage10/STATUS.md#next-tasks). When a `spam` with
    spam-004 is used here, `stage6-packages-test` can install `slopbase` too. An installed system also
    needs a way to update its kernel, which is in no package.
@@ -198,8 +198,9 @@ Shared build, test, CI and image issues. Component issues are in the component's
     `sloptls`, `sloplibc`, `slopnet` and `sloplogd` are changed only in their own repositories since
     2026-12-27, `spam`, `sloplog`, `slopinit` and `slopctl` since 2026-12-28. All of them are released
     from there. `slopsetup`, `slopinstall`, `test-journal-record` and `test-crash-writer` (D-279) have moved on
-    2026-12-28 and are released from there too, as 0.1.0. `slopcrypto` has moved too (D-263); its first
-    release needs a recipe, for which SDK 4 has the rules (D-280). `slopuser` is the only one that is still here. After that come the SDK from a
+    2026-12-28 and are released from there too, as 0.1.0. `slopcrypto` (D-263) and
+    `slopuser` (D-282) have moved on the same day, so every component has a repository of its own now. The first
+    releases of these two are next, `slopcrypto` first. After that come the SDK from a
     pinned release and `slopcc`'s package without the library
     ([#523](https://github.com/Slopinux/slopinux/issues/523)). The twelve programs that need `slopcc` 0.1.2 (D-277) no longer wait for it. `slopcc` is changed only in its own
     repository, and `slopcc-build/slopcc.lock` pins its release here (D-278).
