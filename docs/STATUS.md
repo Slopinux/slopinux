@@ -39,7 +39,7 @@ Edit a row only when a component's state changes.
 | slopfetch | UNIT-TESTED | [its own repository](https://github.com/Slopinux/slopfetch/blob/main/docs/slopfetch/STATUS.md) |
 | slopmatrix | SYSTEM-TESTED | [its own repository](https://github.com/Slopinux/slopmatrix/blob/main/docs/slopmatrix/STATUS.md) |
 | slopinit | SYSTEM-TESTED | [its own repository](https://github.com/Slopinux/slopinit/blob/main/docs/slopinit/STATUS.md) |
-| slopctl | SYSTEM-TESTED | [slopctl](slopctl/STATUS.md) |
+| slopctl | SYSTEM-TESTED | [its own repository](https://github.com/Slopinux/slopctl/blob/main/docs/slopctl/STATUS.md) |
 | slopgfx | INTEGRATION-TESTED | [its own repository](https://github.com/Slopinux/slopgfx/blob/main/docs/slopgfx/STATUS.md) |
 | sloplogd | SYSTEM-TESTED | [its own repository](https://github.com/Slopinux/sloplogd/blob/main/docs/sloplogd/STATUS.md) |
 | sloplog | SYSTEM-TESTED | [its own repository](https://github.com/Slopinux/sloplog/blob/main/docs/sloplog/STATUS.md) |
@@ -47,7 +47,7 @@ Edit a row only when a component's state changes.
 | slopsh | SYSTEM-TESTED | [its own repository](https://github.com/Slopinux/slopsh/blob/main/docs/slopsh/STATUS.md) |
 | slopsh editor | SYSTEM-TESTED | [its own repository](https://github.com/Slopinux/slopsh/blob/main/docs/slopsh/STATUS.md) |
 | slopsh UBSan and lexer/parser suite | UNIT-TESTED | [its own repository](https://github.com/Slopinux/slopsh/blob/main/docs/slopsh/STATUS.md) |
-| SPAM | SYSTEM-TESTED | [spam](spam/STATUS.md) |
+| SPAM | SYSTEM-TESTED | [its own repository](https://github.com/Slopinux/spam/blob/main/docs/spam/STATUS.md); [the live repository](spam/LIVE-REPO.md) is described here |
 | slopcrypto | UNIT-TESTED | [slopcrypto](slopcrypto/STATUS.md) |
 | sloptls | UNIT-TESTED | [its own repository](https://github.com/Slopinux/sloptls/blob/main/docs/sloptls/STATUS.md) |
 | slopnet | SYSTEM-TESTED | [its own repository](https://github.com/Slopinux/slopnet/blob/main/docs/slopnet/STATUS.md) |
@@ -178,7 +178,7 @@ Shared build, test, CI and image issues. Component issues are in the component's
 ## Next tasks (in priority order)
 
 1. Display: [slopgfx](https://github.com/Slopinux/slopgfx/blob/main/docs/slopgfx/STATUS.md#next-tasks) (owner request 2026-12-10).
-2. Stage 8, SPAM: [spam](spam/STATUS.md#next-tasks).
+2. Stage 8, SPAM: [spam](https://github.com/Slopinux/spam/blob/main/docs/spam/STATUS.md#next-tasks).
 3. Stage 8 #14, the compiler: [slopcc](https://github.com/Slopinux/slopcc/blob/main/docs/slopcc/STATUS.md#next-tasks).
 4. Allocation-free PID 1 (owner rule, D-121): [slopinit](https://github.com/Slopinux/slopinit/blob/main/docs/slopinit/STATUS.md#next-tasks).
 5. Stage 7 (bugs and known issues, D-032), deferred until after Stage 8 (D-064). It
@@ -197,9 +197,8 @@ Shared build, test, CI and image issues. Component issues are in the component's
 11. A repository for every program and library (D-258):
     [the order](DECENTRALIZATION.md#the-order). `slopbox`, `slopsh`, `slopgfx`,
     `sloptls`, `sloplibc`, `slopnet` and `sloplogd` are changed only in their own repositories since
-    2026-12-27, `sloplog` and `slopinit` since 2026-12-28. All of them are released
-    from there. Next are `slopctl`, which pins `slopinit`'s header, and `stage6-journal-record`, which pins
-    `sloplogd`'s (D-272). `slopcrypto`'s repository can be written (D-263). After that come the SDK from a
+    2026-12-27, `spam`, `sloplog`, `slopinit` and `slopctl` since 2026-12-28. All of them are released
+    from there. Next is `stage6-journal-record`, which pins `sloplogd`'s header (D-272). `slopcrypto`'s repository can be written (D-263). After that come the SDK from a
     pinned release and `slopcc`'s package without the library
     ([#523](https://github.com/Slopinux/slopinux/issues/523)). The twelve programs that need `slopcc` 0.1.2 (D-277) no longer wait for it. `slopcc` is changed only in its own
     repository, and `slopcc-build/slopcc.lock` pins its release here (D-278).
