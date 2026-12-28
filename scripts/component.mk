@@ -192,7 +192,7 @@ sdk-parts-check: $(RELEASE_PROGRAMS:%=$(BUILD)/.audit-%)
 	    case " $(RELEASE_PROGRAMS) " in *" $$program "*) ;; \
 	        *) echo "sdk-parts-check: $$program is not in RELEASE_PROGRAMS" >&2; exit 1 ;; \
 	    esac; \
-	    if [ "$$(head -n 1 $(BIN)/$$program | tr -d '\0')" != '#!/bin/slopsh' ]; then \
+	    if ! printf '%s\n' '#!/bin/slopsh' | cmp -s -n 14 - $(BIN)/$$program; then \
 	        echo "sdk-parts-check: $$program is not a slopsh script" >&2; exit 1; \
 	    fi; \
 	done

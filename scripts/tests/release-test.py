@@ -707,6 +707,9 @@ def test_program_release():
             (b"#!/bin/slopsh\necho hello\n", scripts, "rolled back"),
             (program.read_bytes(), scripts, "slophello is not a slopsh script"),
             (b"#!/bin/sh\necho hello\n", scripts, "slophello is not a slopsh script"),
+            (b"#!/bin/slop\0sh\necho hello\n", scripts, "slophello is not a slopsh script"),
+            (b"#!/bin/slopsh\r\necho hello\r\n", scripts, "slophello is not a slopsh script"),
+            (b"#!/bin/slopsh", scripts, "slophello is not a slopsh script"),
             (b"#!/bin/slopsh\necho hello\n", scripts.replace("hello", "hello other"),
              "other is not in RELEASE_PROGRAMS")):
         program.write_bytes(content)
