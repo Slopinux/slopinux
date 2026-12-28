@@ -634,6 +634,33 @@ def test_program_release():
         check(status != 0 and "must be bin or libexec" in output and not files,
               f"RELEASE_DIRECTORY {word!r}: {output}")
 
+    # RELEASE_LIBEXEC (D-281): one of two programs is in libexec/, the other in bin/.
+    shutil.copy2(top / "build/bin/slophello", top / "build/bin/second")
+    (top / "build/bin/second.map").write_text("")
+    (top / "slophello/rules.mk").write_text(
+        "$(BUILD)/.audit-slophello $(BUILD)/.audit-second:\n\t@touch $@\n")
+    both = "RELEASE_PROGRAMS := slophello second\n"
+    second = both + "RELEASE_LIBEXEC := second\n"
+    script.write_text(in_bin + '\nmkdir -p "$DESTDIR/libexec"\n'
+                      'cp "$DESTDIR/bin/slophello" "$DESTDIR/libexec/second"\n')
+    for environment in ({}, {"RELEASE_LIBEXEC": "slophello"}):
+        status, output, files = make(second, environment=environment)
+        programs = {name for name in files if name.startswith("tree/payload/") and "/" in name[13:]}
+        check(status == 0 and "rolled back" in output and
+              programs == {"tree/payload/bin/slophello", "tree/payload/libexec/second"},
+              f"{environment}: {programs}, {output}")
+    status, output, files = make(both)  # the recipe has it in libexec/
+    check(status != 0 and "does not write $DESTDIR/bin/second" in output and not files, output)
+    for arguments in (("RELEASE_LIBEXEC=second",), ("RELEASE_LIBEXEC=",), ("-e",)):
+        status, output, files = make(second, *arguments, environment={"RELEASE_LIBEXEC": "second"})
+        check(status != 0 and "set in settings.mk only" in output and not files,
+              f"{arguments}: {output}")
+    for more in ("RELEASE_LIBEXEC := third\n", "RELEASE_LIBEXEC := second third\n",
+                 "RELEASE_LIBEXEC := libexec/second\n", libexec + "RELEASE_LIBEXEC := second\n"):
+        status, output, files = make(both + more)
+        check(status != 0 and "must name some of the RELEASE_PROGRAMS" in output and not files,
+              f"{more}: {output}")
+
     # RELEASE_TEST_ONLY (D-265): empty or yes, only from settings.mk, and with the manifest's line.
     script.write_text(in_bin)
     manifest = top / "recipe/package.toml.in"
