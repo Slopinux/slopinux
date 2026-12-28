@@ -160,6 +160,14 @@ def test_make():
     os.utime(LOCK)
     check(kernel_of("with a new time only", "7.4.0-one") == first, "make built something for a time")
 
+    LOCK.write_bytes(locks["7.4.0-one"].rstrip())
+    check(kernel_of("a lock without a line end", "7.4.0-one") == first and
+          kernel_of("a lock without a line end, again", "7.4.0-one") == first,
+          "make built something for a line end")
+    shutil.rmtree(out)
+    kernel_of("a lock without a line end and no kernel", "7.4.0-one")
+    first = kernel_of("the same again", "7.4.0-one")
+
     lock("7.4.0-two")
     second = kernel_of("another lock with an old time", "7.4.0-two")
     check(second[0] > first[0] and second[1] > first[1], "the drivers were not chosen again")
