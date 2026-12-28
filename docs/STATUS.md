@@ -38,11 +38,11 @@ Edit a row only when a component's state changes.
 | slophello | SYSTEM-TESTED | below |
 | slopfetch | UNIT-TESTED | [its own repository](https://github.com/Slopinux/slopfetch/blob/main/docs/slopfetch/STATUS.md) |
 | slopmatrix | SYSTEM-TESTED | [its own repository](https://github.com/Slopinux/slopmatrix/blob/main/docs/slopmatrix/STATUS.md) |
-| slopinit | SYSTEM-TESTED | [slopinit](slopinit/STATUS.md) |
+| slopinit | SYSTEM-TESTED | [its own repository](https://github.com/Slopinux/slopinit/blob/main/docs/slopinit/STATUS.md) |
 | slopctl | SYSTEM-TESTED | [slopctl](slopctl/STATUS.md) |
 | slopgfx | INTEGRATION-TESTED | [its own repository](https://github.com/Slopinux/slopgfx/blob/main/docs/slopgfx/STATUS.md) |
 | sloplogd | SYSTEM-TESTED | [its own repository](https://github.com/Slopinux/sloplogd/blob/main/docs/sloplogd/STATUS.md) |
-| sloplog | SYSTEM-TESTED | [sloplog](sloplog/STATUS.md) |
+| sloplog | SYSTEM-TESTED | [its own repository](https://github.com/Slopinux/sloplog/blob/main/docs/sloplog/STATUS.md) |
 | slopbox | INTEGRATION-TESTED | [its own repository](https://github.com/Slopinux/slopbox/blob/main/docs/slopbox/STATUS.md) |
 | slopsh | SYSTEM-TESTED | [its own repository](https://github.com/Slopinux/slopsh/blob/main/docs/slopsh/STATUS.md) |
 | slopsh editor | SYSTEM-TESTED | [its own repository](https://github.com/Slopinux/slopsh/blob/main/docs/slopsh/STATUS.md) |
@@ -114,8 +114,7 @@ Shared build, test, CI and image issues. Component issues are in the component's
   default and #565 changed the text of `scripts/toolchain.mk`. The change has no effect on programs, and
   with `--sdk 2` the same packages pass. It matters only when the locks of the images are committed.
   Proposed: leave the rule as it is and make every following release with SDK 3; the owners decide.
-  `sloplibc` still pins SDK 2 and changes to SDK 3 together with its recipe. `sloptls` 0.1.0 can stay
-  with SDK 2: its release is only source, and the archive is the same with both.
+  `sloptls` 0.1.0 can stay with SDK 2: its release is only source, and the archive is the same with both.
 - Nobody watches yet for the fixes of Linux 7.4 (7.4.1 and later), which the images are to get.
   The owners still have to decide who does (D-257).
 - The initramfs is uncompressed. The Stage 1/2 test archives contain only `/init`; the
@@ -181,7 +180,7 @@ Shared build, test, CI and image issues. Component issues are in the component's
 1. Display: [slopgfx](https://github.com/Slopinux/slopgfx/blob/main/docs/slopgfx/STATUS.md#next-tasks) (owner request 2026-12-10).
 2. Stage 8, SPAM: [spam](spam/STATUS.md#next-tasks).
 3. Stage 8 #14, the compiler: [slopcc](https://github.com/Slopinux/slopcc/blob/main/docs/slopcc/STATUS.md#next-tasks).
-4. Allocation-free PID 1 (owner rule, D-121): [slopinit](slopinit/STATUS.md#next-tasks).
+4. Allocation-free PID 1 (owner rule, D-121): [slopinit](https://github.com/Slopinux/slopinit/blob/main/docs/slopinit/STATUS.md#next-tasks).
 5. Stage 7 (bugs and known issues, D-032), deferred until after Stage 8 (D-064). It
    collects the *Known issues* here and in the component files; its proposed criteria
    need the owner's confirmation before it starts. A bug that blocks current work is
@@ -198,9 +197,9 @@ Shared build, test, CI and image issues. Component issues are in the component's
 11. A repository for every program and library (D-258):
     [the order](DECENTRALIZATION.md#the-order). `slopbox`, `slopsh`, `slopgfx`,
     `sloptls`, `sloplibc`, `slopnet` and `sloplogd` are changed only in their own repositories since
-    2026-12-27. Their first releases are next, `sloplogd`'s first: `sloplog`, `slopinit` and
-    `stage6-journal-record` pin its header, and `slopctl` then `slopinit`'s (D-272). `slopcrypto`'s
-    repository can be written (D-263). After that come the SDK from a pinned release and `slopcc`'s
+    2026-12-27, `sloplog` and `slopinit` since 2026-12-28. The first releases of `sloplibc`, `sloplog` and
+    `slopinit` are next; the others are released. `stage6-journal-record` can pin `sloplogd`'s header now, and
+    `slopctl` pins `slopinit`'s after that release (D-272). `slopcrypto`'s repository can be written (D-263). After that come the SDK from a pinned release and `slopcc`'s
     package without the library ([#523](https://github.com/Slopinux/slopinux/issues/523)). The twelve
     programs that need `slopcc` 0.1.2 (D-277) no longer wait for it. `slopcc` is changed only in its own
     repository, and `slopcc-build/slopcc.lock` pins its release here (D-278).
