@@ -250,18 +250,20 @@ def component_file(name):
 
 
 def below_build(name):
-    """The path of a file or directory below build/, checked before anything there is changed."""
-    out = Path(name)
-    if Path.cwd() / "build" not in Path(os.path.realpath(out)).parents:
-        refuse(f"{out}: not below the build/ of this directory")
-    return out
+    """Where the name leads, if that is below build/. Who removes something there must use this path
+    and not the name: after a link, `..` means another directory than in the text of the name."""
+    real = Path(os.path.realpath(name))
+    if Path.cwd() / "build" not in real.parents:
+        refuse(f"{name}: not below the build/ of this directory")
+    return real
 
 
 def new_directory(name):
     out = Path(name)
     if os.path.lexists(out):
         refuse(f"{out}: exists already")
-    return below_build(out)
+    below_build(out)
+    return out
 
 
 def library_sources(library, names):
