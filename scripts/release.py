@@ -27,6 +27,10 @@ release.py source NAME VERSION OUT --sources FILE...
                              directory, such as LICENSE, is put into NAME/ itself.
     OUT/SHA256SUMS
 
+release.py remove OUT...
+  Removes what an earlier `prepare` or `source` wrote, or a stopped one. Each OUT must be a
+  directory below build/ that is reached without a link, or not be there.
+
 release.py try OUT SPAM [--previous OLD]
   Makes a whole release of OUT with the program SPAM, in a directory below build/ that is
   removed at the end: keys, signed archives, a repository, a client that installs the
@@ -45,6 +49,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import signal
 import stat
 import subprocess
@@ -256,6 +261,24 @@ def below_build(name):
     if Path.cwd() / "build" not in real.parents:
         refuse(f"{name}: not below the build/ of this directory")
     return real
+
+
+def earlier_result(name):
+    """The path of a directory below build/ that may be removed, or of none. Through a link the name
+    could mean another directory there than the one that it seems to."""
+    out = below_build(name)
+    if out != Path(os.path.abspath(name)):
+        refuse(f"{name}: goes through a link")
+    if out.exists() and not out.is_dir():
+        refuse(f"{name}: not a directory")
+    return out
+
+
+def remove(args):
+    """All of them are checked before the first is removed."""
+    for out in [earlier_result(name) for name in args.out]:
+        if out.exists():
+            shutil.rmtree(out)
 
 
 def new_directory(name):
@@ -475,7 +498,7 @@ def trial(scratch, program, releases):
 def main():
     parser = argparse.ArgumentParser(description="Prepare a component's release and try it.",
                                      allow_abbrev=False)
-    actions = parser.add_subparsers(required=True, metavar="prepare|source|try")
+    actions = parser.add_subparsers(required=True, metavar="prepare|source|remove|try")
     action = actions.add_parser("prepare", allow_abbrev=False)
     action.set_defaults(run=prepare)
     action.add_argument("recipe",
@@ -494,6 +517,9 @@ def main():
     action.add_argument("version", help="MAJOR.MINOR.PATCH")
     action.add_argument("out", help="new directory below build/")
     action.add_argument("--sources", nargs="+", required=True, metavar="FILE")
+    action = actions.add_parser("remove", allow_abbrev=False)
+    action.set_defaults(run=remove)
+    action.add_argument("out", nargs="+", help="directory below build/")
     action = actions.add_parser("try", allow_abbrev=False)
     action.set_defaults(run=attempt)
     action.add_argument("out", type=Path, help="what prepare wrote")
