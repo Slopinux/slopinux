@@ -51,6 +51,8 @@ REFUSED = {
     "a link to nothing": ('/bin/ln -s nothing "$DESTDIR/lib/b"', "['lib/b']"),
     "a link in the place of a file": ('rm "$DESTDIR/lib/a"\n/bin/ln -s ../include/tool.h '
                                       '"$DESTDIR/lib/a"', "['lib/a']"),
+    "a pipe in the place of a file": ('rm "$DESTDIR/lib/a"\n/usr/bin/mkfifo -m 644 "$DESTDIR/lib/a"',
+                                      "['lib/a']"),
     "an empty directory": ('mkdir "$DESTDIR/lib/c"', "['lib/c']"),
     "a missing file": ('rm "$DESTDIR/lib/a"', "['lib', 'lib/a']"),  # lib/ is then empty
     "an executable file": ('/bin/chmod 755 "$DESTDIR/lib/a"', "['lib/a']"),
@@ -114,17 +116,21 @@ def main():
     outside = "not below the build/"
     refused("a place outside build/", run(GOOD, out="package"), outside)
     check(not (WORK / "package").exists(), "a refused place was made")
-    kept = {name: WORK / name for name in ("package", "other/package", "build/kept")}
+    kept = {name: WORK / name for name in ("package", "other/package", "build/kept", "build/sub/dir")}
     for directory in kept.values():
         directory.mkdir(parents=True)
         (directory / "marker").write_text("kept\n")
     (WORK / "build/link").symlink_to("kept")
     (WORK / "build/out").symlink_to("../other")
+    (WORK / "build/deep").symlink_to("sub/dir")
     (WORK / "build/file").write_text("kept\n")
     for out, message in (("package", outside), (str(WORK / "package"), outside),
                          ("build/../package", outside), ("build", outside), ("build/.", outside),
                          ("build/out/package", outside), ("build/link", "goes through a link"),
-                         ("build/link/new", "goes through a link"), ("build/file", "exists already")):
+                         ("build/link/new", "goes through a link"),
+                         # The first is build/package, but its text without the link is package.
+                         ("build/deep/../../package", "goes through a link"),
+                         ("build/deep/../dir", "goes through a link"), ("build/file", "exists already")):
         refused(f"the place {out}", run(GOOD, out=out), message)
         check(all((path / "marker").read_text() == "kept\n" for path in kept.values())
               and (WORK / "build/link").is_symlink() and (WORK / "build/file").is_file()
