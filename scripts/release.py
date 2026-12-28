@@ -249,13 +249,19 @@ def component_file(name):
     return contents(name)
 
 
+def below_build(name):
+    """The path of a file or directory below build/, checked before anything there is changed."""
+    out = Path(name)
+    if Path.cwd() / "build" not in Path(os.path.realpath(out)).parents:
+        refuse(f"{out}: not below the build/ of this directory")
+    return out
+
+
 def new_directory(name):
     out = Path(name)
     if os.path.lexists(out):
         refuse(f"{out}: exists already")
-    if Path.cwd() / "build" not in Path(os.path.realpath(out)).parents:
-        refuse(f"{out}: not below the build/ of this directory")
-    return out
+    return below_build(out)
 
 
 def library_sources(library, names):

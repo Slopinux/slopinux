@@ -4228,9 +4228,11 @@ one and mark the old one `Superseded by D-NNN`.
      names: `slopcc` and `slopcc-bootstrap` from the pinned release, and of `sloplibc` only the headers, because
      a library is compiled and not linked.
   4. The script must write exactly the files that `RELEASE_RECIPE` names, with the mode 0644.
+  5. The package is made again when the content or the list of what it is made from has changed, so a
+     source that was removed cannot stay in it.
 - **Choice, the number:** `scripts/sdk-published` has a line for each published SDK, with a SHA-256 of the files
-  that no compiler made. `sdk-test` fails if the SDK has a published number but other such files. An agent
-  adds the line after a release; `sdk-test` prints it.
+  that no compiler made. `sdk-test` fails if the SDK has a published number but other such files, or if an
+  earlier number has no line; `sdk-2` was the first. An agent adds the line after a release; `sdk-test` prints it.
 - **Alternatives:** a copy of `sloplibc`'s script in `slopcrypto`; that is what D-266 forbids. A package compiled by
   GCC until `slopcc` is faster: nobody could make it again on Slopinux. Running the recipe in QEMU at each
   release: that needs a kernel and longer, and `spam build` in QEMU is step 7 of a move anyway.

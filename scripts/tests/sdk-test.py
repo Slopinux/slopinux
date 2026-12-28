@@ -206,11 +206,15 @@ def published():
     return dict(line.split() for line in lines if not line.startswith("#"))
 
 
-def reused(number, sums):
-    """The problem of an SDK that has the number of a published one, but not its files (D-280)."""
-    known = published().get(number)
-    return [] if known in (None, of_sources(sums)) else [
-        f"sdk-{number} is published with other files: raise scripts/sdk-version"]
+def reused(number, sums, known=None):
+    """The problems of an SDK that has the number of a published one, but not its files (D-280), or
+    a number after one whose files nobody can compare. sdk-2 was the first that was published."""
+    known = published() if known is None else known
+    problems = [f"scripts/sdk-published has no line for sdk-{n}, which is before sdk-{number}"
+                for n in range(2, int(number)) if str(n) not in known]
+    if int(number) < 2 or known.get(number, of_sources(sums)) != of_sources(sums):
+        problems.append(f"sdk-{number} is published with other files: raise scripts/sdk-version")
+    return problems
 
 
 def check_archive():
@@ -347,6 +351,11 @@ def main():
     for number in published():
         if not reused(number, f"{sums}{'0' * 64}  another-file\n"):
             report("not noticed", [f"other files with the number of sdk-{number}"])
+    for lines, number, missing in (({}, "2", []), ({}, "3", ["2"]), ({"2": ""}, "4", ["3"]),
+                                   ({"3": ""}, "4", ["2"]), ({"2": "", "3": ""}, "4", [])):
+        if reused(number, sums, lines) != [f"scripts/sdk-published has no line for sdk-{n}, which is "
+                                           f"before sdk-{number}" for n in missing]:
+            report("not noticed", [f"sdk-{number} with the lines {list(lines)}"])
     number = (BUILD / "sdk/VERSION").read_text().strip()
     if failed:
         return 1

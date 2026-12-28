@@ -176,7 +176,7 @@ CHECK_TARGETS += stage6-journal-test journal-chain-test journal-chain-test-ubsan
     component-selectors-test hostcaps-test initramfs-test run-qemu-test run-network-test \
     console-image-test vga-login-initramfs-test repro-check elf-audit-test decisions-check \
     decisions-check-test attribution-test check-parts-test docs-only-test stage6-packages-test \
-    base-commands-test locked-image-test image-report-test sdk-test component-ci-test \
+    base-commands-test locked-image-test image-report-test sdk-test run-recipe-test component-ci-test \
     release-test released-inputs-test released-records-check \
     $(filter-out $(SPLIT_TESTS_LAST),$(SPLIT_TESTS))
 QEMU_SUITES += run-test-stage6-disk run-test-stage6-system run-test-stage6-packages \
