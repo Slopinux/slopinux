@@ -25,7 +25,8 @@ files, and curl serves that too, as it does the header of another program (D-272
 sloplibc must be built and tested without the SDK's own sloplibc: its test programs have the same
 bytes when everything in the SDK that is or contains it is spoiled. slopbox with a
 sloplibc.lock must link that sloplibc, and may not find the SDK's headers (D-260). The same holds
-for slopcrypto, with sloptls as the component that has a slopcrypto.lock (D-263). With a
+for slopcrypto, with sloptls as the component that has a slopcrypto.lock (D-263). With a recipe
+and RELEASE_RECIPE, slopcrypto's package must be what the pinned slopcc makes of it (D-280). With a
 sloplibc.lock sloplogd leaves out the fuzz build that needs the debug allocator (D-273).
 
 What is the same for every component is tested with FULL only: all of `make check`, a made-up
@@ -684,6 +685,92 @@ def test_library_package(component, payload, output):
     check(contents(payload) == {name: (0o100644, path.read_bytes())
                                 for name, path in expected.items()},
           f"the package of {component} has {sorted(contents(payload))}")
+
+
+RECIPE = """#!/bin/slopsh
+# slopsh-version: 1
+set -eu
+cd /build/src/slopcrypto/..
+mkdir -p /build/obj "$DESTDIR/lib" "$DESTDIR/include"
+set --
+for source in slopcrypto/src/*.c; do
+    object=${source##*/}
+    object=/build/obj/${object%.c}.o
+    /deps/slopcc/bin/slopcc -c -I/deps/sloplibc/include -Islopcrypto/include -o "$object" "$source"
+    set -- "$@" "$object"
+done
+/deps/slopcc/bin/sloparc rcs "$DESTDIR/lib/libslopcrypto.a" "$@"
+cp slopcrypto/include/slopcrypto.h "$DESTDIR/include/slopcrypto.h"
+"""
+
+
+def test_library_recipe(work):
+    """The package of slopcrypto from a recipe (D-280), which is added here: slopcrypto's own
+    repository has it (D-263)."""
+    out = work / "repository"
+    settings, manifest = out / "settings.mk", out / "recipe/package.toml.in"
+    old = {path: path.read_text() for path in (settings, manifest)}
+    text = re.sub(r"^RELEASE_PACKAGE :=(.*\\\n)*.*\n", "", old[settings], flags=re.M)
+    check(text != old[settings] and "RELEASE_PACKAGE" not in text, "no RELEASE_PACKAGE to replace")
+    text += "RELEASE_RECIPE := lib/libslopcrypto.a include/slopcrypto.h\n"
+    settings.write_text(text)
+    manifest.write_text(old[manifest].replace("build = []", 'build = ["slopcc", "sloplibc"]') + """
+[source]
+file = "slopcrypto-@VERSION@.tar.gz"
+sha256 = "@SHA256@"
+
+[build]
+script = "./build.sh"
+""")
+    recipe, pin = out / "recipe/build.sh.in", out / "slopcc.release"
+    recipe.write_text(RECIPE)
+    # The file that the build here has fetched: tests/slopcc-build/pin_test.py is about the download.
+    downloads = work / "downloads"
+    shutil.copytree(os.environ["SLOPCC_DOWNLOADS"], downloads)
+    give(downloads)
+    pinned = (ROOT / "slopcc-build/slopcc.lock").read_text()
+
+    def release(*args):
+        for name in ("release", "previous"):
+            shutil.rmtree(out / "build" / name, ignore_errors=True)
+        return make(out, "-j2", *(args or ("release",)), f"SLOPCC_DOWNLOADS={downloads}")
+
+    status, output = release()
+    check(status != 0 and "slopcc.release" in output, f"no pinned compiler: {output}")
+    pin.write_text(pinned.replace("https", "http"))
+    status, output = release()
+    check(status != 0 and f"slopcc.release {ONE_LINE}" in output, f"a wrong pin: {output}")
+    pin.write_text(pinned)
+    status, output = release()
+    check(status == 0 and "recipe fetched" in output
+          and "updated from 0.0.0 and rolled back" in output, output)
+    header = (ROOT / "slopcrypto/include/slopcrypto.h").read_bytes()
+    package, built = out / "build/release/tree/payload", out / "build/package/tree"
+    library = (built / "lib/libslopcrypto.a").read_bytes()
+    check(contents(package) == {"include/slopcrypto.h": (0o100644, header),
+                                "lib/libslopcrypto.a": (0o100644, library)},
+          f"the package is not what the recipe made: {sorted(contents(package))}")
+    check(library != (BUILD / "lib/libslopcrypto.a").read_bytes(), "GCC compiled the package")
+    # The recipe is run again for a change of what it reads, and `make check` runs it twice.
+    recipe.write_text(RECIPE.replace("slopcc -c", "slopcc -O1 -c"))
+    status, output = release("repro-check")
+    check(status == 0 and "libslopcrypto.a slopcrypto.h)" in output
+          and output.count("run-recipe.py: the recipe of slopcrypto") == 2, output)
+    check((built / "lib/libslopcrypto.a").read_bytes() != library, "the old package was kept")
+    status, output = release("repro-check")
+    check(status == 0 and output.count("run-recipe.py: the recipe of") == 1,
+          f"the package was made again without a reason: {output}")
+    recipe.write_text(RECIPE + ': > "$DESTDIR/lib/more"\n')
+    status, output = release()
+    check(status != 0 and "not the files of the package" in output, f"one file more: {output}")
+    recipe.write_text(RECIPE)
+    settings.write_text(text + "RELEASE_PACKAGE := lib/a=build/lib/libslopcrypto.a\n")
+    status, output = release()
+    check(status != 0 and "sets RELEASE_PACKAGE and RELEASE_RECIPE" in output, output)
+    for path in (recipe, pin):
+        path.unlink()
+    for path, before in old.items():
+        path.write_text(before)
 
 
 def contents(top):
@@ -1475,6 +1562,7 @@ def main():
         test_consumer(work)
     if component == "slopcrypto":
         test_crypto_consumer(work)
+        test_library_recipe(work)
     if component == FULL:
         test_clean(work)
         test_missed(work)

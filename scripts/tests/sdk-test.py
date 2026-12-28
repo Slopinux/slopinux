@@ -184,6 +184,26 @@ def component(name, sources, results, tests=((), ()), change=None):
     return problems
 
 
+def of_sources(sums):
+    """The SHA-256 of the lines of SHA256SUMS whose files are the same on every build host."""
+    return hashlib.sha256("".join(
+        line for line in sums.splitlines(keepends=True)
+        if not re.search("  (bin|image|lib|test)/", line)).encode()).hexdigest()
+
+
+def published():
+    """{number: of_sources} of the SDKs that are published."""
+    lines = (ROOT / "scripts/sdk-published").read_text().splitlines()
+    return dict(line.split() for line in lines if not line.startswith("#"))
+
+
+def reused(number, sums):
+    """The problem of an SDK that has the number of a published one, but not its files (D-280)."""
+    known = published().get(number)
+    return [] if known in (None, of_sources(sums)) else [
+        f"sdk-{number} is published with other files: raise scripts/sdk-version"]
+
+
 def check_archive():
     """The problems of the archive itself."""
     problems = []
@@ -217,6 +237,7 @@ def check_archive():
     sums = files.pop("SHA256SUMS").decode()
     if sums != "".join(f"{hashlib.sha256(files[n]).hexdigest()}  {n}\n" for n in sorted(files)):
         problems.append("SHA256SUMS does not list exactly the files of the SDK")
+    problems += reused(files["VERSION"].decode().strip(), sums)
     problems += [f"{n} contains the path of this repository" for n in files
                  if os.fsencode(ROOT) in files[n]]
     return problems
@@ -313,8 +334,16 @@ def main():
         problems = "\n".join(component("hidden", sources, results, change=change))
         if message not in problems:
             report("not noticed", [f"{name}: {problems or 'the build passed'}"])
+    sums = (BUILD / "sdk/SHA256SUMS").read_text()
+    for number in published():
+        if not reused(number, f"{sums}{'0' * 64}  another-file\n"):
+            report("not noticed", [f"other files with the number of sdk-{number}"])
+    number = (BUILD / "sdk/VERSION").read_text().strip()
     if failed:
         return 1
+    if number not in published():
+        print("sdk-test: the line for scripts/sdk-published, if this SDK is released:\n"
+              f"{number} {of_sources(sums)}")
     print(f"sdk-test: PASS ({len(COMPONENTS)} components, {len(HIDDEN)} hidden dependencies "
           "and changes noticed)")
     return 0

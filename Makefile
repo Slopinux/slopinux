@@ -162,7 +162,7 @@ UBSAN_COMPONENT_AUDITS := $(SLOPINIT_UBSAN_AUDIT) $(SLOPCTL_UBSAN_AUDIT) \
     journal-chain-test journal-chain-test-ubsan \
     check-parts-test docs-only-test stage6-packages-test \
     locked-image-test image-report-test run-test-stage6-packages packages base-commands-test sdk sdk-archive \
-    sdk-test run-test-sdk component-ci-test release-test split-test released-inputs-test \
+    sdk-test run-test-sdk run-recipe-test component-ci-test release-test split-test released-inputs-test \
     released-records-check \
     vga-initramfs vga-login-initramfs vga-login-initramfs-test gfx-initramfs run-vga \
     run-vga-login run-gfx run-test-vga run-test-vga-shell run-test-gfx \
@@ -459,6 +459,10 @@ sdk-test: sdk-archive $(SDK_TEST_COMPONENTS) \
           $(SDK_TEST_PROGRAMS:%=$(BUILD)/.audit-%)
 	@BUILD="$(BUILD)" SDK_SPAM="$(SDK_SPAM)" ARCHIVE="$(SDK_ARCHIVE)" MAKE="$(MAKE_COMMAND)" \
 	    CC="$(CC)" LD="$(LD)" PYTHON="$(PYTHON)" RUSTC="$(RUSTC)" $(PYTHON) scripts/tests/sdk-test.py
+
+# The script in the SDK that runs a library's recipe (D-280).
+run-recipe-test: sdk
+	@BUILD="$(BUILD)" $(PYTHON) -B scripts/tests/run-recipe-test.py
 
 # Boot tests as a component's repository runs them, and what must make them fail (D-240).
 run-test-sdk: sdk-archive

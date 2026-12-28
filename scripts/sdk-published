@@ -1,0 +1,5 @@
+# The SDKs that are published, one line each: the number, and the SHA-256 of what the archive's
+# SHA256SUMS says of the files that no compiler made, all but bin/, image/, lib/ and test/. If the SDK
+# here has a number of this list but other files, sdk-test fails: raise scripts/sdk-version (D-240).
+# After a release add its line, which sdk-test prints.
+3 02051debadb78d1b3f9fd1da5460cbf27cab02b258bb6b9d205f0b872db5ed82
