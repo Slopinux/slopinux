@@ -1,0 +1,17 @@
+# slopsh-version: 1
+# At boot (D-284): no package may have a set-user-ID program (D-243), so /bin/passwd is a copy of the
+# one in slopuser. This makes it when the package is another one than at the last boot, also after a
+# rollback. Until it has run once, /bin/passwd is a link, with which only root can change a password.
+set -eu
+program=/var/lib/spam/profiles/default/current/tree/libexec/passwd
+last=/var/lib/slop/passwd-package
+# The link leads into SPAM's store, where other contents always have another path.
+package=$(readlink "$program")
+if [ -f "$last" ] && [ "$(cat "$last")" = "$package" ] && ! [ -L /bin/passwd ]; then
+    exit 0
+fi
+# /bin/passwd is either the old one or the complete new one.
+cp "$program" /bin/.passwd.new
+chmod 4755 /bin/.passwd.new
+mv /bin/.passwd.new /bin/passwd
+echo "$package" >"$last"

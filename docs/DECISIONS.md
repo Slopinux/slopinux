@@ -4285,8 +4285,9 @@ one and mark the old one `Superseded by D-NNN`.
 ## D-284 — A disk is installed from packages, and Slopinux is a rolling release (will replace D-228's installer)
 
 - **Date:** 2026-12-28 · **Status:** the owner (ZBager) decided points 1, 3 and 5, that `slopbase` is defined
-  here, and that the disk program has its own repository. The rest is proposed for review. In work: only
-  `slopbase` exists. Until the new installer boots and passes its tests, D-228's stays.
+  here, and that the disk program has its own repository. The rest is proposed for review. The
+  medium exists (`run-test-medium`), but it needs programs that are not released yet. Until it can be
+  built from published packages, D-228's installer stays.
 - **Problem:** the ISO copies a finished disk image. The installed disk has copies of the programs in `/bin`
   and no SPAM state, so `spam upgrade` cannot update the programs that the system really uses
   ([#580](https://github.com/Slopinux/slopinux/issues/580)).
@@ -4307,8 +4308,9 @@ one and mark the old one `Superseded by D-NNN`.
      that long, somebody who controls the network of a new system can show it `core` as it was then.
   6. The disk keeps its MBR partition table, up to 2 TiB. The installer reads the whole disk and refuses one
      that is not empty.
-  7. `/bin/passwd` stays a real file, because a package cannot have a set-user-ID program (D-096, D-243). It is
-     renewed at boot after an update of `slopuser`.
+  7. `/bin/passwd` is a real file, because a package cannot have a set-user-ID program (D-096, D-243). A service
+     of the template copies it from `slopuser` at the first boot and after every update or rollback of that
+     package. Until then it is a link, with which only root can change a password.
   8. `slopinux.img` gets the new layout later.
 - **Not covered:** the kernel and SlopBoot are in no package. An installed system keeps the kernel of its ISO
   until there is a way to update it.

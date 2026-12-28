@@ -32,7 +32,9 @@ def load():
     return packages
 
 
-PACKAGES = load()
+EVERY = load()
+# Those that are written from the programs of this tree.
+PACKAGES = {name: package for name, package in EVERY.items() if "repository" not in package}
 
 
 def manifest(name, version, description, runtime=()):

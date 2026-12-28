@@ -936,7 +936,8 @@ network drivers are requested (D-100).
   and Live (D-247). The installer's root has only the installer and the disk image. What an
   image has that another has not (`/init`, programs, units, accounts, extra files, modes) is
   in `STAGE6`, `DISK` and `LIVE` at the top of that part of the file; the slopbox links,
-  directories and common modes are there once. A new program or unit has to be added there.
+  directories and common modes are there once. `INSTALLED` and `MEDIUM` are for the installer from
+  packages ([stage10](stage10/README.md), D-284): there the programs of the disk are links into the SPAM profile. A new program or unit has to be added there.
 - `scripts/locked_image.py` builds the same images for a release, from the packages, kernel,
   loader and tools that a lock file names, and stops at any difference (D-250).
   `scripts/locked_set.py` runs it for all media and replaces the old files as one set. All other
