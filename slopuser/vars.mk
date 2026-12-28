@@ -57,7 +57,7 @@ SLOPUSER_UBSAN_AUDITS := $(SLOPUSER_UBSAN_AUDIT) $(SLOPUSER_TEST_UBSAN_AUDIT) \
                          $(PASSWD_UBSAN_AUDIT) $(PASSWD_TEST_UBSAN_AUDIT)
 # passwd-test reads account files with sloplibc's own parser, whose header is private. A component's
 # own repository has sloplibc's source in the SDK, for tests only.
-SLOPLIBC_PRIVATE := $(if $(wildcard sloplibc/src/userdb.h),sloplibc/src,$(SDK)/source/sloplibc/src)
+SLOPUSER_USERDB_INCLUDE := $(if $(wildcard sloplibc/src/userdb.h),sloplibc/src,$(SDK)/source/sloplibc/src)
 # D-083: the account tools that go into images must not contain the test builds'
 # fault hooks or identity options. Their audit step also runs this script, so a build
 # that would ship one fails; slopuser-auth-test requires the check to fail on the test builds.
