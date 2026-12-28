@@ -29,7 +29,7 @@ HEADER = """\
 # SOURCE: the place in the package, or the file in the repository or build directory.
 PATH\tTYPE\tMODE\tCONTENT\tPACKAGE\tVERSION\tAUDIT\tSOURCE
 """
-OWNER = {place: name for name, package in base_packages.PACKAGES.items()
+OWNER = {place: name for name, package in base_packages.EVERY.items()
          for place in package["programs"]}
 TYPES = ((stat.S_ISDIR, "directory"), (stat.S_ISREG, "file"), (stat.S_ISLNK, "link"),
          (stat.S_ISFIFO, "fifo"))

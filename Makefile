@@ -200,7 +200,7 @@ KERNEL_USERS := $(QEMU_SUITES) $(SLOPCC_QEMU_SUITES) run run-vga run-vga-login r
     run-slophello run-test-rust-std run-test-rust-native \
     $(GPU_KMODS)/selected-kernel $(GPU_KMODS)/load-order \
     $(NET_KMODS)/selected-kernel $(NET_KMODS)/load-order \
-    image iso live-iso image-locks locked-images run-test-locked-media $(SPLIT_TESTS)
+    image iso live-iso image-locks locked-images run-test-locked-media run-test-medium $(SPLIT_TESTS)
 
 PINNED_KERNEL :=
 ifeq ($(origin KERNEL),file)

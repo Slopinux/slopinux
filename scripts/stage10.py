@@ -48,6 +48,8 @@ class Image(NamedTuple):
     fifos: tuple = ()
     modes: dict = {}   # path: mode, where it is not that of MODES or the default
     kernel_modules: bool = False
+    linked: bool = False  # the programs are links into the SPAM profile that the system will have
+    scripts: str = ""     # more of /bin, slopsh scripts from packages
 
 
 class Placed(NamedTuple):
@@ -100,11 +102,26 @@ LIVE = Image(
         UNITS + "/available/shell.conf": "\nafter = welcome\narg = /bin/live-session\n"},
     modes={"bin/live-session": 0o644},  # slopsh reads it
     kernel_modules=True)
+# What `spam bootstrap` does not install (D-284): the accounts, the services, and links to programs that
+# come from the packages. /init leads to slopsetup until the accounts are made.
+INSTALLED = DISK._replace(
+    linked=True,
+    units=DISK.units + ("installed/passwd.conf",),
+    files={"etc/slop/renew-passwd": "installed/renew-passwd"},
+    text=ROOT_ACCOUNT | {UNITS + "/available/getty.conf": "\nafter = logger passwd\n"},
+    modes={})
+MEDIUM = Image(
+    init="slopinit",
+    programs="slopbox slopctl slopdisk slopsh spam",
+    scripts="slopinstall",
+    units=("medium/install.conf",),
+    text=ROOT_ACCOUNT)
 
 
 # {program: its place in its package}, for example passwd: libexec/passwd (D-243).
-PLACES = {Path(place).name: place for package in base_packages.PACKAGES.values()
+PLACES = {Path(place).name: place for package in base_packages.EVERY.values()
           for place in package["programs"]}
+PROFILE = "/var/lib/spam/profiles/default/current/tree"  # of the running system
 
 
 def program(name, binaries, installed):
@@ -130,15 +147,21 @@ def prepare_tree(image, tree, binaries, *, installed=False, modules=None):
     A missing program or account file is a FileNotFoundError, before the old tree is
     touched. Links, directories and FIFOs are not in the result.
     """
-    files = {"init": program(image.init, binaries, installed)}
-    for name in image.programs.split():
+    names = {"init": image.init} | {f"bin/{name}": name for name in image.programs.split()}
+    files, links = {}, {f"bin/{name}": "slopbox" for name in SLOPBOX_LINKS}
+    if image.linked:
+        links |= {path: f"{PROFILE}/{PLACES[name]}" for path, name in names.items()}
+    else:
+        files = {path: program(name, binaries, installed) for path, name in names.items()}
+    programs = set(files)
+    for name in image.scripts.split():
         files[f"bin/{name}"] = program(name, binaries, installed)
-    for source in files.values():
+    for path, source in files.items():
         if not source.is_file():
             raise FileNotFoundError(errno.ENOENT, "missing binary", str(source))
-    programs = set(files)
+        if path not in programs and not source.read_bytes().startswith(b"#!/bin/slopsh\n"):
+            raise ValueError(f"not a slopsh script: {source}")
     files |= configuration(image)
-    links = {f"bin/{name}": "slopbox" for name in SLOPBOX_LINKS}
     for name in (Path(unit).name for unit in image.units):
         links[f"{UNITS}/enabled/{name}"] = f"../available/{name}"
     if image.kernel_modules:
@@ -177,8 +200,8 @@ def prepare_tree(image, tree, binaries, *, installed=False, modules=None):
     return placed
 
 
-def ext4(tree, image, work, epoch="0"):
-    run("env", f"SOURCE_DATE_EPOCH={epoch}", "IMAGE_SIZE=256M",
+def ext4(tree, image, work, epoch="0", size=256):
+    run("env", f"SOURCE_DATE_EPOCH={epoch}", f"IMAGE_SIZE={size}M",
         ROOT / "scripts/make-disk-image.sh", "--tree", tree, image, work)
 
 
@@ -249,18 +272,18 @@ def stage6(args):
 # in build/bin, or in `profile`, an installed SPAM profile (D-250), and then nowhere else.
 # Its report is written beside it (D-251).
 
-def system_tree(work, build, profile=None, *, live=False):
+def system_tree(image, work, build, profile=None):
     tree = work / "root"
-    placed = prepare_tree(LIVE if live else DISK, tree, profile.tree if profile else build / "bin",
+    placed = prepare_tree(image, tree, profile.tree if profile else build / "bin",
                           installed=profile is not None, modules=build / "kmods-gpu")
     return tree, placed
 
 
-def rootfs(work, build, report):
-    tree, placed = system_tree(work, build, report.profile)
+def rootfs(root, size, work, build, report):
+    tree, placed = system_tree(root, work, build, report.profile)
     report_root(report, tree, placed)
     image = work / "root.ext4"
-    ext4(tree, image, work / "ext4-work")
+    ext4(tree, image, work / "ext4-work", size=size)
     return image
 
 
@@ -301,22 +324,23 @@ def esp(work, kernel, loader, report, initrd=None, *, live=False):
     return fat
 
 
-def mbr():
+def mbr(root_size):
     sector = bytearray(512)
-    for i, (kind, start, size) in enumerate(((0xef, 1, 64), (0x83, 65, 256))):
+    for i, (kind, start, size) in enumerate(((0xef, 1, 64), (0x83, 65, root_size))):
         struct.pack_into("<B3sB3sII", sector, 446 + 16 * i, 0, b"\xfe\xff\xff",
                          kind, b"\xfe\xff\xff", start * 2048, size * 2048)
     sector[510:] = b"\x55\xaa"
     return sector
 
 
-def disk(work, build, kernel, loader, profile=None):
+def disk(work, build, kernel, loader, profile=None, *, name="slopinux.img", root=DISK, size=256):
+    """size: of the root filesystem, in MiB."""
     report = Report(build, profile)
     fat = esp(work, kernel, loader, report)
-    root = rootfs(work, build, report)
-    image = work / "slopinux.img"
+    root = rootfs(root, size, work, build, report)
+    image = work / name
     with image.open("xb") as out:
-        out.write(mbr())
+        out.write(mbr(size))
         out.seek(MIB)
         for path in (fat, root):
             with path.open("rb") as src:
@@ -338,6 +362,7 @@ def write_iso(image, tree, label, report, *boot):
 # The report of the disk in the installer. slopinux.img beside it can be another disk: a later
 # one, or one from a lock with other versions.
 INSTALLED_REPORT = "slopinux.iso.disk.report"
+MEDIUM_DISK_REPORT = "slopinux-medium.iso.disk.report"
 
 
 def iso(work, build, kernel, loader, profile=None):
@@ -375,18 +400,58 @@ def iso(work, build, kernel, loader, profile=None):
     finish(image, build, report, INSTALLED_REPORT)
 
 
-def live_iso(work, build, kernel, loader, profile=None):
-    tree, placed = system_tree(work, build, profile, live=True)
+TEMPLATE = "template.img"
+
+
+def template(work, build, kernel, loader, profile):
+    """The start of an installed disk, for slopdisk. The kernel makes the ext4 larger there."""
+    disk(work, build, kernel, loader, profile, name=TEMPLATE, root=INSTALLED, size=64)
+
+
+def medium(work, build, kernel, loader, profile):
+    """The installer from packages (D-284). locked_image.py puts the signed packages and their lock
+    into build/media, and the template is beside it."""
+    tree, placed = system_tree(MEDIUM, work, build, profile)
+    (tree / "mnt").mkdir()
+    shutil.copytree(build / "media", tree / "media")
+    shutil.copyfile(build / TEMPLATE, tree / "media/disk.img")
+    for path in (tree / "media", *(tree / "media").rglob("*")):
+        path.chmod(0o755 if path.is_dir() else 0o444)
     report = Report(build, profile)
-    report_tree(report, "initrd", tree, placed)
+    sources = {f"media/{path.relative_to(build / 'media').as_posix()}": "the SPAM repository"
+               for path in (build / "media").rglob("*")}
+    sources["media/disk.img"] = f"{TEMPLATE}, described in {MEDIUM_DISK_REPORT}"
+    report.tree("initrd", tree, sources | {file.path: file.source for file in placed},
+                programs={file.path for file in placed if file.program},
+                texts={file.path for file in placed if file.text})
+    (work / MEDIUM_DISK_REPORT).write_text(renamed(
+        build / f"{TEMPLATE}.report", digest(build / TEMPLATE),
+        "initrd/media/disk.img of slopinux-medium.iso"))
+    initrd = packed(work, tree, report)
+    cd = work / "cd"
+    cd.mkdir()
+    esp(work, kernel, loader, report, initrd).rename(cd / "esp.img")
+    report.tree("iso", cd, {"esp.img": "esp/"})
+    image = work / "slopinux-medium.iso"
+    write_iso(image, cd, "SLOPINUX", report, "-e", "esp.img", "-no-emul-boot")
+    finish(image, build, report, MEDIUM_DISK_REPORT)
+
+
+def packed(work, tree, report):
+    """The tree as a compressed initramfs."""
     report.add("initrd/dev/console", "device", 0o600, "5:1")
-    archive = work / "live.cpio"
-    entries = mkcpio.collect(tree, [("dev/console", 0o600, 5, 1)], 0)
-    mkcpio.write_archive(entries, str(archive), 0)
-    initrd = work / "live.gz"
+    archive, initrd = work / "initrd", work / "initrd.gz"
+    mkcpio.write_archive(mkcpio.collect(tree, [("dev/console", 0o600, 5, 1)], 0), str(archive), 0)
     with archive.open("rb") as src, gzip.GzipFile(str(initrd), "wb", mtime=0) as out:
         shutil.copyfileobj(src, out, MIB)
-    fat = esp(work, kernel, loader, report, initrd, live=True)
+    return initrd
+
+
+def live_iso(work, build, kernel, loader, profile=None):
+    tree, placed = system_tree(LIVE, work, build, profile)
+    report = Report(build, profile)
+    report_tree(report, "initrd", tree, placed)
+    fat = esp(work, kernel, loader, report, packed(work, tree, report), live=True)
     cd = work / "cd"
     cd.mkdir()
     fat.rename(cd / "esp.img")

@@ -1,0 +1,395 @@
+"""The installer from packages (D-284): locked_image.py builds the medium from a signed repository made
+here, and firmware boots it with virtual disks. It must refuse what it cannot use without a change to
+the disk. An installed disk must boot, set up its accounts, be upgraded and rolled back.
+
+medium-test.py OVMF. Environment: BUILD, KERNEL, and PROGRAMS, a directory with `spam`, `slopdisk` and
+`slopinstall` from their own repositories; every other program is that of BUILD.
+"""
+import datetime
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import select
+import shutil
+import subprocess
+import sys
+import tarfile
+import tempfile
+import time
+
+sys.path.insert(1, str(Path(__file__).resolve().parents[1]))
+import base_packages
+import image_contents
+import stage10
+from package_repository import ROOT, Repository, run
+
+BUILD = Path(os.environ["BUILD"]).resolve()
+LOGS = BUILD / "logs"
+ACCEL = subprocess.check_output(["scripts/qemu-accel.sh"], text=True).split()[0]
+TIMEOUT = float(os.getenv("TIMEOUT") or 180)
+MIB = 1024 * 1024
+PASSWORD, CHANGED = "Local-test-123!", "Another-test-456!"
+STORE = "/var/lib/spam/store/"
+ESCAPES = re.compile(rb"\x1b\[[0-9;?=]*[A-Za-z]")
+scratch = Path(tempfile.mkdtemp(dir=BUILD, prefix="medium-test-"))
+checks = 0
+
+
+def check(good, message):
+    global checks
+    checks += 1
+    if not good:
+        sys.exit(f"medium-test: FAIL: {message}")
+
+
+def digest(path):
+    with open(path, "rb") as file:
+        return hashlib.file_digest(file, "sha256").hexdigest()
+
+
+# ---------------------------------------------------------------------------
+# The repository, its metadata for a medium, and the medium.
+
+def trees(version):
+    """The packages of the medium and of the disk, with the programs that the images take."""
+    binaries = scratch / "bin"
+    if not binaries.exists():
+        binaries.mkdir()
+        names = [Path(place).name for package in ("slopinstall", "slopdisk", *needed())
+                 for place in base_packages.EVERY[package]["programs"]]
+        for name in names:
+            own = PROGRAMS / name
+            shutil.copy(own if own.exists() else BUILD / "bin" / name, binaries / name)
+    made = []
+    base_packages.PACKAGES["slopdisk"] = base_packages.EVERY["slopdisk"] | {
+        "description": "Prepares an empty disk"}
+    for name in ("slopinstall", "slopdisk", "slopbase", *needed()):
+        made.append(scratch / "trees" / f"{name}-{version}")
+        base_packages.write(made[-1], name, binaries, version)
+    return made
+
+
+def needed():
+    return base_packages.PACKAGES["slopbase"]["runtime"]
+
+
+def metadata(repository, name):
+    """What `admin.py medium` of Slopinux/spam-tools writes."""
+    file = scratch / name
+    with tarfile.open(file, "x", format=tarfile.USTAR_FORMAT) as archive:
+        for path in sorted(repository.path.rglob("*.json")):
+            archive.add(path, path.relative_to(repository.path))
+    return file
+
+
+def locked(command, repository, file, *more, fails=False, name="core"):
+    arguments = [sys.executable, "-B", ROOT / "scripts/locked_image.py", command, "medium",
+                 scratch / "medium.lock", repository.path, "--spam", PROGRAMS / "spam",
+                 "--kernel", os.environ["KERNEL"], "--loader", BUILD / "slopboot/BOOTX64.EFI"]
+    if file:
+        arguments += ["--metadata", file]
+    if command == "write":
+        arguments += ["--name", name, "--root-sha256", repository.fingerprint]
+    else:
+        arguments += ["--out", scratch / "out"]
+    return run([*arguments, *more], scratch, fails=fails)
+
+
+def refusals(repository, good):
+    """Metadata that is missing, has another file, or that no medium could install from."""
+    def refused(file, message, command="write", **options):
+        error = locked(command, repository, file, fails=True, **options)
+        check(message in error and "Traceback" not in error, f"{message!r} not in {error}")
+        check(not (scratch / "out").exists() or not any((scratch / "out").iterdir()),
+              "a refused medium was written")
+
+    refused(None, "this image needs --metadata")
+    refused(BUILD / "bin/slopbox", "bin/slopbox: ")
+    refused(good, "a medium installs from core, not from other", name="other")
+    lock = (scratch / "medium.lock").read_bytes()
+    for number, (member, message) in enumerate((
+            ("../outside.json", "not a file of a medium's metadata"),
+            ("packages/1.slpkg", "not a file of a medium's metadata"),
+            ("repository.json", "File exists"))):
+        bad = scratch / f"bad-{number}.tar"
+        shutil.copyfile(good, bad)
+        with tarfile.open(bad, "a", format=tarfile.USTAR_FORMAT) as archive:
+            archive.add(ROOT / "packages/base.toml", member)
+        refused(bad, message)
+    # Not the metadata of the lock, although every signature is right.
+    other = scratch / "other.tar"
+    with tarfile.open(good) as old, tarfile.open(other, "x", format=tarfile.USTAR_FORMAT) as new:
+        for member in reversed(old.getmembers()):
+            new.addfile(member, old.extractfile(member))
+    refused(other, "metadata medium.tar: locked", "build")
+    check((scratch / "medium.lock").read_bytes() == lock, "a refused write changed the lock")
+
+
+def contents(out):
+    """The reports are right, and the medium has only the packages of the disk."""
+    iso, report = out / "slopinux-medium.iso", out / "slopinux-medium.iso.report"
+    wrong = image_contents.differences(iso, report)
+    check(not wrong, "\n".join(["the report of the medium is wrong:", *wrong]))
+    rows, _ = image_contents.read(report)
+    archives = [path for path in rows if path.endswith(".slpkg")]
+    check(len(archives) == len(needed()) + 1, f"archives of the medium: {archives}")
+    owners = {path: row["PACKAGE"] for path, row in rows.items() if row["PACKAGE"] != "-"}
+    check(owners == {"initrd/init": "slopinit", "initrd/bin/spam": "spam",
+                     **{f"initrd/bin/{name}": name for name in
+                        ("slopbox", "slopctl", "slopdisk", "slopinstall", "slopsh")}},
+          f"the programs of the medium: {owners}")
+    disk, _ = image_contents.read(out / stage10.MEDIUM_DISK_REPORT)
+    links = {path: row["CONTENT"] for path, row in disk.items() if row["TYPE"] == "link"
+             and row["CONTENT"].startswith("/")}
+    check(links == {f"root/{'init' if name == 'slopsetup' else f'bin/{name}'}":
+                    f"{stage10.PROFILE}/{stage10.PLACES[name]}"
+                    for name in (stage10.DISK.init, *stage10.DISK.programs.split())},
+          f"the links of the template: {links}")
+    check(not [path for path, row in disk.items() if row["AUDIT"] != "-"],
+          "the template has a program")
+
+
+# ---------------------------------------------------------------------------
+# The boots.
+
+class Console:
+    """A computer with this disk and maybe the medium."""
+
+    def __init__(self, label, disk, *more, iso=None, date=None):
+        self.args = ["qemu-system-x86_64", "-accel", ACCEL, "-m", "1024", "-bios", OVMF,
+                     "-display", "none", "-serial", "stdio", "-monitor", "none", "-nic", "none",
+                     "-no-reboot", "-drive", f"file={disk},format=raw,if=virtio", *more]
+        if iso:
+            self.args += ["-cdrom", iso, "-boot", "order=d,strict=on"]
+        if date:  # with kvmclock the kernel would take the time of the host
+            self.args += ["-rtc", f"base={date}", "-cpu", "qemu64,kvmclock=off"]
+        self.log, self.pending = LOGS / f"medium-{label}.log", b""
+
+    def __enter__(self):
+        self.end = time.monotonic() + TIMEOUT
+        self.output = self.log.open("wb")
+        self.process = subprocess.Popen(self.args, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                        stderr=subprocess.STDOUT)
+        return self
+
+    def __exit__(self, *error):
+        self.process.kill()
+        self.process.wait()
+        self.process.stdin.close()
+        self.process.stdout.close()
+        self.output.close()
+
+    def read(self):
+        """More output, or False at the end."""
+        left = self.end - time.monotonic()
+        if left <= 0 or not select.select([self.process.stdout], [], [], left)[0]:
+            sys.exit(f"medium-test: FAIL: no end after {TIMEOUT:.0f} s; log: {self.log}")
+        part = os.read(self.process.stdout.fileno(), 4096)
+        self.output.write(part)
+        self.pending += part
+        return bool(part)
+
+    def text(self):
+        """The output that nobody has asked for yet, without colours."""
+        return ESCAPES.sub(b"", self.pending).decode(errors="replace").replace("\r\n", "\n")
+
+    def until(self, wanted):
+        """What comes before this text."""
+        while wanted not in (text := self.text()):
+            if not self.read():
+                sys.exit(f"medium-test: FAIL: the end before {wanted!r}; log: {self.log}")
+        before, after = text.split(wanted, 1)
+        self.pending = after.encode()
+        return before
+
+    def send(self, line):
+        self.process.stdin.write(line.encode() + b"\n")
+        self.process.stdin.flush()
+
+    def rest(self):
+        """All until the computer switched off."""
+        while self.read():
+            pass
+        check(self.process.wait(20) == 0, f"QEMU failed; log: {self.log}")
+        check(b"Power down" in self.pending, f"it did not switch off; log: {self.log}")
+        return self.text()
+
+    def login(self, name, password):
+        self.until("login (ttyS0): ")
+        self.send(name)
+        self.until("Password: ")
+        self.send(password)
+        self.until("slopsh$ ")
+
+    def command(self, line):
+        """The output of a command that has to succeed. The shell shows the line again with each
+        letter, but its status only once."""
+        self.send(f"{line}; echo end=$?")
+        output = self.until("slopsh$ ").rsplit("end=$?\n", 1)[-1]
+        check(output.endswith("end=0\n"), f"{line}: {output}; log: {self.log}")
+        return output.removesuffix("end=0\n")
+
+    def switch_off(self):
+        self.send("slopctl poweroff")
+        self.rest()
+
+
+def blank(name, size):
+    disk = scratch / name
+    with disk.open("xb") as file:
+        file.truncate(size * MIB)
+    return disk
+
+
+def refused(iso, label, disk, message, answer=None, **options):
+    """The installer ends without a change to the disk."""
+    before = digest(disk)
+    with Console(label, disk, iso=iso, **options) as console:
+        if answer is not None:
+            console.until("Type INSTALL vda to confirm: ")
+            console.send(answer)
+        output = console.rest()
+    check(message in output, f"{label}: no {message!r} in {output}")
+    check("Installation aborted. The disk was not changed." in output, f"{label}: {output}")
+    check("is installed" not in output, f"{label}: it says that Slopinux is installed")
+    check(digest(disk) == before, f"{label}: the disk was changed")
+
+
+def versions(console, version):
+    output = console.command("spam list")
+    found = dict(line.split()[:2] for line in output.splitlines() if line.startswith("s"))
+    check(found == dict.fromkeys(["slopbase", *needed()], version), f"not {version}: {output}")
+    check("check: PASS" in console.command("spam check"), "spam check")
+
+
+def passwd(console, package):
+    """/bin/passwd has the set-user-ID bit and comes from this package in the store."""
+    check("(4755)" in console.command("stat /bin/passwd"), "passwd is not set-user-ID")
+    link = console.command(f"readlink {stage10.PROFILE}/libexec/passwd").strip()
+    mark = console.command("cat /var/lib/slop/passwd-package").strip()
+    check(link == mark == f"{STORE}{package}/root/libexec/passwd", f"passwd: {link}, {mark}")
+
+
+def life(iso, disk, repository, packages):
+    """Install, boot twice, upgrade, boot, roll back, boot."""
+    old, new = packages
+    with Console("install", disk, iso=iso) as console:
+        console.until("Type INSTALL vda to confirm: ")
+        console.send("INSTALL vda")
+        output = console.rest()
+    for text in ("check: PASS", "slopbase 1.0.0 explicit",
+                 "Slopinux is installed and verified. Remove the medium and boot the disk."):
+        check(text in output, f"install: no {text!r} in {output}")
+    check("aborted" not in output, output)
+    with Console("first", disk) as console:
+        console.until("new username: ")
+        console.send("tester")
+        for _ in ("tester", "root"):
+            for question in ("New password: ", "Retype new password: "):
+                console.until(question)
+                console.send(PASSWORD)
+        console.login("root", PASSWORD)
+        versions(console, "1.0.0")
+        passwd(console, old)
+        size = int(console.command("df /").splitlines()[-1].split()[1])
+        check(size > (disk.stat().st_size // MIB - 129) * 1024, f"the file system did not grow: {size}")
+        console.switch_off()
+    with Console("second", disk, "-drive", f"file={repository},format=raw,if=virtio,readonly=on",
+                 ) as console:
+        console.login("tester", PASSWORD)
+        console.send("passwd")  # which needs the set-user-ID bit
+        console.until("password: ")
+        console.send(PASSWORD)
+        for question in ("New password: ", "Retype new password: "):
+            console.until(question)
+            console.send(CHANGED)
+        check("password updated for tester" in console.until("slopsh$ "), "tester's new password")
+        console.send("exit")
+        console.login("root", PASSWORD)
+        check(console.command("spam repo list").startswith("no repositories configured"),
+              "the repository of the medium is still there")
+        console.command("mkdir /mnt")
+        console.command("mount -t ext4 -o ro /dev/vdb /mnt")
+        # The terminal shows a long line in parts, so the command is in a file.
+        console.command(". /mnt/add")
+        console.command("spam upgrade")
+        versions(console, "2.0.0")
+        console.switch_off()
+    with Console("upgraded", disk) as console:
+        console.login("tester", CHANGED)
+        console.send("exit")
+        console.login("root", PASSWORD)
+        versions(console, "2.0.0")
+        passwd(console, new)
+        check(STORE in console.command("readlink /proc/1/exe"), "/init is not from a package")
+        console.command("spam rollback")
+        versions(console, "1.0.0")
+        console.switch_off()
+    with Console("rolled-back", disk) as console:
+        console.login("root", PASSWORD)
+        versions(console, "1.0.0")
+        passwd(console, old)
+        console.switch_off()
+
+
+def main():
+    repository = Repository(scratch, PROGRAMS / "spam", "core")
+    repository.publish(*trees("1.0.0"))
+    good = metadata(repository, "medium.tar")
+    locked("write", repository, good)
+    refusals(repository, good)
+    locked("build", repository, good)
+    out = scratch / "out"
+    contents(out)
+    first = digest(out / "slopinux-medium.iso")
+    locked("build", repository, good)
+    check(digest(out / "slopinux-medium.iso") == first, "two builds from one lock differ")
+
+    iso = out / "slopinux-medium.iso"
+    used = blank("used.img", 256)
+    with used.open("r+b") as file:
+        file.seek(-1, os.SEEK_END)
+        file.write(b"x")
+    refused(iso, "used", used, "vda is not empty")
+    refused(iso, "small", blank("small.img", 128), "vda is too small")
+    empty = blank("empty.img", 256)
+    refused(iso, "wrong-answer", empty, "Not confirmed.", "install vda")
+    refused(iso, "ctrl-c", empty, "", "\x03")
+    later = datetime.datetime.now(datetime.UTC) + datetime.timedelta(days=40)
+    refused(iso, "expired", empty, "The packages on this medium cannot be used. Is the date right?",
+            date=later.strftime("%Y-%m-%dT%H:%M:%S"))
+
+    old = archive_of(repository, "slopuser", "1.0.0")
+    repository.publish(*trees("2.0.0"))
+    copy = scratch / "second"
+    shutil.copytree(repository.path, copy / "core")
+    (copy / "add").write_text(f"spam repo add core /mnt/core --root-sha256 {repository.fingerprint}\n")
+    second = scratch / "second.img"
+    run(["mke2fs", "-q", "-t", "ext4", "-d", copy, second, "64M"], scratch)
+    life(iso, blank("disk.img", 512), second, (old, archive_of(repository, "slopuser", "2.0.0")))
+    print(f"medium-test: PASS ({checks} checks); logs: {LOGS}/medium-*.log")
+
+
+def archive_of(repository, name, version):
+    """The SHA-256 of the archive, which is also its directory in the store."""
+    state = scratch / f"state-{version}"
+    repository.spam("repo", "add", "core", repository.path, "--root-sha256", repository.fingerprint,
+                    "--root", state)
+    repository.spam("install", f"{name}@{version}", "--root", state)
+    entries = json.loads(repository.spam("lock", "--dry-run", "--json", "--root", state))["packages"]
+    return next(entry["archive"] for entry in entries if entry["name"] == name)
+
+
+if __name__ == "__main__":
+    OVMF = sys.argv[1]
+    if not os.environ.get("PROGRAMS"):
+        sys.exit("medium-test: PROGRAMS must be a directory with spam, slopdisk and slopinstall")
+    PROGRAMS = Path(os.environ["PROGRAMS"]).resolve()
+    LOGS.mkdir(exist_ok=True)
+    os.umask(0o022)
+    try:
+        main()
+    finally:
+        shutil.rmtree(scratch)

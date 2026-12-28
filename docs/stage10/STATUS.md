@@ -40,6 +40,17 @@ Their two programs: [slopsetup](../slopsetup/STATUS.md) and
 - **Tests:** `locked-image-test`, `run-test-locked-media` PASS 2026-12-25 (KVM); `stage10-test` PASS 2026-12-25; `run-test-stage10` (seven boots) PASS 2026-12-25 (KVM) and 2026-12-23 (TCG)
 - **Known problems:** QEMU only, fixed empty virtio disk, private ttyS0 required; no Secure Boot or hardware validation
 
+### Installer from packages
+
+What it does: [README.md](README.md) (D-284).
+
+- **State:** SYSTEM-TESTED with programs that are not released yet
+- **Implemented:** the medium `slopinux-medium.iso` from a lock, the template of the disk, the renewal of `/bin/passwd` at boot
+- **Missing:** a make target and a real medium, which need releases of `spam`, `slopdisk`, `slopinstall` 0.2.0 and `slopbase`; a CI job
+- **Builds:** `locked_image.py write|build medium`
+- **Tests:** `run-test-medium` 112 checks PASS 2026-12-28 (KVM), with candidates of these programs
+- **Known problems:** an empty virtio disk `vda` and a private ttyS0 only; no way to update the kernel; no boot entry for the packages before an upgrade
+
 ## Known issues
 
 None recorded besides *Known problems* above.
@@ -49,3 +60,5 @@ None recorded besides *Known problems* above.
 1. SlopBoot: review before release.
 2. Live: physical console compatibility.
 3. Media: release input and redistribution review.
+4. Installer from packages: when `spam`, `slopdisk` and `slopinstall` are released, pin them for
+   `run-test-medium` and add it to `run-tests-media`; then replace `slopinux.iso` and D-228.

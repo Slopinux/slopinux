@@ -59,7 +59,7 @@ class Layout(unittest.TestCase):
                 path.write_bytes((stage10.ROOT / "config/slop" / name).read_bytes())
                 path.chmod(0o600)
             with patch.object(stage10, "ROOT", work):
-                tree, _ = stage10.system_tree(work, work, live=True)
+                tree, _ = stage10.system_tree(stage10.LIVE, work, work)
             self.assertEqual((tree / "init").read_text(), "slopinit")
             enabled = tree / "etc/slop/services/enabled"
             self.assertEqual({p.name for p in enabled.iterdir()},
@@ -102,7 +102,7 @@ class Layout(unittest.TestCase):
                     os.umask(builder)
                     with patch.object(stage10, "ROOT", work), patch.object(stage10, "run"), \
                             patch.object(image_report, "audit", return_value="-"):
-                        stage10.rootfs(work, work, stage10.Report(work))
+                        stage10.rootfs(stage10.DISK, 256, work, work, stage10.Report(work))
                 finally:
                     os.umask(previous)
                 tree = work / "root"
@@ -334,7 +334,7 @@ class Layout(unittest.TestCase):
             prepare.assert_not_called()
 
     def test_partitions(self):
-        sector = stage10.mbr()
+        sector = stage10.mbr(256)
         self.assertEqual(len(sector), 512)
         self.assertEqual(sector[510:], b"\x55\xaa")
         self.assertEqual(sector[478:510], bytes(32))

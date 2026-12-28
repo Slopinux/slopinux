@@ -5,6 +5,7 @@
 # and for programs that run only as /init of an image.
 # runtime: only for a package without programs, the packages that it installs, sorted.
 # version: raise it for every release; a published number is never used again.
+# repository: a program that is not built here. Only its place is, for the images that have it.
 # test-only: `make packages` leaves the package out, and only the Stage 6 image may use it.
 
 [slopinit]
@@ -87,3 +88,7 @@ version = "0.1.0"
 description = "Test program that writes records which must survive a power cut"
 programs = ["bin/test-crash-writer"]
 test-only = true
+
+[slopdisk]
+repository = "Slopinux/slopdisk"
+programs = ["bin/slopdisk"]
