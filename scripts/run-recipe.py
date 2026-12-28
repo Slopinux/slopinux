@@ -82,14 +82,9 @@ def main():
     args = parser.parse_args()
 
     os.umask(0o022)
-    # An earlier result is removed, so the place is checked first, and only the checked path is used. A
-    # link could lead to another directory of build/.
-    out = release.below_build(args.out)
-    if out != Path(os.path.abspath(args.out)):
-        release.refuse(f"{args.out}: goes through a link")
-    if out.is_dir():
+    out = release.earlier_result(args.out)
+    if out.exists():
         shutil.rmtree(out)
-    release.new_directory(out)
     manifest = release.write_recipe(out / "recipe", Path("recipe"), args.version,
                                     release.library_sources(args.name, args.sources),
                                     directory=args.name)
