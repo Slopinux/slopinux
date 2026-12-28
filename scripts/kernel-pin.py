@@ -11,8 +11,8 @@ OUT then has the files of the archive without its top directory:
   lib/modules/RELEASE/   the kernel and the lists of its drivers, for MODULES_ROOT
   SHA256SUMS             the archive's own list, which must name exactly its other files
 and beside them vmlinuz, a copy of the kernel under a name without its version, and pinned, which has
-LOCK and the SHA-256 of every other file of OUT. An OUT without `pinned` was not made by this program
-and is never removed.
+LOCK and the SHA-256 of every other file of OUT. An OUT without such a file was not made by this
+program: nothing else in it is read, and it is never removed.
 
 An OUT that is what its `pinned` says, with this LOCK, stays untouched. Its files are read for that:
 a changed lock or file can have an old time, so make runs this program for each use of the kernel.
@@ -26,6 +26,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import stat
 import sys
 import tarfile
 import zlib
@@ -85,12 +86,24 @@ def marker(lock, files):
                           for name in sorted(files)).encode()
 
 
-def unchanged(out, lock):
-    if out.is_symlink():
+def ours(out):
+    """Whether this program made the directory: `pinned` begins with a lock."""
+    pinned = out / "pinned"
+    if out.is_symlink() or pinned.is_symlink() or not pinned.is_file():
         return False
+    return release.PIN.fullmatch(pinned.read_bytes().partition(b"\n")[0] + b"\n") is not None
+
+
+def unchanged(out, lock):
+    """Whether a directory of ours is what `pinned` says. Links and special files are not opened."""
+    files = {}
     try:
-        files = {str(path.relative_to(out)): path.read_bytes() for path in out.rglob("*")
-                 if path.is_symlink() or not path.is_dir()}
+        for path in out.rglob("*"):
+            mode = path.lstat().st_mode
+            if stat.S_ISREG(mode):
+                files[str(path.relative_to(out))] = path.read_bytes()
+            elif not stat.S_ISDIR(mode):
+                return False
     except OSError:
         return False
     return files.pop("pinned", None) == marker(lock, files)
@@ -109,7 +122,7 @@ def main():
     if not pin:
         refuse(f"{path} is not one line with a SHA-256 and an https address")
     with file_set.alone():
-        if not unchanged(out, lock):
+        if not (ours(out) and unchanged(out, lock)):
             replace(out, lock, pin, downloads)
 
 
@@ -124,9 +137,14 @@ def replace(out, lock, pin, downloads):
     new = out.with_name(f"{out.name}.new")
     old = [place for place in (new, out) if os.path.lexists(place)]
     for place in old:
-        if place.is_symlink() or not (place / "pinned").is_file():
+        if not ours(place):
             refuse(f"{place} is there, but was not made by this program: move it or delete it")
     for place in old:
+        for path in place.iterdir():  # `pinned` last, so that a stopped run leaves one of ours
+            if path.is_dir() and not path.is_symlink():
+                shutil.rmtree(path)
+            elif path.name != "pinned":
+                path.unlink()
         shutil.rmtree(place)
     release.write(new / "pinned", marker(lock, files))
     for name, content in files.items():
