@@ -755,8 +755,6 @@ script = "./build.sh"
     pinned = (ROOT / "slopcc-build/slopcc.lock").read_text()
 
     def release(*args):
-        for name in ("release", "previous"):
-            shutil.rmtree(out / "build" / name, ignore_errors=True)
         return make(out, "-j2", *(args or ("release",)), f"SLOPCC_DOWNLOADS={downloads}")
 
     status, output = release()
@@ -880,8 +878,6 @@ def test_alone(work, component):
         "src/notes.orig", "include/notes.orig", "rust/lib.rs.rej")]
     for path in strays:
         path.write_text("not a source file\n")
-    for name in ("release", "previous"):
-        shutil.rmtree(out / "build" / name, ignore_errors=True)
     status, output = make(out, "-j2", "release")
     check(status == 0 and digest(release) == old, f"a stray file is in the release: {output}")
     for path in strays:
@@ -1477,8 +1473,6 @@ def test_other_build(out):
     status, output = make(out, "BUILD=build/candidate", str(target))
     check(status == 0 and target.read_bytes() != (out / "build/bin/slopbox").read_bytes(),
           f"no other program in another BUILD: {output}")
-    for name in ("previous", "release"):
-        shutil.rmtree(out / "build" / name)
 
     def files():
         return {path: path.lstat().st_mtime_ns for path in (out / "build").rglob("*")}
@@ -1516,14 +1510,16 @@ def test_missed(work):
             check(status != 0 and "slopbox uses a part that no" in output and part in output,
                   f"make {target} accepts a program with {part}: {output}")
         (out / name).write_text(text)
+    status, output = make(out, "release")
+    check(status == 0 and (out / "build/release/SHA256SUMS").exists(), output)
     status, output = make(out, "VERSION=9.9.9", "release")
-    check(status != 0 and "but this is version" in output, f"a wrong version: {output}")
+    check(status != 0 and "but this is version" in output
+          and not (out / "build/release").exists(), f"a wrong version: {output}")
     test_other_build(out)
     for name, target in (("LICENSE", "release"), ("scripts/tests/slopbox-test.sh", "check"),
                          ("recipe/build.sh.in", "release"), ("slopbox/common.h", "check"),
                          ("settings.mk", "check")):
         (out / name).rename(work / "away")
-        shutil.rmtree(out / "build/previous", ignore_errors=True)
         status, output = make(out, target)
         check(status != 0 and Path(name).name in output, f"not missed: {name}: {output}")
         (work / "away").rename(out / name)
