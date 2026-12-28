@@ -35,7 +35,7 @@ SDK_FILES = {
     **dict.fromkeys(("bin/spam", "build-step.sh", "elf-audit.py", "run-qemu.sh", "qemu-accel.sh",
                      "kernel-version.py", "make-initramfs.sh", "mkcpio.py", "release.py",
                      "analyze.sh", "ubsan-check.sh", "hostcaps.py", "slopcc-build.py",
-                     "slopcc-record.sh"), 0o755),
+                     "slopcc-record.sh", "slopcc-pin.py", "run-recipe.py"), 0o755),
     **dict.fromkeys(("VERSION", "SHA256SUMS", "sdk.mk", "component.mk", "toolchain.mk",
                      "kernel-module.py", "dnsserver.py", "slopcrypto/include/slopcrypto.h",
                      "slopcrypto/rust/lib.rs", "image/base.cpio",

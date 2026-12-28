@@ -3,9 +3,10 @@
 
 usage: slopcc-pin.py LOCK DOWNLOADS OUT
 
-LOCK is one line as in the NAME.lock of a component's repository: the SHA-256 and the https
-address of the release.tar that slopcc's CI made and an owner put on the release page. The file
-is kept as DOWNLOADS/slopcc-SHA256.tar, and curl runs only if it is not there with that sum.
+LOCK is slopcc-build/slopcc.lock or, in a library's repository, slopcc.release (D-280). It is one
+line as in the NAME.lock of a component's repository: the SHA-256 and the https address of the
+release.tar that slopcc's CI made and an owner put on the release page. The file is kept as
+DOWNLOADS/slopcc-SHA256.tar, and curl runs only if it is not there with that sum.
 
 OUT then has, for each package NAME of the release,
   packages/NAME/{package.toml,payload/}          the tree for `spam package`
@@ -26,7 +27,6 @@ import tarfile
 import tempfile
 
 import release
-from released_inputs import PIN
 
 PROGRAM_MODE, FILE_MODE = 0o755, 0o644
 
@@ -153,7 +153,7 @@ def main():
         lock = path.read_bytes()
     except OSError as error:
         refuse(f"{path}: {error.strerror}")
-    pin = PIN.fullmatch(lock)
+    pin = release.PIN.fullmatch(lock)
     if not pin:
         refuse(f"{path} is not one line with a SHA-256 and an https address")
     if (out / "slopcc.lock").is_file() and (out / "slopcc.lock").read_bytes() == lock:

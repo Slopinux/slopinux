@@ -65,13 +65,12 @@ import tempfile
 import tomllib
 
 import locked_image
+from release import PIN
 
 ROOT = locked_image.ROOT
 SITE = "https://github.com/Slopinux"
 RECORD = re.compile(r"([a-z0-9][a-z0-9-]*) ([0-9]+\.[0-9]+\.[0-9]+) ([0-9a-f]{64}) "
                     r"([a-z0-9][a-z0-9-]*) ([0-9a-f]{40})")
-# The one line of a NAME.lock. scripts/component-repository/Makefile accepts exactly the same.
-PIN = re.compile(rb"([0-9a-f]{64})[ \t]+(https://[!-~]+)\n?")
 HERE = "slopinux"
 # The starting package of slopcc is made in the release of slopcc, with a version of its own.
 BOOTSTRAP = "slopcc-bootstrap"
