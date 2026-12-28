@@ -77,7 +77,7 @@ pwd
 echo "HOME=$HOME USER=$USER"
 cat /etc/shadow || echo "shadow: refused"
 slopuser lock root || echo "slopuser: status $?"
-printf 'alice\000first secret\000' | login-verify | wc -c
+echo "login-verify: $(printf 'alice\000first secret\000' | login-verify | wc -c) bytes"
 printf 'first secret\nx\nx\n' | passwd root || echo "passwd root: status $?"
 printf 'wrong secret\nsecond secret\nsecond secret\n' | passwd || echo "passwd, wrong: status $?"
 printf 'first secret\nsecond secret\nsecond secret\n' | passwd && echo "passwd: changed"
@@ -93,6 +93,8 @@ HOME=/home/alice USER=alice"
 contains session "$said" "shadow: refused"
 contains session "$said" "slopuser: must be run as root
 slopuser: status 1"
+contains session "$said" "login-verify: only a login program running as root can use this"
+contains session "$said" "login-verify: 0 bytes"
 contains session "$said" "only root may change another user's password"
 contains session "$said" "passwd root: status 1"
 contains session "$said" "passwd: authentication failure
