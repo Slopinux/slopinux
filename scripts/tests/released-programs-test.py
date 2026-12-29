@@ -3,10 +3,11 @@
 released-programs.py takes from a release.tar, keeps and refuses.
 
 The curl in the PATH is a stand-in without a network. It gives the files in WORK/served. How curl is
-called is checked by slopcc-pin-test. Last, releases/programs.lock must name published releases, and
-releases/vars.mk exactly their programs.
+called is checked by slopcc-pin-test. Then make builds a real image from releases/programs.lock, which must
+stop if a release is missing in the lock, whether its program is still in build/bin or not. Last, the lock
+must name published releases, and releases/vars.mk exactly their programs.
 
-Environment: BUILD.
+Environment: BUILD, and SLOPCC_DOWNLOADS with the releases of the lock.
 """
 import hashlib
 import io
@@ -64,9 +65,9 @@ def serve(*archives):
     LOCK.write_text("".join(lines))
 
 
-def run(*options):
+def run(*options, wanted=("slopdisk", "slopinstall")):
     result = subprocess.run([sys.executable, "-B", ROOT / "scripts/released-programs.py", *options, LOCK,
-                             DOWNLOADS, OUT], env=dict(os.environ, PATH=f"{WORK / 'bin'}:{os.environ['PATH']}"),
+                             DOWNLOADS, OUT, *(() if options else wanted)], env=dict(os.environ, PATH=f"{WORK / 'bin'}:{os.environ['PATH']}"),
                             capture_output=True, text=True, timeout=60, check=False)
     return result.returncode, result.stdout + result.stderr
 
@@ -80,20 +81,52 @@ def calls():
     return len((WORK / "calls").read_text().splitlines())
 
 
-def made(what, expected):
-    status, output = run()
+def made(what, expected, **wanted):
+    status, output = run(**wanted)
     check(status == 0, f"{what}: {output}")
     found = {name: (oct(mode), content) for name, (mode, _, content) in state().items()}
     check(found == {name: ("0o100755", content) for name, content in expected.items()},
           f"{what}: {found}")
 
 
-def refused(what, reason, *options):
+def refused(what, reason, *options, **wanted):
     before = state()
-    status, output = run(*options)
+    status, output = run(*options, **wanted)
     check(status == 1 and output.startswith("released-programs: ") and reason in output,
           f"{what}: status {status}: {output.strip()}")
     check(state() == before, f"{what} changed files")
+
+
+def image(build, lock):
+    """make stage6-root-image with a build directory and a lock of its own: (status, output, was it made)."""
+    target = build / "stage6-root.img"
+    target.unlink(missing_ok=True)
+    environment = {name: value for name, value in os.environ.items()
+                   if name not in ("BUILD", "MAKEFLAGS", "MAKEOVERRIDES", "MFLAGS", "MAKELEVEL")}
+    result = subprocess.run(["make", "-C", ROOT, f"BUILD={build}", f"PROGRAMS_LOCK={lock}", "stage6-root-image"],
+                            env=environment, capture_output=True, text=True, timeout=120, check=False)
+    return result.returncode, result.stdout + result.stderr, target.exists()
+
+
+def images():
+    """An old program in build/bin must not pass for a release that the lock no longer has."""
+    warm, clean, lock = WORK / "warm", WORK / "clean", WORK / "programs.lock"
+    whole = (ROOT / "releases/programs.lock").read_text()
+    lock.write_text(whole)
+    status, output, there = image(warm, lock)
+    check(status == 0 and there, f"an image from the whole lock: status {status}: {output}")
+    for package, programs in (("slopbox", "slopbox"), ("slopuser", "getty, login, login-verify, passwd, slopuser")):
+        lines = [line for line in whole.splitlines(True) if f"/Slopinux/{package}/" not in line]
+        check(len(lines) == whole.count("\n") - 1, f"the lock has not one line for {package}")
+        lock.write_text("".join(lines))
+        for what, build in (("with the old programs", warm), ("in a new directory", clean)):
+            status, output, there = image(build, lock)
+            check(status and f"has no release with {programs}\n" in output and not there,
+                  f"an image without {package} {what}: status {status}, image {there}: {output}")
+        check(not (clean / "bin").exists(), f"programs were written from a lock without {package}")
+    lock.write_text(whole)
+    status, output, there = image(warm, lock)
+    check(status == 0 and there, f"the whole lock again: status {status}: {output}")
 
 
 def main():
@@ -122,7 +155,17 @@ def main():
 
     good = LOCK.read_bytes()
     serve(archive(DISK))  # make has other programs in that directory too
-    made("other programs beside those of the lock", both)
+    made("other programs beside those of the lock", both, wanted=["slopdisk"])
+    refused("a program that only the directory still has", "has no release with slopinstall")
+    serve(archive(DISK), archive(INSTALL))
+    refused("a program that is not asked for", "has a release that is not asked for, with slopinstall",
+            wanted=["slopdisk"])
+    status, output = run(wanted=[])
+    check(status == 1 and output.startswith("usage: "), f"no PROGRAM: status {status}: {output}")
+    shutil.rmtree(OUT)
+    OUT.mkdir()
+    serve(archive(DISK))
+    refused("a lock without a program, and an empty directory", "has no release with slopinstall")
     directory = tarfile.TarInfo("release/tree/payload/bin/slopdisk")
     directory.type = tarfile.DIRTYPE
     for what, archives, reason in (
@@ -169,6 +212,8 @@ def main():
     refused("a tree of two releases", "has more than one release", "--tree")
     serve(archive({"payload/lib/a.a": b""}))
     refused("a tree without package.toml", "has no file package.toml", "--tree")
+
+    images()
 
     published = {tuple(line.split()[:2]) for line in
                  (ROOT / "packages/released.txt").read_text().splitlines() if not line.startswith("#")}

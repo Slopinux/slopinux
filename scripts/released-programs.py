@@ -1,14 +1,17 @@
 #!/usr/bin/env python3
 """Fetch the programs of released packages that a lock names (D-286).
 
-usage: released-programs.py [--tree] LOCK DOWNLOADS OUT
+usage: released-programs.py LOCK DOWNLOADS OUT PROGRAM...
+       released-programs.py --tree LOCK DOWNLOADS OUT
 
 Each line of LOCK is like the one of the other locks: the SHA-256 and the https address of the
 release.tar that a component's CI made and an owner put on the release page. The files are kept in
 DOWNLOADS, and curl runs only for one that is not there with its sum.
 
 OUT then has the programs of these packages, without directories: those that packages/base.toml names.
-A file that is right already stays as it is, so make builds only what a change affects.
+They must be exactly the PROGRAMs, or nothing is written. Make has other programs in OUT too, so an old file
+there must not pass for one that LOCK no longer has. A file that is right already stays as it is, so make
+builds only what a change affects.
 
 --tree is for a library: LOCK has one line, and OUT, which must not exist, gets package.toml and payload/
 of that release.
@@ -89,9 +92,10 @@ def write(path, content):
 def main():
     arguments = sys.argv[1:]
     whole = arguments[:1] == ["--tree"]
-    if len(arguments) != 3 + whole:
+    if len(arguments) != 4 if whole else len(arguments) < 4:
         sys.exit(__doc__.split("\n\n")[1])
-    path, downloads, out = map(Path, arguments[whole:])
+    path, downloads, out = map(Path, arguments[whole:whole + 3])
+    wanted = set(arguments[3:])
     os.umask(0o022)
     try:
         lines = path.read_bytes().splitlines()
@@ -113,6 +117,10 @@ def main():
             if name in found:
                 refuse(f"{path} has two releases with the program {name}")
             found[name] = content
+    for names, what in ((wanted - set(found), "has no release with"),
+                        (set(found) - wanted, "has a release that is not asked for, with")):
+        if names:
+            refuse(f"{path} {what} {', '.join(sorted(names))}")
     out.mkdir(parents=True, exist_ok=True)
     for name, content in found.items():
         write(out / name, content)

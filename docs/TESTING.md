@@ -60,8 +60,6 @@ reports are in `build/source/build/reports/`. A component's own suites run in it
   links and modes, changes here that are not committed, another commit, a file that is in two places, and what
   must be refused. A second run may fetch and write nothing. The commits in `releases/sources.lock` must be
   those of the releases in `releases/programs.lock`, or differ from them only in tests, documents and `scripts/`.
-- `make released-programs-test` (part of `check`) — `released-programs.py` with a `curl` that has no network:
-  what it takes from a `release.tar`, keeps and refuses. Each line in the locks must name a published version.
 - `make check` — audit + unit + error-path tests that are safe on the host. It also runs
   GCC `-fanalyzer` over every C source (`scripts/analyze.sh`), runs the libc test suite a
   second time against the debug allocator (`libc-test-debug`), and runs the allocator
@@ -194,11 +192,13 @@ reports are in `build/source/build/reports/`. A component's own suites run in it
   nothing may be built again. `make run-test-images-test` checks that every rule that uses the kernel
   has it as a prerequisite, that nothing in `make check` has it, and that `KERNEL=FILE` fetches nothing.
 - `make released-programs-test` (part of `make check`) — `scripts/released-programs.py`, which fetches the released
-  programs that `run-test-medium` uses (D-286), with small archives and a curl that has no network. It must write
-  exactly the programs of the lock, repair a changed one, and use the kept download again. It must refuse a
-  release without its program, one of an unknown package, one that is no archive, the same program twice, a wrong
-  SHA-256, a wrong lock, and a directory with anything else; what was there before then stays. The real lock must
-  name versions in `packages/released.txt`.
+  programs of the images (D-286, D-287), with small archives and a curl that has no network. It must write
+  the programs of the lock, repair a changed one, use the kept download again, and leave other files in the
+  directory alone. It must refuse a release without its program, one of an unknown package, one that is no
+  archive, the same program twice, a wrong SHA-256, a wrong lock, and a lock that has not exactly the programs
+  that are asked for, also if an old one is still there; what was there before then stays. Then
+  `make stage6-root-image` with a lock that lacks a release must stop without an image, with the old programs in
+  its `bin/` and in a new directory. The real lock must name versions in `packages/released.txt`.
 - `make run-qemu-test` (part of `make check`, no boot) — the QEMU runner refuses a
   missing or unset `KERNEL` with a message naming `KERNEL=`, the bzImage version reader
   is unit-tested (D-010), the runner works from another repository's `sdk/` with only its
