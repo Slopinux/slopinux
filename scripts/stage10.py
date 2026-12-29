@@ -106,12 +106,14 @@ LIVE = Image(
         UNITS + "/available/shell.conf": "\nafter = welcome\narg = /bin/live-session\n"},
     modes={"bin/live-session": 0o644},  # slopsh reads it
     kernel_modules=True)
-# What `spam bootstrap` does not install (D-284): the accounts, the services, and links to programs that
-# come from the packages.
+# What `spam bootstrap` does not install (D-284): the accounts, the services with their scripts, and links to
+# programs that come from the packages.
 INSTALLED = DISK._replace(
     linked=True,
-    units=DISK.units + ("installed/passwd.conf",),
-    files=DISK.files | {"etc/slop/renew-passwd": "installed/renew-passwd"},
+    units=DISK.units + ("installed/passwd.conf", "installed/network.conf", "installed/core-repository.conf"),
+    files=DISK.files | {"etc/slop/slopnet/eth0.conf": "installed/eth0.conf"} | {
+        f"etc/slop/{name}": f"installed/{name}"
+        for name in ("renew-passwd", "network", "add-core", "core-repository", "gts-root-r4.pem")},
     text=ROOT_ACCOUNT | {f"{UNITS}/available/getty-{name}.conf": "\nafter = logger passwd\n"
                          for name in ("vga", "serial")},
     modes={})

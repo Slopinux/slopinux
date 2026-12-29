@@ -31,13 +31,17 @@ the medium are the packages of the lock too.
 | `getty` on `tty1` and `ttyS0` | the services `getty-vga` and `getty-serial`. Without a serial port the second one only waits |
 | `/etc` | the accounts and services of the template; they belong to the system, not to a package |
 
-The medium's repository is not on the installed system. Its trusted state is, so `core` can be added with the same
-fingerprint and must then be at least as new as on the medium:
+The medium's repository is not on the installed system. Its trusted state is, so the online `core` must be at least as new
+as on the medium. The system gets its address with DHCP at boot, and at the first connection it adds `core` (D-291). Then
+`spam upgrade` brings the updates, and `spam rollback` goes back to the packages before it.
 
-```sh
-spam repo add core https://spam.piwo.ovh/core --root-sha256 HEX
-spam upgrade      # and `spam rollback` goes back to the packages before it
-```
+| File in `/etc/slop` | What for |
+|---|---|
+| `slopnet/eth0.conf` | `method = dhcp`, or [a fixed address](https://github.com/Slopinux/slopnet/blob/main/docs/slopnet/README.md#files) |
+| `core-repository` | what `spam repo add` gets. The service tries until it works, and `/run/add-core` has the last error |
+| `gts-root-r4.pem` | the certificate for `spam.piwo.ovh` |
+
+It adds `core` only once. By hand it is `. /etc/slop/core-repository` and then `spam repo add "$@"`.
 
 A broken package can stop the boot, and there is no menu entry yet for the packages before it.
 

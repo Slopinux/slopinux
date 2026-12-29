@@ -307,6 +307,7 @@ one and mark the old one `Superseded by D-NNN`.
 | D-287 | Two trees: images take the components' released programs, and what needs sources is built from their pinned commits (completes D-258, D-286) | project (this file) |
 | D-289 | The ISOs are on the website, and the kernel's licence goes with them (completes D-250, D-284) | project (this file) |
 | D-290 | The installer and the installed system use the screen and the serial console (changes D-228, D-284) | project (this file) |
+| D-291 | An installed system connects at boot and adds the repository `core` (completes D-284) | project (this file) |
 
 ---
 
@@ -4453,3 +4454,30 @@ one and mark the old one `Superseded by D-NNN`.
   packages in `core` and new metadata from the server for the same result.
 - **Limits:** one more Enter for the installation and one for the first setup. On other serial ports than the first there is
   nothing. Live still has its shell only on the screen.
+
+## D-291 — An installed system connects at boot and adds the repository `core` (completes D-284)
+
+- **Date:** 2026-12-29 · **Status:** ZBager decided the three parts: the certificate in the image, the network at boot, and
+  `core` at the first connection (#619). How is proposed for review.
+- **Problem:** the installer removes the repository of its medium at the end, and it cannot add the online one, because
+  `spam repo add` needs a network. The system had no certificate for `https` and did not connect by itself. So
+  everybody had to type a fingerprint of 64 characters and bring a file before the first update.
+- **Choice**, all in the template of the disk and in no package:
+  1. `/etc/slop/gts-root-r4.pem` is Google's public certificate `GTS Root R4`, from which `spam.piwo.ovh` has its own. It
+     is the first file from others beside the kernel. It is data and not a program, and SPAM uses it for this repository
+     only. The packages are checked with the keys of `core`, whatever a server or certificate says.
+  2. The service `network` runs `slopnet up` and then DHCP for the interface whose file in `/etc/slop/slopnet` says so,
+     which is `eth0`. Without such a card it waits.
+  3. The service `core-repository` runs `spam repo add` with the arguments in `/etc/slop/core-repository` until it works,
+     with pauses of up to about a minute, and then never again: `/var/lib/slop/core-added` stays. Whoever
+     removes `core` does not get it back. SPAM continues from what it trusted during the installation, so a server cannot
+     show an older state.
+  4. A system from an installer for development (`make iso`) does not trust the official `core`. The service sees that in
+     SPAM's list and ends.
+- **Alternatives:** `core` during the installation, without a network: the cleanest, but it needs a new command in SPAM, a new
+  `slopinstall`, both in `core`, and new metadata from the server. It can replace part 3 later. A whole bundle of
+  certificates: nothing else on the system uses one. A command for the person to type: it was forgotten at the first try.
+- **Limits:** the DHCP client now runs as root at every boot and reads packets from the local network. It has tests with
+  generated input, but no independent review. Every new system contacts `spam.piwo.ovh` once by itself. If that server gets
+  a certificate from another authority, new systems need a new installer, and existing ones `spam repo set-ca`. Only one
+  network card, `eth0`, and no Wi-Fi.

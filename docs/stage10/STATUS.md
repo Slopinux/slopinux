@@ -39,7 +39,7 @@ repositories, [slopinstall](https://github.com/Slopinux/slopinstall) and
 - **Real locks:** `packages/disk.lock`, `installer.lock` and `live.lock` since 2026-12-29, from the packages of `core`; the installer from them installs until 2027-01-29
 - **Missing:** stable release; publishing the images
 - **Builds:** `image`, `iso`; `image-locks`, `locked-images`
-- **Tests:** `run-test-medium` 139 checks, `run-test-stage10`, `run-test-locked-media` 124 checks and `locked-image-test` 477 checks PASS 2026-12-29 (KVM), with `slopdisk` 0.1.0, `slopinstall` 0.2.0 and `spam` 0.2.1. The images from the real locks, 2026-12-29 (KVM): `stage10-test` and `live-iso-test` PASS, a second build gave the same bytes, and a system installed from the ISO added `core` over the network, installed `slopcc` from it and built a program
+- **Tests:** `run-test-medium` 163 checks, `run-test-stage10`, `run-test-locked-media` 124 checks and `locked-image-test` 477 checks PASS 2026-12-29 (KVM), with `slopdisk` 0.1.0, `slopinstall` 0.2.0 and `spam` 0.2.1. The images from the real locks, 2026-12-29 (KVM): `stage10-test` and `live-iso-test` PASS, a second build gave the same bytes, and a system installed from the ISO added `core` over the network, installed `slopcc` from it and built a program
 - **Known problems:** the installer: only an empty virtio disk `vda`, no way to update the kernel, no boot entry for the packages before an upgrade. `slopinux.img` still has copies of the programs in `/bin` and no packages. No Secure Boot or hardware validation
 
 ## Known issues

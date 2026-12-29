@@ -279,6 +279,12 @@ class Layout(unittest.TestCase):
             self.assertEqual(links["/etc/slop/first-boot"], "first-boot.sl")
             self.assertEqual(links["/libexec/slopsetup"], f"{stage10.PROFILE}/libexec/slopsetup")
             self.assertEqual(links["/bin/ls"], "slopbox")
+            # An installed system adds the repository that the public installer is made from (D-291).
+            lock = (stage10.ROOT / "packages/installer.lock").read_text()
+            core = (build / "one/root/etc/slop/core-repository").read_text().split()
+            self.assertIn(f"\nrepository {core[core.index('--') + 1]} - "
+                          f"{core[core.index('--root-sha256') + 1]}\n", lock)
+            self.assertTrue((build / "one/root" / core[core.index("--ca") + 1].removeprefix("/")).is_file())
 
             before = (build / "slopinux.iso.report").read_bytes()
             with (build / "template.img").open("ab") as file:

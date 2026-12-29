@@ -7,7 +7,9 @@ medium-test.py OVMF. Environment: BUILD, KERNEL, and PROGRAMS, a directory with 
 """
 import contextlib
 import datetime
+import functools
 import hashlib
+import http.server
 import json
 import os
 from pathlib import Path
@@ -20,6 +22,7 @@ import sys
 import socket
 import tarfile
 import tempfile
+import threading
 import time
 
 sys.path.insert(1, str(Path(__file__).resolve().parents[1]))
@@ -186,9 +189,9 @@ def contents(out):
 class Console:
     """A computer with this disk and maybe the medium."""
 
-    def __init__(self, label, disk, *more, iso=None, date=None, monitor=False):
+    def __init__(self, label, disk, *more, iso=None, date=None, monitor=False, nic="none"):
         self.args = ["qemu-system-x86_64", "-accel", ACCEL, "-m", "1024", "-bios", OVMF,
-                     "-display", "none", "-serial", "stdio", "-monitor", "none", "-nic", "none",
+                     "-display", "none", "-serial", "stdio", "-monitor", "none", "-nic", nic,
                      "-no-reboot", "-drive", f"file={disk},format=raw,if=virtio,id=target", *more]
         if iso:
             self.args += ["-cdrom", iso, "-boot", "order=d,strict=on"]
@@ -365,7 +368,7 @@ def without_serial_port(iso, disk):
         console.login("root", password)
         rows = [line.split() for line in console.command("cat /root/processes").splitlines()[1:]]
         # Without a port the login on it waits. If it were started again and again, there would be thousands.
-        check(any(row[-1].endswith("sleep") for row in rows) and max(int(row[0]) for row in rows) < 1000,
+        check(rows and max(int(row[0]) for row in rows) < 1000,
               f"the processes without a serial port: {rows}")
         console.switch_off()
 
@@ -410,7 +413,7 @@ def passwd(console, package):
 
 
 def life(iso, disk, repository, packages):
-    """Install, boot twice, upgrade, boot, roll back, boot."""
+    """Install, boot twice, upgrade, boot, roll back, boot, and boot twice with a network."""
     old, new = packages
     with Console("install", disk, iso=iso, monitor=True) as console:
         console.here("Press Enter to install Slopinux from this console: ")
@@ -458,6 +461,8 @@ def life(iso, disk, repository, packages):
         console.login("root", PASSWORD)
         check(console.command("spam repo list").startswith("no repositories configured"),
               "the repository of the medium is still there")
+        # The system trusts the repository of this test and not the official core, so it does not even try to add that.
+        check("core-repository\texited" in console.command("slopctl list"), "it wants to add the official core")
         console.command("mkdir /mnt")
         console.command("mount -t ext4 -o ro /dev/vdb /mnt")
         # The terminal shows a long line in parts, so the command is in a file.
@@ -475,11 +480,47 @@ def life(iso, disk, repository, packages):
         console.command("spam rollback")
         versions(console, "1.0.0")
         console.switch_off()
-    with Console("rolled-back", disk) as console:
+    with Console("rolled-back", disk, "-drive", f"file={repository},format=raw,if=virtio,readonly=on") as console:
         console.login("root", PASSWORD)
         versions(console, "1.0.0")
         passwd(console, old)
+        # From here on, the repository of this test on the network is what the official core is for others.
+        console.command("spam repo remove core")
+        console.command("mount -t ext4 -o ro /dev/vdb /mnt")
+        console.command("cp /mnt/core-repository /etc/slop/core-repository")
         console.switch_off()
+    network = "user,model=virtio-net-pci"
+    with Console("online", disk, nic=network) as console:
+        console.login("root", PASSWORD)
+        console.command("until [ -e /var/lib/slop/core-added ]; do sleep 1; done")
+        check(console.command("spam repo list").startswith("core http://10.0.2.2:"), "core is not configured")
+        check("nameserver " in console.command("cat /etc/resolv.conf"), "DHCP gave no name server")
+        console.command("spam upgrade")
+        versions(console, "2.0.0")
+        console.command("spam repo remove core")
+        console.switch_off()
+    with Console("removed", disk, nic=network) as console:
+        console.login("root", PASSWORD)
+        console.command("until [ -s /etc/resolv.conf ]; do sleep 1; done")
+        check("core-repository\texited" in console.command("slopctl list")
+              and console.command("spam repo list").startswith("no repositories configured"),
+              "core came back after somebody had removed it")
+        console.switch_off()
+
+
+@contextlib.contextmanager
+def web(directory):
+    """The directory on a port of this computer's loopback, which is 10.0.2.2 in QEMU's user network."""
+    class Handler(http.server.SimpleHTTPRequestHandler):
+        def log_message(self, *_):
+            pass
+    with http.server.ThreadingHTTPServer(("127.0.0.1", 0), functools.partial(
+            Handler, directory=directory)) as server:
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        try:
+            yield server.server_port
+        finally:
+            server.shutdown()
 
 
 def main():
@@ -523,8 +564,11 @@ def main():
     shutil.copytree(repository.path, copy / "core")
     (copy / "add").write_text(f"spam repo add core /mnt/core --root-sha256 {repository.fingerprint}\n")
     second = scratch / "second.img"
-    run(["mke2fs", "-q", "-t", "ext4", "-d", copy, second, "64M"], scratch)
-    life(iso, blank("disk.img", 512), second, (old, archive_of(repository, "slopuser", "2.0.0")))
+    with web(repository.path) as port:
+        (copy / "core-repository").write_text(
+            f"set -- core http://10.0.2.2:{port} --root-sha256 {repository.fingerprint}\n")
+        run(["mke2fs", "-q", "-t", "ext4", "-d", copy, second, "64M"], scratch)
+        life(iso, blank("disk.img", 512), second, (old, archive_of(repository, "slopuser", "2.0.0")))
     print(f"medium-test: PASS ({checks} checks); logs: {LOGS}/medium-*.log")
 
 

@@ -1,0 +1,18 @@
+# slopsh-version: 1
+# The interfaces with a file in /etc/slop/slopnet: fixed addresses, and DHCP for the one with `method = dhcp`.
+slopnet up
+interface=
+for file in /etc/slop/slopnet/*.conf; do
+    while read -r key value; do
+        case $key$value in
+            method=dhcp | "method= dhcp") interface=${file##*/} ;;
+        esac
+    done <"$file"
+done
+[ -n "$interface" ] || exit 0
+interface=${interface%.conf}
+# A computer without this card is no error, and slopinit would write each new start on the screen.
+until [ -e "/sys/class/net/$interface" ]; do
+    sleep 10
+done
+exec slopnet dhcp "$interface"
