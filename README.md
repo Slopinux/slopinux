@@ -71,7 +71,7 @@ redirections, with job control and an editor with history and completion.
 [slopnet](https://github.com/Slopinux/slopnet/blob/main/docs/slopnet/README.md) configures interfaces, addresses and routes over netlink,
 resolves names through `/etc/hosts` and DNS, keeps a DHCPv4 lease, and offers `ping`,
 `connect` and `check`; `make run-tests` boots it with a virtio card on QEMU user
-networking. [SPAM](docs/spam/README.md) now provides signed local package installation/removal,
+networking. [SPAM](https://github.com/Slopinux/spam/blob/main/docs/spam/README.md) now provides signed local package installation/removal,
 atomic database/file-tree generations, installation reasons, protection, ownership
 queries and verification, dependency resolution with autoremove, and several
 installed versions per package with automatic aliases, `use` and `pin`, in user

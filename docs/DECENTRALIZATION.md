@@ -83,7 +83,7 @@ the one place where the source is changed, also if there is already a copy elsew
 | `slopbox` | program; its commands are links to it | its own repository | its own repository | nothing | images, SDK | moved: 0.1.2 is published in `dev` and `core` |
 | `slopsh` | program | its own repository | its own repository | nothing | images, SDK | moved: 0.1.1 is published in `dev` and `core` |
 | `slopgfx` | program; `slopui` is a link to it | its own repository | its own repository | nothing; starts `login-verify` | images | moved: 0.1.1 is published in `dev` and `core`. `run-test-gfx` here builds the copy, so before a change of the program is released it has to be run with the files from there |
-| `spam` | program | its own repository; a copy in `spam/` | its own repository | nothing; links `sloptls` | images, SDK | moved (D-254): 0.2.0 is published in `dev` and `core`, 0.2.1 in `dev`, without a recipe (D-167) |
+| `spam` | program | its own repository | its own repository | nothing; links `sloptls` | images, SDK | moved (D-254): 0.2.0 is published in `dev` and `core`, 0.2.1 in `dev`, without a recipe (D-167) |
 | `sloptls` | library (Rust) | its own repository; a copy in `sloptls/` | its own repository | nothing | `spam` | moved as source: 0.1.0 is [released](https://github.com/Slopinux/sloptls/releases/tag/v0.1.0), which `spam`'s repository pins. Its package follows together with the optional Rust package, because a compiled Rust library works only with the `rustc` that made it (D-266) |
 | `slopcc` | the compiler: `slopcc`, `slopas`, `slopld`, `sloparc`, `cc` and the library that they share (D-266) | its own repository | its own repository | nothing | recipes, users; `slopcc-build/` here, which pins its release (D-278) | moved: 0.1.2 is published in `dev`; no files here any more; `sloplibc`'s files in its package and the second package `slopcc-bootstrap` are transitional |
 | `sloplibc` | library, `start.o`, headers, Rust interface | its own repository; a copy in `sloplibc/` | its own repository | nothing | every program, SDK, `slopcc`'s package | moved (D-260): 0.1.0 is published in `dev`, and its source is [released](https://github.com/Slopinux/sloplibc/releases/tag/v0.1.0) for programs that pin it. `slopcc` compiles its package with the recipe (sloplibc-001 there; D-266, items 8 and 9). [D-261](DECISIONS.md) has the order in which `slopcc` starts to use its package ([#523](https://github.com/Slopinux/slopinux/issues/523)) |
@@ -498,7 +498,7 @@ where again only an owner merges, tags, signs and publishes:
    7). The check in step 4 there names every package that still contains the old library: those in
    the locks, and the newest one of each name in `packages/released.txt`, also `slopcc`. The fixed images have to be out before the next two steps, which tell users to take them.
 6. **Owner:** when that check passes, withdraw the faulty versions in every channel that has them,
-   so that `spam check` warns whoever installed one ([README](spam/README.md)). `admin.py` and
+   so that `spam check` warns whoever installed one ([README](https://github.com/Slopinux/spam/blob/main/docs/spam/README.md)). `admin.py` and
    `publisher.py` are those of [spam-tools](https://github.com/Slopinux/spam-tools), `PIN` is the
    fingerprint of the channel and `KEY` your `targets` key for it. Each request withdraws one
    version and needs a new copy:
