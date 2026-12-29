@@ -206,12 +206,17 @@ def old_set(command, place):
 
 
 def unchanged(build, place, start, expected):
-    """`start` runs a command that must fail and leave `place` alone and nothing in `build`."""
+    """`start` runs a command that must fail and leave `place` alone and nothing in `build`. What
+    run-test-medium has there for a moment, when it runs beside this, goes away by itself."""
     before, others = tree(place), set(build.glob("locked-*"))
     error = start()
     check(expected in error, f"the error does not say {expected!r}:\n{error}")
     check(tree(place) == before, f"something in {place} changed:\n{error}")
-    check(set(build.glob("locked-*")) == others, f"files were left in {build}:\n{error}")
+    end = time.monotonic() + 60
+    left = set(build.glob("locked-*")) - others
+    while (left := {path for path in left if path.exists()}) and time.monotonic() < end:
+        time.sleep(0.1)
+    check(not left, f"files were left: {sorted(map(str, left))}\n{error}")
 
 
 def two_at_once(locks, place, loader):
