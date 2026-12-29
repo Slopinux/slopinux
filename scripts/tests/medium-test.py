@@ -1,4 +1,4 @@
-"""The installer from packages (D-284): locked_image.py builds the medium from a signed repository made
+"""The installer (D-284): locked_image.py builds its medium from a signed repository made
 here, and firmware boots it with virtual disks. It must refuse what it cannot use without a change to
 the disk. An installed disk must boot, set up its accounts, be upgraded and rolled back.
 
@@ -15,6 +15,7 @@ import select
 import shutil
 import subprocess
 import sys
+import socket
 import tarfile
 import tempfile
 import time
@@ -22,7 +23,9 @@ import time
 sys.path.insert(1, str(Path(__file__).resolve().parents[1]))
 import base_packages
 import image_contents
+import iso_owner
 import stage10
+import tree_installer
 from package_repository import ROOT, Repository, run
 
 BUILD = Path(os.environ["BUILD"]).resolve()
@@ -53,62 +56,41 @@ def digest(path):
 # The repository, its metadata for a medium, and the medium.
 
 def trees(version):
-    """The packages of the medium and of the disk, with the programs that the images take."""
-    binaries = scratch / "bin"
-    if not binaries.exists():
-        binaries.mkdir()
-        names = [Path(place).name for package in ("slopinstall", "slopdisk", *needed())
-                 for place in base_packages.EVERY[package]["programs"]]
-        for name in names:
-            own = PROGRAMS / name
-            shutil.copy(own if own.exists() else BUILD / "bin" / name, binaries / name)
-    made = []
-    base_packages.PACKAGES["slopdisk"] = base_packages.EVERY["slopdisk"] | {
-        "description": "Prepares an empty disk"}
-    for name in ("slopinstall", "slopdisk", "slopbase", *needed()):
-        made.append(scratch / "trees" / f"{name}-{version}")
-        base_packages.write(made[-1], name, binaries, version)
-    return made
+    """The packages of the installer and of the disk, with the programs that the images take."""
+    programs = scratch / "bin"
+    if not programs.exists():
+        tree_installer.binaries(programs, BUILD, PROGRAMS)
+    return tree_installer.trees(scratch / "trees", programs, version)
 
 
 def needed():
-    return base_packages.PACKAGES["slopbase"]["runtime"]
+    return tree_installer.DISK
 
 
 def metadata(repository, name):
-    """What `admin.py medium` of Slopinux/spam-tools writes."""
-    file = scratch / name
-    with tarfile.open(file, "x", format=tarfile.USTAR_FORMAT) as archive:
-        for path in sorted(repository.path.rglob("*.json")):
-            archive.add(path, path.relative_to(repository.path))
-    return file
+    return tree_installer.metadata(repository, scratch / name)
 
 
-def locked(command, repository, file, *more, fails=False, name="core"):
-    arguments = [sys.executable, "-B", ROOT / "scripts/locked_image.py", command, "medium",
-                 scratch / "medium.lock", repository.path, "--spam", PROGRAMS / "spam",
-                 "--kernel", os.environ["KERNEL"], "--loader", BUILD / "slopboot/BOOTX64.EFI"]
-    if file:
-        arguments += ["--metadata", file]
-    if command == "write":
-        arguments += ["--name", name, "--root-sha256", repository.fingerprint]
-    else:
+def locked(command, repository, file, *more, fails=False):
+    arguments = ["--metadata", file] if file else []
+    if command == "build":
         arguments += ["--out", scratch / "out"]
-    return run([*arguments, *more], scratch, fails=fails)
+    return tree_installer.locked(command, scratch / "installer.lock", repository, *arguments, *more,
+                                 fails=fails)
 
 
 def refusals(repository, good):
     """Metadata that is missing, has another file, or that no medium could install from."""
-    def refused(file, message, command="write", **options):
-        error = locked(command, repository, file, fails=True, **options)
+    def refused(file, message, command="write", more=()):
+        error = locked(command, repository, file, *more, fails=True)
         check(message in error and "Traceback" not in error, f"{message!r} not in {error}")
         check(not (scratch / "out").exists() or not any((scratch / "out").iterdir()),
               "a refused medium was written")
 
     refused(None, "this image needs --metadata")
     refused(BUILD / "bin/slopbox", "bin/slopbox: ")
-    refused(good, "a medium installs from core, not from other", name="other")
-    lock = (scratch / "medium.lock").read_bytes()
+    refused(good, "the installer installs from core, not from other", more=("--name", "other"))
+    lock = (scratch / "installer.lock").read_bytes()
     for number, (member, message) in enumerate((
             ("../outside.json", "not a file of a medium's metadata"),
             ("packages/1.slpkg", "not a file of a medium's metadata"),
@@ -124,13 +106,13 @@ def refusals(repository, good):
         for member in reversed(old.getmembers()):
             new.addfile(member, old.extractfile(member))
     refused(other, "metadata medium.tar: locked", "build")
-    check((scratch / "medium.lock").read_bytes() == lock, "a refused write changed the lock")
+    check((scratch / "installer.lock").read_bytes() == lock, "a refused write changed the lock")
 
 
 def unusable(out):
     """Signed packages from which an installation would fail when the disk is written already. No
     medium is made from them, and the one that is there stays."""
-    lock = scratch / "medium.lock"
+    lock = scratch / "installer.lock"
     before = {path: path.read_bytes() for path in (lock, *out.iterdir())}
 
     def broken(package):
@@ -163,7 +145,8 @@ def unusable(out):
 
 def contents(out):
     """The reports are right, and the medium has only the packages of the disk."""
-    iso, report = out / "slopinux-medium.iso", out / "slopinux-medium.iso.report"
+    iso, report = out / "slopinux.iso", out / "slopinux.iso.report"
+    iso_owner.check(iso)
     wrong = image_contents.differences(iso, report)
     check(not wrong, "\n".join(["the report of the medium is wrong:", *wrong]))
     rows, _ = image_contents.read(report)
@@ -174,7 +157,7 @@ def contents(out):
                      **{f"initrd/bin/{name}": name for name in
                         ("slopbox", "slopctl", "slopdisk", "slopinstall", "slopsh")}},
           f"the programs of the medium: {owners}")
-    disk, _ = image_contents.read(out / stage10.MEDIUM_DISK_REPORT)
+    disk, _ = image_contents.read(out / stage10.INSTALLED_REPORT)
     links = {path: row["CONTENT"] for path, row in disk.items() if row["TYPE"] == "link"
              and row["CONTENT"].startswith("/")}
     check(links == {f"root/{'init' if name == 'slopsetup' else f'bin/{name}'}":
@@ -202,14 +185,19 @@ def contents(out):
 class Console:
     """A computer with this disk and maybe the medium."""
 
-    def __init__(self, label, disk, *more, iso=None, date=None):
+    def __init__(self, label, disk, *more, iso=None, date=None, monitor=False):
         self.args = ["qemu-system-x86_64", "-accel", ACCEL, "-m", "1024", "-bios", OVMF,
                      "-display", "none", "-serial", "stdio", "-monitor", "none", "-nic", "none",
-                     "-no-reboot", "-drive", f"file={disk},format=raw,if=virtio", *more]
+                     "-no-reboot", "-drive", f"file={disk},format=raw,if=virtio,id=target", *more]
         if iso:
             self.args += ["-cdrom", iso, "-boot", "order=d,strict=on"]
         if date:  # with kvmclock the kernel would take the time of the host
             self.args += ["-rtc", f"base={date}", "-cpu", "qemu64,kvmclock=off"]
+        if monitor:  # QEMU then stays after the guest switched off, until it is told to quit
+            self.monitor = scratch / f"{label}.sock"
+            self.args += ["-no-shutdown", "-qmp",
+                          f"unix:{os.path.relpath(self.monitor)},server=on,wait=off"]
+        self.title = "Slopinux Installer" if iso else "Slopinux"
         self.log, self.pending = LOGS / f"medium-{label}.log", b""
 
     def __enter__(self):
@@ -217,6 +205,8 @@ class Console:
         self.output = self.log.open("wb")
         self.process = subprocess.Popen(self.args, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                         stderr=subprocess.STDOUT)
+        self.until(f"SlopBoot  /  {self.title}")
+        self.until("Loading Linux...")
         return self
 
     def __exit__(self, *error):
@@ -230,7 +220,8 @@ class Console:
         """More output, or False at the end."""
         left = self.end - time.monotonic()
         if left <= 0 or not select.select([self.process.stdout], [], [], left)[0]:
-            sys.exit(f"medium-test: FAIL: no end after {TIMEOUT:.0f} s; log: {self.log}")
+            sys.exit(f"medium-test: FAIL: no end after {TIMEOUT:.0f} s; log: {self.log}\n"
+                     f"{self.text()[-1200:]}")
         part = os.read(self.process.stdout.fileno(), 4096)
         self.output.write(part)
         self.pending += part
@@ -244,7 +235,8 @@ class Console:
         """What comes before this text."""
         while wanted not in (text := self.text()):
             if not self.read():
-                sys.exit(f"medium-test: FAIL: the end before {wanted!r}; log: {self.log}")
+                sys.exit(f"medium-test: FAIL: the end before {wanted!r}; log: {self.log}\n"
+                         f"{text[-1200:]}")
         before, after = text.split(wanted, 1)
         self.pending = after.encode()
         return before
@@ -252,6 +244,23 @@ class Console:
     def send(self, line, end="\n"):
         self.process.stdin.write((line + end).encode())
         self.process.stdin.flush()
+
+    def ask(self, command):
+        """The answer of QEMU's monitor, on a connection for this command alone."""
+        with socket.socket(socket.AF_UNIX) as connection, connection.makefile("rwb") as stream:
+            connection.settimeout(20)
+            connection.connect(os.path.relpath(self.monitor))  # the whole path can be too long
+            for name in ("qmp_capabilities", command):
+                stream.write(json.dumps({"execute": name}).encode() + b"\n")
+                stream.flush()
+                while "return" not in (answer := json.loads(stream.readline())):
+                    check("error" not in answer, f"{name}: {answer}")
+        return answer["return"]
+
+    def disk_reads(self):
+        """How many bytes the guest has read from the disk until now."""
+        return next(drive["stats"]["rd_bytes"] for drive in self.ask("query-blockstats")
+                    if drive["device"] == "target")
 
     def rest(self):
         """All until the computer switched off."""
@@ -322,10 +331,19 @@ def passwd(console, package):
 def life(iso, disk, repository, packages):
     """Install, boot twice, upgrade, boot, roll back, boot."""
     old, new = packages
-    with Console("install", disk, iso=iso) as console:
+    with Console("install", disk, iso=iso, monitor=True) as console:
         console.until("Type INSTALL vda to confirm: ")
         console.send("INSTALL vda")
-        output = console.rest()
+        output = console.until("Verifying the disk.\n")
+        before = console.disk_reads()
+        output += console.until("Power down")
+        volume = console.disk_reads() - before
+        console.ask("quit")
+        check(console.process.wait(20) == 0, f"QEMU failed; log: {console.log}")
+    # What it verifies has to come from the disk and not from memory.
+    programs = sum((scratch / "bin" / Path(place).name).stat().st_size for package in needed()
+                   for place in base_packages.EVERY[package]["programs"])
+    check(volume >= programs, f"it read only {volume} bytes back, but the programs have {programs}")
     for text in ("check: PASS", "slopbase 1.0.0 explicit",
                  "Slopinux is installed and verified. Remove the medium and boot the disk."):
         check(text in output, f"install: no {text!r} in {output}")
@@ -391,11 +409,11 @@ def main():
     out = scratch / "out"
     contents(out)
     unusable(out)
-    first = digest(out / "slopinux-medium.iso")
+    first = digest(out / "slopinux.iso")
     locked("build", repository, good)
-    check(digest(out / "slopinux-medium.iso") == first, "two builds from one lock differ")
+    check(digest(out / "slopinux.iso") == first, "two builds from one lock differ")
 
-    iso = out / "slopinux-medium.iso"
+    iso = out / "slopinux.iso"
     used = blank("used.img", 256)
     with used.open("r+b") as file:
         file.seek(-1, os.SEEK_END)

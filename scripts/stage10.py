@@ -34,8 +34,8 @@ def copy_file(source, destination, mode):
 
 
 # ---------------------------------------------------------------------------
-# The root tree of the Stage 6 image, the disk (which the installer carries) and Live
-# (D-247). Paths are those in the image; sources are below config/slop.
+# The root trees of the Stage 6 image, the disk, Live (D-247), and the installer and the disk that
+# it installs (D-284). Paths are those in the image; sources are below config/slop.
 
 class Image(NamedTuple):
     """What one image has that another has not."""
@@ -111,7 +111,7 @@ INSTALLED = DISK._replace(
     files={"etc/slop/renew-passwd": "installed/renew-passwd"},
     text=ROOT_ACCOUNT | {UNITS + "/available/getty.conf": "\nafter = logger passwd\n"},
     modes={})
-MEDIUM = Image(
+INSTALLER = Image(
     init="slopinit",
     programs="slopbox slopctl slopdisk slopsh spam",
     scripts="slopinstall",
@@ -365,47 +365,7 @@ def write_iso(image, tree, label, report, *boot):
                source="xorriso")
 
 
-# The report of the disk in the installer. slopinux.img beside it can be another disk: a later
-# one, or one from a lock with other versions.
-INSTALLED_REPORT = "slopinux.iso.disk.report"
-MEDIUM_DISK_REPORT = "slopinux-medium.iso.disk.report"
-
-
-def iso(work, build, kernel, loader, profile=None):
-    tree = work / "installer"
-    (tree / "dev").mkdir(parents=True)
-    (tree / "dev").chmod(0o755)
-    installer = program("slopinstall", profile.tree if profile else build / "bin",
-                        profile is not None)
-    copy_file(installer, tree / "init", 0o755)
-    report = Report(build, profile)
-    report.tree("initrd", tree, {"init": installer}, programs={"init"})
-    report.add("initrd/dev/console", "device", 0o600, "5:1")
-    # Read once: another build may replace both files, but not while this has the lock.
-    with file_set.alone():
-        installed_disk = (build / "slopinux.img").read_bytes()
-        sha256 = hashlib.sha256(installed_disk).hexdigest()
-        (work / INSTALLED_REPORT).write_text(renamed(
-            build / "slopinux.img.report", sha256, "initrd/disk.img of slopinux.iso"))
-    report.add("initrd/disk.img", "file", 0o400, sha256,
-               source=f"slopinux.img, described in {INSTALLED_REPORT}")
-    archive = work / "initrd"
-    entries = mkcpio.collect(tree, [("dev/console", 0o600, 5, 1)], 0)
-    mkcpio.add_entry(entries, "disk.img", stat.S_IFREG | 0o400, installed_disk)
-    mkcpio.write_archive(entries, str(archive), 0)
-    del entries, installed_disk
-    initrd = work / "initrd.gz"
-    with archive.open("rb") as src, gzip.GzipFile(str(initrd), "wb", mtime=0) as out:
-        shutil.copyfileobj(src, out, MIB)
-    cd = work / "cd"
-    cd.mkdir()
-    esp(work, kernel, loader, report, initrd).rename(cd / "esp.img")
-    report.tree("iso", cd, {"esp.img": "esp/"})
-    image = work / "slopinux.iso"
-    write_iso(image, cd, "SLOPINUX", report, "-e", "esp.img", "-no-emul-boot")
-    finish(image, build, report, INSTALLED_REPORT)
-
-
+INSTALLED_REPORT = "slopinux.iso.disk.report"  # of the template of the disk in the installer
 TEMPLATE = "template.img"
 LINKS = "media/links"  # of the template, one "PATH TARGET" on each line
 
@@ -420,10 +380,10 @@ def template(work, build, kernel, loader, profile):
         for path in sorted(tree.rglob("*")) if path.is_symlink()))
 
 
-def medium(work, build, kernel, loader, profile):
-    """The installer from packages (D-284). locked_image.py puts the signed packages and their lock
+def iso(work, build, kernel, loader, profile):
+    """The installer (D-284). locked_image.py puts the signed packages and their lock
     into build/media, template() the list of its links, and the template is beside it."""
-    tree, placed = system_tree(MEDIUM, work, build, profile)
+    tree, placed = system_tree(INSTALLER, work, build, profile)
     (tree / "mnt").mkdir()
     shutil.copytree(build / "media", tree / "media")
     shutil.copyfile(build / TEMPLATE, tree / "media/disk.img")
@@ -432,22 +392,22 @@ def medium(work, build, kernel, loader, profile):
     report = Report(build, profile)
     sources = {f"media/{path.relative_to(build / 'media').as_posix()}": "the SPAM repository"
                for path in (build / "media").rglob("*")}
-    sources["media/disk.img"] = f"{TEMPLATE}, described in {MEDIUM_DISK_REPORT}"
+    sources["media/disk.img"] = f"{TEMPLATE}, described in {INSTALLED_REPORT}"
     sources[LINKS] = f"the links of {TEMPLATE}"
     report.tree("initrd", tree, sources | {file.path: file.source for file in placed},
                 programs={file.path for file in placed if file.program},
                 texts={file.path for file in placed if file.text})
-    (work / MEDIUM_DISK_REPORT).write_text(renamed(
+    (work / INSTALLED_REPORT).write_text(renamed(
         build / f"{TEMPLATE}.report", digest(build / TEMPLATE),
-        "initrd/media/disk.img of slopinux-medium.iso"))
+        "initrd/media/disk.img of slopinux.iso"))
     initrd = packed(work, tree, report)
     cd = work / "cd"
     cd.mkdir()
     esp(work, kernel, loader, report, initrd).rename(cd / "esp.img")
     report.tree("iso", cd, {"esp.img": "esp/"})
-    image = work / "slopinux-medium.iso"
+    image = work / "slopinux.iso"
     write_iso(image, cd, "SLOPINUX", report, "-e", "esp.img", "-no-emul-boot")
-    finish(image, build, report, MEDIUM_DISK_REPORT)
+    finish(image, build, report, INSTALLED_REPORT)
 
 
 def packed(work, tree, report):
@@ -488,5 +448,5 @@ if __name__ == "__main__":
     build = Path(sys.argv[1]).resolve()
     build.relative_to(ROOT / "build")
     with tempfile.TemporaryDirectory(dir=build) as tmp:
-        {"image": disk, "iso": iso, "live": live_iso}[sys.argv[4]](
+        {"image": disk, "live": live_iso}[sys.argv[4]](
             Path(tmp), build, *sys.argv[2:4])

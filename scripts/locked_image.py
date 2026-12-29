@@ -9,18 +9,18 @@ locked_image.py write IMAGE LOCK REPOSITORY --name NAME --root-sha256 HEX [INPUT
   no lock is written that no image can be built from. Nothing else writes a lock.
 locked_image.py build IMAGE LOCK REPOSITORY --out DIR [INPUTS]
   Install the locked versions into an empty SPAM state, compare all inputs with LOCK and
-  write the image and its report (D-251), for the installer also that of the disk in it, to
-  DIR. Any difference stops the build and leaves DIR as it was.
+  write the image and its report (D-251), for the installer also that of its template of the
+  disk, to DIR. Any difference stops the build and leaves DIR as it was.
 locked_image.py check IMAGE LOCK
   Compare LOCK with the tools and with the files of this repository as they are now.
 
-IMAGE       stage6, disk, installer, live, or medium, the installer from packages (D-284)
+IMAGE       stage6, disk, installer (D-284) or live
 REPOSITORY  its directory or URL. NAME and HEX say which repository it must be, HEX being
             the SHA-256 of its root metadata. Both are in the lock.
 INPUTS      --spam PROGRAM, --ca FILE for an https:// repository, and for all but stage6
             --kernel FILE, --loader FILE; for live also --modules DIR (kernel-module.py), and
-            for medium --metadata FILE.tar, which `admin.py medium` of Slopinux/spam-tools
-            makes: the signed metadata of core, valid for as long as the medium can install
+            for the installer --metadata FILE.tar, which `admin.py medium` of Slopinux/spam-tools
+            makes: the signed metadata of core, valid for as long as the installer can be used
 """
 import argparse
 from collections import Counter
@@ -48,7 +48,7 @@ ROOT = stage10.ROOT
 
 class Locked(NamedTuple):
     file: str        # the name of the finished image
-    root: stage10.Image  # its root filesystem, for the installer that of its disk
+    root: stage10.Image  # its root filesystem
     programs: str    # all programs in it, which decide its packages
     tools: str       # the programs of the host that write its bytes
     base: str = ""   # a package without programs that its signed copy of the repository installs
@@ -62,13 +62,9 @@ IMAGES = {
     "stage6": Locked("stage6-root.img", stage10.STAGE6, programs(stage10.STAGE6), "mke2fs"),
     "disk": Locked("slopinux.img", stage10.DISK, programs(stage10.DISK),
                    "mke2fs mkfs.fat mcopy"),
-    # It carries the disk, which is built again for it from the same inputs.
-    "installer": Locked("slopinux.iso", stage10.DISK,
-                        programs(stage10.DISK) + " slopinstall",
-                        "mke2fs mkfs.fat mcopy xorriso python zlib"),
-    "medium": Locked("slopinux-medium.iso", stage10.MEDIUM,
-                     programs(stage10.MEDIUM) + " " + programs(stage10.INSTALLED),
-                     "mke2fs mkfs.fat mcopy xorriso python zlib", "slopbase"),
+    "installer": Locked("slopinux.iso", stage10.INSTALLER,
+                        programs(stage10.INSTALLER) + " " + programs(stage10.INSTALLED),
+                        "mke2fs mkfs.fat mcopy xorriso python zlib", "slopbase"),
     "live": Locked("slopinux-live.iso", stage10.LIVE, programs(stage10.LIVE),
                    "mkfs.fat mcopy xorriso python zlib"),
 }
@@ -209,7 +205,7 @@ def repository_files(image, checkout):
     """The configuration and the scripts come from the checkout, where anybody may change them at
     any time. The scripts decide modes, links and accounts. stage10.py uses the copies."""
     found = {}
-    roots = [IMAGES[image].root, *([stage10.INSTALLED] if image == "medium" else [])]
+    roots = [IMAGES[image].root, *([stage10.INSTALLED] if image == "installer" else [])]
     for source in [*(file for root in roots for file in stage10.configuration(root).values()),
                    *scripts()]:
         name = source.relative_to(ROOT)
@@ -260,7 +256,7 @@ def exactly(spam, state, wanted, versions):
 def metadata(options, stage, name):
     """Unpack the metadata for a medium into stage/media/NAME, the copy of the repository."""
     if name != "core":
-        refuse(f"a medium installs from core, not from {name}")
+        refuse(f"the installer installs from core, not from {name}")
     top = stage / "media" / name
     top.mkdir(parents=True)
     file = stage / "metadata.tar"
@@ -286,7 +282,7 @@ def media(options, stage, repository, versions):
     name, root = repository
     top = stage / "media"
     (top / name / "packages").mkdir()
-    base = {package for _, package in places("medium")
+    base = {package for _, package in places("installer")
             if package in base_packages.PACKAGES["slopbase"]["runtime"]} | {"slopbase"}
     for package in json.loads(output(options.spam, "lock", "--dry-run", "--json", "--root",
                                      stage / "state"))["packages"]:
@@ -313,7 +309,7 @@ def install(image, options, stage, repository, versions):
     them, the newest. SPAM checks the signatures from the root metadata on."""
     state = stage / "state"
     name, root = repository
-    found = metadata(options, stage, name) if image == "medium" else {}
+    found = metadata(options, stage, name) if image == "installer" else {}
     add(options.spam, state, name, options.repository, root,
         *(["--ca", options.ca] if options.ca else []))
     if versions is None:
@@ -330,7 +326,7 @@ def install(image, options, stage, repository, versions):
         if owners != [package]:
             refuse(f"{place} is from the package {' and '.join(owners)}, but packages/base.toml "
                    f"has it in {package}")
-    if image == "medium":
+    if image == "installer":
         media(options, stage, repository, versions)
     return found | {f"repository {name}": f"- {root}"} | {
         f"package {package['name']}": f"{package['version']} {package['archive']}"
@@ -366,8 +362,7 @@ def finish(options, stage):
             stage10.ext4(tree, stage / file, stage / "ext4-work")
             report.write(stage / file, file)
         else:
-            makers = {"disk": [stage10.disk], "installer": [stage10.disk, stage10.iso],
-                      "medium": [stage10.template, stage10.medium],
+            makers = {"disk": [stage10.disk], "installer": [stage10.template, stage10.iso],
                       "live": [stage10.live_iso]}[image]
             for make in makers:
                 work = stage / make.__name__
@@ -402,8 +397,7 @@ def build(options, stage):
     # The tools alone are not copied, so one may have been replaced since.
     names = IMAGES[image].tools.split()
     compare(options.lock, {f"tool {name}": locked[f"tool {name}"] for name in names}, tools(names))
-    more = {"installer": [stage10.INSTALLED_REPORT],
-            "medium": [stage10.MEDIUM_DISK_REPORT]}.get(image, [])
+    more = [stage10.INSTALLED_REPORT] if image == "installer" else []
     with file_set.alone():
         file_set.publish([stage / name for name in (file, f"{file}.report", *more)], options.out,
                          stage / "old")

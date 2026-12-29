@@ -1,17 +1,17 @@
 #!/usr/bin/env python3
 """The packages of the base system fit the images, and none hides a command (D-243, D-245).
 
-The images are the tree of the Stage 6 image, which make built just before, and the disk,
-the installer and Live. Those three are made here by stage10.py, without the tools that
-make filesystems and from programs that contain only their own name, so that a file shows
-which program it is.
+The images are the tree of the Stage 6 image, which make built just before, the disk, the
+template of an installed disk, the installer (D-284) and Live. Those four are made here by
+stage10.py, without the tools that make filesystems and from programs that contain only their own
+name, so that a file shows which program it is.
 
 Every program of the images must be in exactly one package of packages/base.toml, every
 program of a package in an image, and a test-only package in none but Stage 6. slopbase must
 install exactly the packages of the disk (D-284). What
 `make packages` wrote must be the audited programs. The list BASE_COMMANDS, with which
-release.py refuses to write a package that hides a command, must be /bin of the images, and
-packages with a command in the wrong place must be refused.
+release.py refuses to write a package that hides a command, must be /bin of the images without the
+installer, where nobody installs a package for himself, and packages with a command in the wrong place must be refused.
 
 Environment: BUILD, TREE (of the Stage 6 image), PACKAGES (written by `make packages`),
 RUST_SYSROOT (for the audit).
@@ -42,9 +42,12 @@ def fail(message):
 
 
 def programs(top, known):
-    """The programs below top, with known as {contents: name}."""
+    """The programs below top, with known as {contents: name}, also those that a link into the
+    packages of the system leads to."""
     found = set()
     for path in top.rglob("*"):
+        if path.is_symlink() and os.readlink(path).startswith(stage10.PROFILE):
+            found.add(Path(os.readlink(path)).name)
         if path.is_symlink() or not path.is_file():
             continue
         with open(path, "rb") as file:
@@ -69,31 +72,34 @@ def media(names):
     result = {}
     with tempfile.TemporaryDirectory(dir=os.environ["BUILD"]) as directory:
         build = Path(directory, "build")
-        for path in (build / "bin", build / "kmods-gpu"):
+        for path in (build / "bin", build / "kmods-gpu", build / "media"):
             path.mkdir(parents=True)
         for path in ("kmods-gpu/load-order", "kernel", "loader"):
             (build / path).touch()
         for name in names:
-            (build / "bin" / name).write_bytes(ELF + name.encode())
-        for medium, make in (("the disk", stage10.disk), ("the installer", stage10.iso),
-                             ("Live", stage10.live_iso)):
+            script = name in stage10.INSTALLER.scripts.split()
+            (build / "bin" / name).write_bytes(b"#!/bin/slopsh\n" if script else ELF + name.encode())
+            (build / "bin" / name).chmod(0o755)
+        for medium, make in (("the disk", stage10.disk), ("the template", stage10.template),
+                             ("the installer", stage10.iso), ("Live", stage10.live_iso)):
             work = Path(directory, make.__name__)
             work.mkdir()
             try:
                 with patch.object(stage10, "run", without_tools), \
                         patch.object(image_report, "audit", lambda program: "-"):
-                    make(work, build, build / "kernel", build / "loader")
+                    make(work, build, build / "kernel", build / "loader", None)
             except FileNotFoundError as error:
                 fail(f"{medium} has a program that is in no package: {error.filename}")
             result[medium] = (programs(work, {ELF + name.encode(): name for name in names}),
                               {path.name for path in work.glob("*/bin/*")})
+    result["the installer"][0].update(stage10.INSTALLER.scripts.split())
     return result
 
 
 def check_images(tree):
     """Compare the packages with the programs of the images; return {image: names in /bin}."""
     packages, test_only = {}, set()
-    for package, definition in base_packages.PACKAGES.items():
+    for package, definition in base_packages.EVERY.items():
         for name in (Path(place).name for place in definition["programs"]):
             if name in packages:
                 fail(f"{name} is in the packages {packages[name]} and {package}")
@@ -101,20 +107,22 @@ def check_images(tree):
             if definition.get("test-only"):
                 test_only.add(name)
     images = media(packages)
-    images["Stage 6"] = (programs(tree, {(BIN / name).read_bytes(): name for name in packages}),
+    here = [name for name, package in packages.items() if package in base_packages.PACKAGES]
+    images["Stage 6"] = (programs(tree, {(BIN / name).read_bytes(): name for name in here}),
                          {path.name for path in (tree / "bin").iterdir()} - test_only)
     for image, (found, _) in images.items():
         if not found:
             fail(f"no program found in {image}")
         if image != "Stage 6" and found & test_only:
             fail(f"{image} has {sorted(found & test_only)} of a test-only package")
-    disk = sorted({packages[name] for name in images["the disk"][0]})
-    if base_packages.PACKAGES["slopbase"]["runtime"] != disk:
-        fail(f"slopbase in packages/base.toml must have the packages of the disk, {disk}")
+    for image in ("the disk", "the template"):
+        disk = sorted({packages[name] for name in images[image][0]})
+        if base_packages.PACKAGES["slopbase"]["runtime"] != disk:
+            fail(f"slopbase in packages/base.toml must have the packages of {image}, {disk}")
     unused = packages.keys() - set.union(*(found for found, _ in images.values()))
     if unused:
         fail(f"{sorted(unused)}: in a package, but in no image")
-    return {image: names for image, (_, names) in images.items()}
+    return {image: names for image, (_, names) in images.items() if image != "the installer"}
 
 
 def check_written(out):

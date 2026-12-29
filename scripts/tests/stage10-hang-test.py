@@ -1,7 +1,7 @@
 """A boot that hangs at power-off keeps the console output after its last expected prompt.
 
-stage10-test.py and live-iso-test.py run here with a QEMU that prints a panic there and does not
-end."""
+stage10-test.py, medium-test.py and live-iso-test.py run here with a QEMU that prints a panic there and
+does not end."""
 import contextlib
 import io
 import json
@@ -29,7 +29,7 @@ if qmp:
     server.listen()
 print(*lines, sep="\n", flush=True)
 panic = threading.Timer(0.5, print, ["Kernel panic at power-off"], {"flush": True})
-if qmp:
+while qmp:  # one connection after the other
     stream = server.accept()[0].makefile("rw")
     print(json.dumps({"QMP": {}}), file=stream, flush=True)
     for line in stream:
@@ -37,8 +37,7 @@ if qmp:
         print(json.dumps({"return": [drive]}), file=stream, flush=True)
         if last in line and not panic.is_alive():
             panic.start()
-else:
-    panic.start()
+panic.start()
 time.sleep(60)
 """
 
@@ -56,11 +55,13 @@ class Hang(unittest.TestCase):
             (work / "bin/qemu-system-x86_64").chmod(0o755)
             printed = io.StringIO()
             with patch.dict(os.environ, PATH=f"{work}/bin:{os.environ['PATH']}", TIMEOUT="4",
-                            QEMU_ACCEL="tcg", FAKE_CONSOLE=json.dumps([lines, last])), \
+                            QEMU_ACCEL="tcg", FAKE_CONSOLE=json.dumps([lines, last]), BUILD=tmp), \
                  patch.object(sys, "argv", [script, tmp, "firmware"]):
                 names = runpy.run_path(str(TESTS / script))
-                with contextlib.redirect_stderr(printed), self.assertRaises(error):
+                with contextlib.redirect_stderr(printed), self.assertRaises(error) as raised:
                     call(names, work)
+                if error is SystemExit:  # its text is what Python prints
+                    printed.write(raised.exception.code)
             logs = list((work / "logs").glob("*.log"))
             self.assertEqual(len(logs), 1)
             for name, text in (("the log", logs[0].read_text()),
@@ -70,21 +71,22 @@ class Hang(unittest.TestCase):
     def test_disk(self):
         self.run_boot(
             "stage10-test.py",
-            ["SlopBoot  /  Slopinux Installer", "Loading Linux...", "Installation aborted"], "",
+            ["SlopBoot  /  Slopinux", "Loading Linux...", "Setup failed"], "",
             subprocess.TimeoutExpired, lambda names, work: names["boot"](
-                work / "disk", "hang", [(b"Installation aborted", None)], cd=True))
+                work / "disk", "hang", [(b"Setup failed", None)]))
 
     def test_install(self):
-        """This boot waits for QEMU's event, not for its end."""
-        confirm = "Type INSTALL vda to confirm: "
+        """This boot waits for a line of the guest, not for QEMU's end, and asks QEMU's monitor."""
+        def boot(names, work):
+            names["Console"].__init__.__globals__["OVMF"] = "firmware"
+            with names["Console"]("hang", work / "disk", iso=work / "iso", monitor=True) as console:
+                console.until("Verifying the disk.\n")
+                self.assertEqual(console.disk_reads(), 0)
+                console.until("Power down")
         self.run_boot(
-            "stage10-test.py",
-            ["SlopBoot  /  Slopinux Installer", "Loading Linux...", confirm,
-             "Installation verified"], "query-blockstats",
-            TimeoutError, lambda names, work: names["boot"](
-                work / "disk", "hang", [(confirm.encode(), b"INSTALL vda"),
-                                        (b"Installation verified", None)],
-                cd=True, verify_reads=True))
+            "medium-test.py",
+            ["SlopBoot  /  Slopinux Installer", "Loading Linux...", "Verifying the disk."],
+            "query-blockstats", SystemExit, boot)
 
     def test_live(self):
         def boot(names, work):

@@ -326,8 +326,8 @@ stage6-packages-test: stage6-root-image $(BASE_PACKAGES_AUDITS) $(SLOPHELLO_AUDI
 
 # The same image from the packages and tools that a lock file names, and what must stop that
 # build (D-250).
-locked-image-test: stage6-root-image $(BASE_PACKAGES_AUDITS) $(SLOPHELLO_AUDIT)
-	@BUILD="$(BUILD)" IMAGE="$(STAGE6_ROOT_IMAGE)" \
+locked-image-test: stage6-root-image $(BASE_PACKAGES_AUDITS) $(SLOPHELLO_AUDIT) $(MEDIUM_NEEDS)
+	@BUILD="$(BUILD)" IMAGE="$(STAGE6_ROOT_IMAGE)" PROGRAMS="$(MEDIUM_PROGRAMS)" \
 	    $(PYTHON) scripts/tests/locked-image-test.py
 
 # The report of the Stage 6 image is what the image holds, and notices changes (D-251).

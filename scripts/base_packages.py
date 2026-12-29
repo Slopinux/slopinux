@@ -44,9 +44,11 @@ def manifest(name, version, description, runtime=()):
 
 
 def write(tree, name, binaries, version=None):
-    """The tree of a package, by default in the version of its definition."""
-    package = PACKAGES[name]
-    release.write_tree(tree, manifest(name, version or package["version"], package["description"],
+    """The tree of a package, by default in the version of its definition. The tests also write
+    packages of programs from other repositories."""
+    package = EVERY[name]
+    release.write_tree(tree, manifest(name, version or package["version"],
+                                      package.get("description", "A program of another repository"),
                                       package.get("runtime", ())),
                        {place: release.contents(binaries / Path(place).name)
                         for place in package["programs"]}, {})
