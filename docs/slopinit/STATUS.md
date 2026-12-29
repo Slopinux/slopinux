@@ -1,7 +1,7 @@
 # slopinit status
 
 Only verified facts, current state only: replace outdated text, do not add a log
-(AGENTS.md §2). Its client `slopctl` has [its own](../slopctl/STATUS.md). Older evidence: [STATUS-ARCHIVE.md](../STATUS-ARCHIVE.md).
+(AGENTS.md §2). Its client `slopctl` has [its own](https://github.com/Slopinux/slopctl/blob/main/docs/slopctl/STATUS.md). Older evidence: [STATUS-ARCHIVE.md](../STATUS-ARCHIVE.md).
 
 ## In progress
 

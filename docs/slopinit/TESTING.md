@@ -74,7 +74,7 @@ The program of the QEMU suites below, `tests/slopinit-selftest/selftest.c`, runs
   the queued record and the overflow drop note must be in the journal (#163).
 - Every boot with a journal also sends the kept requests, with the code of `slopinit-control-test`.
   `POWEROFF` and `REBOOT` end the `-nolog` and the `-reboot` boot. The kept answers are in
-  [slopctl's suite](../slopctl/TESTING.md).
+  [slopctl's suite](https://github.com/Slopinux/slopctl/blob/main/docs/slopctl/TESTING.md).
 - `make run-test-slopinit-reboot` / `-sigterm` / `-sigint` — the same boot with a
   `REBOOT` request, SIGTERM poweroff or SIGINT reboot ending. In the SIGTERM boot the
   selftest first leaves PID 1 waiting for `notify-hang` (`ready_timeout = 3600`), so the
