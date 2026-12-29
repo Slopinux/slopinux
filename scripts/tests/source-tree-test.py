@@ -106,7 +106,7 @@ def small_repository():
     real = shutil.which("git")
     (WORK / "bin").mkdir(parents=True)
     (WORK / "bin/git").write_text(f"""#!/bin/sh
-case " $* " in *" fetch "*) echo fetched >>"{WORK}/calls" ;; esac
+case " $* " in *" fetch "*) echo fetched >>"{WORK}/calls"; export GIT_TRACE="{WORK}/trace" ;; esac
 exec "{real}" -c "url.file://{WORK}/.insteadOf=https://release.invalid/" "$@"
 """)
     (WORK / "bin/git").chmod(0o755)
@@ -125,8 +125,9 @@ exec "{real}" -c "url.file://{WORK}/.insteadOf=https://release.invalid/" "$@"
 
 def beyond_tests(store, url, released, commit):
     """The files that differ between two commits of a repository and could change its programs."""
-    for number in released, commit:
-        source_tree.component("", number, url, store)  # fetches it
+    with source_tree.file_set.alone():
+        for number in released, commit:
+            source_tree.component("", number, url, store)  # fetches it
     names = source_tree.git("-C", store, "diff", "--name-only", "-z", released, commit).stdout
     return [name for name in names.split("\0")[:-1]
             if not name.startswith(("tests/", "scripts/", "docs/")) and not name.endswith(".md")]
@@ -156,6 +157,10 @@ def main():
     check({n: v for n, v in state().items() if n != "SOURCES"} ==
           {n: v for n, v in before.items() if n != "SOURCES"}, "a second run wrote a file")
     check((WORK / "calls").read_text().count("fetched") == 2, "a second run fetched something")
+    # It would go on in the background and write the file `shallow` that the next fetch has read.
+    trace = (WORK / "trace").read_text()
+    check(trace.count("fetch --quiet") >= 2 and "maintenance" not in trace.replace("--no-auto-maintenance", ""),
+          "a fetch starts git's maintenance")
 
     # Changes here that are not committed, a new file, a deleted one, and what does not belong there.
     (HERE / "Makefile").write_text("all: more\n")
