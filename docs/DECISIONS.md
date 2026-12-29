@@ -3306,7 +3306,7 @@ one and mark the old one `Superseded by D-NNN`.
      (Slopinux/slopinux#522).
   3. **A newer package does not stop the build of an image** (D-250): the lock file decides.
   4. **A change of `login-verify`** starts here, then `slopgfx` follows, and both packages come
-     into the images in one pull request ([its README](slopuser/README.md#changing-the-interface)).
+     into the images in one pull request ([its README](https://github.com/Slopinux/slopuser/blob/main/docs/slopuser/README.md#changing-the-interface)).
   5. **`Slopinux/sloplibc` becomes the canonical home of `sloplibc`**, with its own versioned SPAM
      package. The SDK may include matching, pinned source and build artifacts for those who need
      them, as the compiler does for its self-build (D-248).
