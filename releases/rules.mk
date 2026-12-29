@@ -61,7 +61,8 @@ base-commands-test: stage6-root-image packages $(BASE_PACKAGES_AUDITS)
 source-tree:
 	@$(PYTHON) -B scripts/source-tree.py releases/sources.lock "$(SLOPCC_DOWNLOADS)" $(SOURCE)
 
-source-tree-test:
+# The real tree first: the last check looks at the pinned commits, which that has fetched.
+source-tree-test: source-tree
 	@BUILD="$(BUILD)" $(PYTHON) -B scripts/tests/source-tree-test.py
 
 # `make -n` in a new checkout has no such tree yet.
