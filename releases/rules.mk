@@ -10,18 +10,20 @@ IMAGE_CHECKS += released-programs-test released-records-check base-commands-test
     stage6-packages-test locked-image-test source-tree-test
 
 # Every make compares the programs with the lock, but writes them only when they are others, and only
-# then makes what depends on them again.
+# then makes what depends on them again. It stops if the lock does not have exactly these programs: a file
+# in build/bin may be an old one.
 released-programs:
-	@$(PYTHON) -B scripts/released-programs.py releases/programs.lock "$(SLOPCC_DOWNLOADS)" $(BIN)
+	@$(PYTHON) -B scripts/released-programs.py $(PROGRAMS_LOCK) "$(SLOPCC_DOWNLOADS)" $(BIN) $(RELEASED)
 
-$(RELEASED:%=$(BIN)/%): $(BIN)/%: released-programs
-	@test -f $@ || { echo "releases/programs.lock has no release with $*" >&2; exit 1; }
+$(RELEASED:%=$(BIN)/%): released-programs
+	@:
 
 # The components' CI made the ELF audit of these files, and the lock has their SHA-256.
 $(BASE_PACKAGES_AUDITS): $(BUILD)/.audit-%: $(BIN)/%
 	@touch $@
 
-released-programs-test:
+# The releases first: the test builds an image from them.
+released-programs-test: released-programs
 	@BUILD="$(BUILD)" $(PYTHON) -B scripts/tests/released-programs-test.py
 
 # Every package in a committed image lock has a record of what it was made from (D-259). What

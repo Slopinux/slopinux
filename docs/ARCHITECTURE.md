@@ -749,7 +749,8 @@ trees (D-287), and the file `SOURCES` tells them apart:
 
 - **This repository** builds images. `releases/programs.lock` has the SHA-256 and the address of the
   `release.tar` of each component, and `scripts/released-programs.py` puts the programs into `build/bin/`.
-  Nothing is compiled.
+  It stops if the lock does not have exactly the programs in `RELEASED` (`releases/vars.mk`), because an old file
+  could still be there. Nothing is compiled.
 - **`build/source`** is for what needs sources: the SDK, the UBSan builds and their images, the
   components as compiled by `slopcc`, the Rust package, the test programs of the images, the static
   analysis and the reproducibility check. `make source-tree` writes it: the files of this repository as they are,
