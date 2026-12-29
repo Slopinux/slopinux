@@ -68,7 +68,7 @@ uname date env id whoami find grep sort ps kill df mount umount dmesg insmod sle
 strings xxd hexdump base64 tee cut seq uniq`) in one audited multi-call binary.
 [slopsh](docs/slopsh/README.md) runs scripts, text pipelines and ordered
 redirections, with job control and an editor with history and completion.
-[slopnet](docs/slopnet/README.md) configures interfaces, addresses and routes over netlink,
+[slopnet](https://github.com/Slopinux/slopnet/blob/main/docs/slopnet/README.md) configures interfaces, addresses and routes over netlink,
 resolves names through `/etc/hosts` and DNS, keeps a DHCPv4 lease, and offers `ping`,
 `connect` and `check`; `make run-tests` boots it with a virtio card on QEMU user
 networking. [SPAM](docs/spam/README.md) now provides signed local package installation/removal,
@@ -136,7 +136,7 @@ not HTTPS. `slopnet connect -W 5 www.kernel.org 443` checks TCP reachability to 
 HTTPS port; it does not perform TLS. The image needs the selected kernel's matching
 module tree (as the network test images do). No root privileges or host network
 changes are needed. Internet ping also depends on the host's ping socket permissions
-and the destination accepting ICMP; see [docs/slopnet/README.md](docs/slopnet/README.md#development-boot).
+and the destination accepting ICMP; see [docs/slopnet/README.md](https://github.com/Slopinux/slopnet/blob/main/docs/slopnet/README.md#development-boot).
 
 Every pull request and every push to `main` runs `make check`, `make run-tests`, `make run-tests-media` and
 `make slopcc-components-test` on GitHub Actions, and as root also `make check` and `make check-components`
