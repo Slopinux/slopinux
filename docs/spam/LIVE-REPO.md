@@ -15,8 +15,7 @@ spam install slophello
 
 ## Contents of `dev`
 
-Checked with a `spam` client on 2026-12-29 (targets version 17). `extra` and `community` are
-empty.
+Checked with a `spam` client on 2026-12-29 (targets version 19). `community` is empty.
 
 | Package | Archive SHA-256 | Publisher key |
 |---|---|---|
@@ -25,14 +24,19 @@ empty.
 | `slopcc` 0.1.0, without `cc` | `b8a192107775677b9c24dca4f5f0a0ba7d5591b9d20b155c8b4e0272b4dbc7df` | `10938817…` |
 | `slopcc` 0.1.1, the first with `cc` | `2bcd47c6bdab241df30f297fa2e6825feceddeee3c5eafe61a1b857a41899e5d` | `3a9dc2f8…` |
 | `slopcc` 0.1.2, also as a recipe | `2e21d25085d675a0edbf16e39b9c2f609762bfedd2afc3dd930f9b5814627c27` | `3a9dc2f8…` |
+| `slopcc` 0.1.3, also as a recipe | `cb4afd4e451f0474377e984ad0a7756545f4dc476c75aac6e09325481fb2a081` | `3a9dc2f8…` |
 | `slopcc-bootstrap` 0.1.0 | `39cec91f583079ee5c35ee57115ea21b18bdcf2ef4c51db305f4a5742e0fd475` | `3a9dc2f8…` |
+| `slopcc-bootstrap` 0.1.1 | `a080beb560de083bf418ca2193c4fa5b9212fb916124c715bdb04ad84426319b` | `3a9dc2f8…` |
 | `slopbase` 0.1.0, without files | `5816929faff785447bf67f1320b43d0228636ded0ef1c529ef34358519f1d976` | `3a9dc2f8…` |
 | `slopbox` 0.1.1, also as a recipe | `e9312032001bf26c49b349cbe4d8917c212d36957d0cf949360567b4484cac39` | `3a9dc2f8…` |
 | `slopbox` 0.1.2, also as a recipe | `a2a75734fc301be50093cf2b47081f1b097412a1a5a5a31d967b512c488825cc` | `3a9dc2f8…` |
+| `slopbox` 0.1.3, also as a recipe | `d914cdf979cec988a0a5b00737b151180cdd500e72d04e94a0412685b03cb635` | `3a9dc2f8…` |
 | `slopcrypto` 0.1.0, also as a recipe | `479aad35524fb644043ecdbafb592408407c2945bc7f2aed755f701a8bb6d106` | `3a9dc2f8…` |
 | `slopctl` 0.1.1, also as a recipe | `631242e3e4eba9b2c19e8e6a9af40d2cedda96f714b123d73544840c6cacd8fd` | `3a9dc2f8…` |
 | `slopdisk` 0.1.0, also as a recipe | `40ec72bd0c1e6ae6886b60fbaf9898d6fd820cf6d7cc2d308726dc32bad3afdd` | `3a9dc2f8…` |
 | `slopfetch` 0.1.3, also as a recipe | `82ee67956b99f52606e8a8d56d1797ee6a6ab54cd1afd85d88831d2115576902` | `3a9dc2f8…` |
+| `slopfetch` 0.1.4, also as a recipe | `37d39032aa904fcdacad04169b2aa3c11bf7f06a95132d52a0dc210020644422` | `3a9dc2f8…` |
+| `slopfetch` 0.1.5, also as a recipe | `09580b8c221469b72d92643a44434d1e3a92a1fbdbfc5d37b00525035ae915d1` | `3a9dc2f8…` |
 | `slopgfx` 0.1.1, also as a recipe | `54946871ec45c8027b32ae46f28e27ccc253f5d78c6f6911f05a9e5b460a4130` | `3a9dc2f8…` |
 | `slopinit` 0.1.1, also as a recipe | `3e42bf2d283559e5a83d23dbd642a89e5ab2dcc53ef2e453daabebe542da060f` | `3a9dc2f8…` |
 | `slopinstall` 0.1.0, also as a recipe | `e9948c219edd83d959b8a4458b53d8e3e0849b807c61b6aed9a51ca775905d4b` | `3a9dc2f8…` |
@@ -111,6 +115,13 @@ In QEMU an ordinary user went from 0.2.0 to it, back and forward again. An impor
 packages gave eleven packages with one version each, while 0.2.0 installed `slopbox` twice. The program is byte
 for byte that of CI.
 
+On the same day followed `slopfetch` 0.1.4, then 0.1.5, which counts only the installed packages
+(slopfetch-001 there), `slopbox` 0.1.3, whose `mv` moves files to another file system
+([Slopinux/slopbox#5](https://github.com/Slopinux/slopbox/issues/5)), and `slopcc` 0.1.3 with `slopcc-bootstrap`
+0.1.1, both made with SDK 4. Their files are those of 0.1.2 and 0.1.0, byte for byte. An ordinary user in QEMU
+upgraded `slopbox`, `slopcc` and `slopfetch` together and went back, and built all three from their recipes. The
+five tools, the library and `start.o` that `slopcc` made of itself had the bytes of the published package.
+
 `slopcc-bootstrap` is only for building `slopcc`, whose recipe names it. It has the same files, so SPAM
 refuses to install both in one profile. A program built with `cc`:
 
@@ -121,13 +132,14 @@ cc hello.c -o hello
 
 ## Contents of `core`
 
-The packages of the base system (targets version 7), signed with the publisher key `3a9dc2f8…` and
+The packages of the base system and `slopcc` (targets version 9), signed with the publisher key `3a9dc2f8…` and
 there only as binaries: the recipes follow (D-275). Twelve were published as 0.1.0 on 2026-12-26, each
 made from the tag `NAME-v0.1.0` here, commit `9ef32c85`. On 2026-12-28 `slopsetup` and `slopinstall`
 0.1.0 followed, and 0.1.1 of the nine components that had their first release from their own
 repository. On 2026-12-29 came `spam` 0.2.0, `slopdisk` 0.1.0, `slopbox` 0.1.2, `slopuser` 0.1.1 and `slopbase`
-0.1.0. These sixteen are the same archives as in `dev`. `slopinstall` 0.2.0 is not here yet: the installer image of
-today starts `slopinstall` as `/init`, which only 0.1.0 can do. It comes with the new medium (D-284).
+0.1.0, then, after the change of the installer (D-284), `slopinstall` 0.2.0, `spam` 0.2.1 and `slopcc` 0.1.2, and at
+last `slopbox` and `slopcc` 0.1.3. All but the twelve are the same archives as in `dev`. `slopcc` is in no image; a
+user installs it.
 
 | Package | Archive SHA-256 |
 |---|---|
@@ -135,6 +147,9 @@ today starts `slopinstall` as `/init`, which only 0.1.0 can do. It comes with th
 | `slopbox` 0.1.0 | `c926d4d6e139143c05901181b5eb143910b46bd208d547591865cd86e2909d52` |
 | `slopbox` 0.1.1 | `e9312032001bf26c49b349cbe4d8917c212d36957d0cf949360567b4484cac39` |
 | `slopbox` 0.1.2 | `a2a75734fc301be50093cf2b47081f1b097412a1a5a5a31d967b512c488825cc` |
+| `slopbox` 0.1.3 | `d914cdf979cec988a0a5b00737b151180cdd500e72d04e94a0412685b03cb635` |
+| `slopcc` 0.1.2 | `2e21d25085d675a0edbf16e39b9c2f609762bfedd2afc3dd930f9b5814627c27` |
+| `slopcc` 0.1.3 | `cb4afd4e451f0474377e984ad0a7756545f4dc476c75aac6e09325481fb2a081` |
 | `slopctl` 0.1.0 | `a72979ab3907b79d126ba2d97b7c2f67ef7e8b4def6e76474ebc035f158cf97c` |
 | `slopctl` 0.1.1 | `631242e3e4eba9b2c19e8e6a9af40d2cedda96f714b123d73544840c6cacd8fd` |
 | `slopdisk` 0.1.0 | `40ec72bd0c1e6ae6886b60fbaf9898d6fd820cf6d7cc2d308726dc32bad3afdd` |
@@ -143,6 +158,7 @@ today starts `slopinstall` as `/init`, which only 0.1.0 can do. It comes with th
 | `slopinit` 0.1.0 | `b0d2671e2330029290f43c0300fce9c0a4a229d49aecb76985fa524bae7e04cc` |
 | `slopinit` 0.1.1 | `3e42bf2d283559e5a83d23dbd642a89e5ab2dcc53ef2e453daabebe542da060f` |
 | `slopinstall` 0.1.0 | `e9948c219edd83d959b8a4458b53d8e3e0849b807c61b6aed9a51ca775905d4b` |
+| `slopinstall` 0.2.0 | `9699b6817f8852455b006f4060ae8a7d4dbdd57d343594d34b9066f5b060f518` |
 | `sloplog` 0.1.0 | `7c863e27d536084b06d8ffa8e59a66c3905c8f256bf893b6df33887962bbc4f1` |
 | `sloplog` 0.1.1 | `dbe03452ad3c80bad71e61209656b371a5767b57424b015de579444f504f13b3` |
 | `sloplogd` 0.1.0 | `c3de55d607290503369168a5a56707fba511c119f173f59f34c6043987a3f3a3` |
@@ -157,6 +173,7 @@ today starts `slopinstall` as `/init`, which only 0.1.0 can do. It comes with th
 | `spam` 0.1.0 | `b89f2b06b35a85c79ef2ca7002b9998d82cb9692bfd2feb88863c5382bc30339` |
 | `spam` 0.1.1 | `8a5e5a4534fdaf43da64fdd5776fc203e2b605114cb9e40cbfcc8b60904f476b` |
 | `spam` 0.2.0 | `6c1927cc1e02f8cb67e040f9a769f7368af0dd1e1f5f9ace45b948350352e090` |
+| `spam` 0.2.1 | `a34ffea8b0d228967f1e023122134aae24d3e42fbba77aa00ee6cac3f069d831` |
 
 `stage10-firstboot` and `stage10-install` 0.1.0, the old names of `slopsetup` and `slopinstall` (D-279), were there
 too. The owners removed them on 2026-12-28 with `spam repo unpublish`, because nothing uses them. The signed list
@@ -168,11 +185,29 @@ trial, the disk, the installer and the Live image were built from them with Arch
 passed their boot tests. This was repeated on 2026-12-28 with `slopsetup` and `slopinstall`, and again with the
 nine packages 0.1.1, with the same result. A user in QEMU who had 0.1.0 of the nine from `core` got 0.1.1 of
 all with `spam upgrade`. On 2026-12-29, with the five new ones, the images passed once more, a user upgraded
-`slopbox`, `slopuser` and `spam`, and `spam bootstrap` filled an empty directory with `slopbase` and its ten packages.
+`slopbox`, `slopuser` and `spam`, and `spam bootstrap` filled an empty directory with `slopbase` and its ten packages. Later that day the images of the new
+installer (D-284) were built from a copy of `core` with the last versions, passed their boot tests and installed a
+system. From `core` itself a user upgraded `spam` and `slopinstall`, and a program that its `slopcc` had built ran.
 
 ```sh
 spam repo add core https://spam.piwo.ovh/core --root-sha256 648d15558cb0952f1e836af87016b7a8ec06dd34172dea227b67190c5866804f --ca ~/gts-root-r4.pem
 spam update
+```
+
+## Contents of `extra`
+
+Programs that are no part of the base system (targets version 3). They are the same archives as in `dev`, each also
+as a recipe. To build from a recipe a user also needs `core`, for `slopcc` (D-268).
+
+| Package | Archive SHA-256 |
+|---|---|
+| `slopfetch` 0.1.4 | `37d39032aa904fcdacad04169b2aa3c11bf7f06a95132d52a0dc210020644422` |
+| `slopfetch` 0.1.5 | `09580b8c221469b72d92643a44434d1e3a92a1fbdbfc5d37b00525035ae915d1` |
+
+```sh
+spam repo add extra https://spam.piwo.ovh/extra --root-sha256 2890c3ee4bcd0830d4154e4917bc784cab94d57a01de76273f655edf9c2d219d --ca ~/gts-root-r4.pem
+spam update
+spam install slopfetch
 ```
 
 ## Keys and signatures

@@ -78,24 +78,24 @@ the one place where the source is changed, also if there is already a copy elsew
 | Repository | Holds | Today in | Edit it in | Together with | Used by | State |
 |---|---|---|---|---|---|---|
 | `slophello` | program | `slophello/` | its own repository | nothing | Stage 1 image, the Rust package's test image, SDK, compiler and SPAM tests | has its repository, which uses the SDK (3A) |
-| `slopfetch` | program, only a SPAM package (D-268) | its own repository | its own repository | nothing | no image | moved: 0.1.3 is published in `dev`; no files here any more |
+| `slopfetch` | program, only a SPAM package (D-268) | its own repository | its own repository | nothing | no image | moved: 0.1.5 is published in `dev` and `extra`; no files here any more |
 | `slopmatrix` | program, only a SPAM package | its own repository | its own repository | nothing | no image | made there; 0.1.1 is published in `dev` |
-| `slopbox` | program; its commands are links to it | its own repository | its own repository | nothing | images, SDK | moved: 0.1.2 is published in `dev` and `core` |
+| `slopbox` | program; its commands are links to it | its own repository | its own repository | nothing | images, SDK | moved: 0.1.3 is published in `dev` and `core` |
 | `slopsh` | program | its own repository | its own repository | nothing | images, SDK | moved: 0.1.1 is published in `dev` and `core` |
-| `slopgfx` | program; `slopui` is a link to it | its own repository | its own repository | nothing; starts `login-verify` | images | moved: 0.1.1 is published in `dev` and `core`. `run-test-gfx` here builds the copy, so before a change of the program is released it has to be run with the files from there |
-| `spam` | program | its own repository | its own repository | nothing; links `sloptls` | images, SDK | moved (D-254): 0.2.0 is published in `dev` and `core`, 0.2.1 in `dev`, without a recipe (D-167) |
+| `slopgfx` | program; `slopui` is a link to it | its own repository | its own repository | nothing; starts `login-verify` | images | moved: 0.1.1 is published in `dev` and `core`. `run-test-gfx` here boots the released program, so before a release it has to be run with the candidate in `releases/programs.lock` |
+| `spam` | program | its own repository | its own repository | nothing; links `sloptls` | images, SDK | moved (D-254): 0.2.1 is published in `dev` and `core`, without a recipe (D-167) |
 | `sloptls` | library (Rust) | its own repository | its own repository | nothing | `spam` | moved as source: 0.1.0 is [released](https://github.com/Slopinux/sloptls/releases/tag/v0.1.0), which `spam`'s repository pins. Its package follows together with the optional Rust package, because a compiled Rust library works only with the `rustc` that made it (D-266) |
-| `slopcc` | the compiler: `slopcc`, `slopas`, `slopld`, `sloparc`, `cc` and the library that they share (D-266) | its own repository | its own repository | nothing | recipes, users; `slopcc-build/` here, which pins its release (D-278) | moved: 0.1.2 is published in `dev`; no files here any more; `sloplibc`'s files in its package and the second package `slopcc-bootstrap` are transitional |
+| `slopcc` | the compiler: `slopcc`, `slopas`, `slopld`, `sloparc`, `cc` and the library that they share (D-266) | its own repository | its own repository | nothing | recipes, users; `slopcc-build/` here, which pins its release (D-278) | moved: 0.1.3 is published in `dev` and `core`; no files here any more; `sloplibc`'s files in its package and the second package `slopcc-bootstrap` are transitional |
 | `sloplibc` | library, `start.o`, headers, Rust interface | its own repository | its own repository | nothing | every program, SDK, `slopcc`'s package | moved (D-260): 0.1.0 is published in `dev`, and its source is [released](https://github.com/Slopinux/sloplibc/releases/tag/v0.1.0) for programs that pin it. `slopcc` compiles its package with the recipe (sloplibc-001 there; D-266, items 8 and 9). [D-261](DECISIONS.md) has the order in which `slopcc` starts to use its package ([#523](https://github.com/Slopinux/slopinux/issues/523)) |
 | `slopcrypto` | library, header, Rust interface | its own repository | its own repository | nothing | `sloptls`, `spam`, the account programs, SDK | moved (D-263) on 2026-12-28. `slopcc` compiles its package with the recipe (slopcrypto-001 there; D-266, items 8 and 9): 0.1.0 is published in `dev`, and its source is [released](https://github.com/Slopinux/slopcrypto/releases/tag/v0.1.0) for programs that pin it |
 | `slopnet` | program | its own repository | its own repository | nothing | images, SDK | moved: 0.1.1 is published in `dev` and `core` |
 | `slopinit` | program | its own repository | its own repository | nothing but two headers: its own `slopinit/include/slopinit.h`, which `slopctl` uses, and `sloplogd.h`, which its repository pins (D-272) | images, SDK | moved (D-274): 0.1.1 is published in `dev` and `core` |
 | `slopctl` | program | its own repository | its own repository | `slopinit`: `slopinit.h`, which its repository pins (D-272) | images, SDK | moved (D-274): 0.1.1 is published in `dev` and `core` |
-| `sloplogd` | program | its own repository | its own repository | nothing but its own header `sloplogd/include/sloplogd.h`, which `slopinit`, `sloplog`, the account programs and `test-journal-record` use | images, SDK | moved (D-273): 0.1.1 is published in `dev` and `core`. Programs here use the copy of the header |
+| `sloplogd` | program | its own repository | its own repository | nothing but its own header `sloplogd/include/sloplogd.h`, which `slopinit`, `sloplog`, the account programs and `test-journal-record` use | images, SDK | moved (D-273): 0.1.1 is published in `dev` and `core`. What is built here takes the header from the pinned commit: `build/source/sloplogd/include/sloplogd.h` |
 | `sloplog` | program | its own repository | its own repository | `sloplogd`: `sloplogd.h`, which its repository pins (D-272) | images | moved (D-273): 0.1.1 is published in `dev` and `core` |
 | `slopuser` | the five account programs `getty`, `login`, `login-verify`, `passwd` and `slopuser`, and the library `slopauth` that they share: checking passwords and changing accounts (D-270, D-271) | its own repository | its own repository | `sloplogd`: `sloplogd.h`, which its repository pins (D-272) | images; `slopgfx` starts `login-verify` | moved (D-282) on 2026-12-28. Its first release there, 0.1.1, is published in `dev` and `core` |
 | `slopsetup` | program, `/init` of a fresh disk; until 2026-12-28 `stage10-firstboot` (D-279) | its own repository | its own repository | nothing; starts `slopuser` and `passwd` | disk | moved (D-264) on 2026-12-28: 0.1.0 is published in `dev` and `core` |
-| `slopinstall` | the `slopsh` script that installs a system from the packages on the medium (D-284); 0.1.0 was a program, `/init` of the first installer (D-228) | its own repository | its own repository | `slopdisk`, `spam` | installer | moved (D-264): 0.2.0 is published in `dev`, 0.1.0 also in `core`. No files here any more. The media tests pin its release (D-286) |
+| `slopinstall` | the `slopsh` script that installs a system from the packages on the medium (D-284); 0.1.0 was a program, `/init` of the first installer (D-228) | its own repository | its own repository | `slopdisk`, `spam` | installer | moved (D-264): 0.2.0 is published in `dev` and `core`. No files here any more. The media tests pin its release (D-286) |
 | `slopdisk` | program: prepares an empty disk for `slopinstall` (D-284) | its own repository | its own repository | nothing | installer | made there; 0.1.0 is published in `dev` and `core` |
 | `test-journal-record` | test program; never published in an official channel; until 2026-12-28 `stage6-journal-record` (D-279) | its own repository | its own repository | `sloplogd`: `sloplogd.h`, which its repository pins (D-272) | Stage 6 image, its tests | moved (D-265) on 2026-12-28: 0.1.0 is [released](https://github.com/Slopinux/test-journal-record/releases/tag/v0.1.0) |
 | `test-crash-writer` | test program; never published in an official channel; until 2026-12-28 `stage6-crash-writer` (D-279) | its own repository | its own repository | nothing | Stage 6 image, its tests | moved (D-265) on 2026-12-28: 0.1.0 is [released](https://github.com/Slopinux/test-crash-writer/releases/tag/v0.1.0) |
@@ -213,9 +213,10 @@ The twelve base packages 0.1.0 are in `core` since 2026-12-26, signed by ZBager 
 as a trial with Arch's kernel. On 2026-12-28 `core` also got `slopsetup` and `slopinstall` 0.1.0 and the
 nine packages 0.1.1 from the components' own repositories, and on 2026-12-29 five more, among them
 `slopuser` 0.1.1; the same suites passed both times. Step 1 is done too: the kernel is Linux 7.4 (D-283).
-There is no lock in this repository yet, because the check of step 4 still refuses `slopcc` 0.1.2,
-`slopcc-bootstrap` 0.1.0 and `slopfetch` 0.1.3, which were made with SDK 2 and are in no image. Until then
-every image is a development image, built from the released programs in `build/bin/`. Only an owner signs, publishes and merges:
+`core` has had all that the installation from packages needs since that day, and the check of step 4 refuses none of the
+packages any more. There is no lock in this repository yet, because the installer also needs the metadata of `core`
+that `admin.py medium` signs on the server (D-284). Until then every image is a development image, built from
+the released programs in `build/bin/`. Only an owner signs, publishes and merges:
 
 1. **Owner:** publish a release of [Slopinux/kernel](https://github.com/Slopinux/kernel) (D-257).
    **Agent:** then a pull request here that writes its SHA-256 and address into `scripts/kernel.lock`
@@ -342,7 +343,7 @@ and it is decided which (D-253): suites that test the compiler move, also those 
 components' sources as input, from a pinned checkout of this repository. The suites and images of
 the other components as compiled by `slopcc` stay here, in `slopcc-build/`, and run against a pinned
 release ([the suites](slopcc-build/TESTING.md)). `slopcc` has its own repository since 2026-12-27 (D-255),
-its first release there, 0.1.2, is published, and its files here are gone (D-278). A new release
+its releases there since 0.1.2 are published, and its files here are gone (D-278). A new release
 gets here by a change of one line, `slopcc-build/slopcc.lock`: an owner adds `release.tar` from
 CI's artifact to the release page of the tag, and an agent writes its SHA-256 and address there and
 runs the suites.

@@ -3826,9 +3826,11 @@ one and mark the old one `Superseded by D-NNN`.
   - Live has no network set up, so there it can only be installed after that was done by hand.
   - Before the files are removed, some shared tests need another component as their example
     ([step 9](DECENTRALIZATION.md#moving-a-component)).
-  - `extra` is empty today. The binary package needs nothing else. To build it from its recipe,
-    `slopcc` must be in one of the channels that the user has added, and only `dev` has it. So
-    `slopcc` has to be in `extra` before `slopfetch`.
+  - The binary package needs nothing else. To build it from its recipe, `slopcc` must be in one of the
+    channels that the user has added.
+- **Amended on 2026-12-29 by ZBager:** `slopfetch` is in `extra` since then, and `slopcc` is not. It is in `core`,
+  the channel of the base system, which a user adds for its updates anyway. This said before that `slopcc` has to be in
+  `extra` first.
 
 ## D-269 — Where the header of a protocol is and what it holds (amends D-265)
 
