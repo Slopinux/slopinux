@@ -106,7 +106,8 @@ def small_repository():
     real = shutil.which("git")
     (WORK / "bin").mkdir(parents=True)
     (WORK / "bin/git").write_text(f"""#!/bin/sh
-case " $* " in *" fetch "*) echo fetched >>"{WORK}/calls"; export GIT_TRACE="{WORK}/trace" ;; esac
+case " $* " in *" fetch "*) echo fetched >>"{WORK}/calls" ;; esac
+export GIT_TRACE="{WORK}/trace"
 exec "{real}" -c "url.file://{WORK}/.insteadOf=https://release.invalid/" "$@"
 """)
     (WORK / "bin/git").chmod(0o755)
@@ -159,8 +160,17 @@ def main():
     check((WORK / "calls").read_text().count("fetched") == 2, "a second run fetched something")
     # It would go on in the background and write the file `shallow` that the next fetch has read.
     trace = (WORK / "trace").read_text()
-    check(trace.count("fetch --quiet") >= 2 and "maintenance" not in trace.replace("--no-auto-maintenance", ""),
+    check(trace.count("fetch --quiet") >= 2 and "maintenance run" not in trace,
           "a fetch starts git's maintenance")
+    # component-repository-test makes a repository with the same function, and then walks through it.
+    os.environ["PATH"] = f"{WORK / 'bin'}:{os.environ['PATH']}"
+    new = WORK / "new"
+    new.mkdir()
+    for args in (["init", "--quiet"], ["-c", "user.name=test", "-c", "user.email=test@release.invalid",
+                                       "commit", "--quiet", "--allow-empty", "--message", "one"]):
+        check(source_tree.git("-C", new, *args).returncode == 0, f"git {args} failed")
+    trace = (WORK / "trace").read_text()
+    check("commit --quiet" in trace and "maintenance run" not in trace, "a commit starts git's maintenance")
 
     # Changes here that are not committed, a new file, a deleted one, and what does not belong there.
     (HERE / "Makefile").write_text("all: more\n")

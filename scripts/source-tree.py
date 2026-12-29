@@ -43,12 +43,16 @@ def refuse(message):
 
 
 def git(*args, text=True, **options):
-    """Without the settings of the user or of a git that runs this."""
+    """Without the settings of the user or of a git that runs this.
+
+    Git's automatic maintenance goes on in the background after a fetch or a commit. A fetch that has read
+    the file `shallow` then fails with "shallow file has changed since we read it", and a program that walks
+    through a new repository finds files that are gone a moment later. So it is off."""
     environment = {name: value for name, value in os.environ.items() if not name.startswith("GIT_")}
     environment |= {"GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1",
                     "GIT_TERMINAL_PROMPT": "0"}
-    return subprocess.run(["git", *map(str, args)], env=environment, check=False, text=text,
-                          stdout=subprocess.PIPE, **options)
+    return subprocess.run(["git", "-c", "maintenance.auto=false", *map(str, args)], env=environment,
+                          check=False, text=text, stdout=subprocess.PIPE, **options)
 
 
 def read(lock):
@@ -64,13 +68,9 @@ def read(lock):
 
 def component(name, commit, url, store):
     """{path: (mode, content)} of the files of a component that go into the tree. The mode is LINK, with
-    the target as the content, or 0o755 or 0o644.
-
-    Git's automatic maintenance would go on in the background after a fetch and write the file `shallow`
-    again. A fetch that has read it then fails: "shallow file has changed since we read it"."""
+    the target as the content, or 0o755 or 0o644."""
     if git("-C", store, "cat-file", "-e", f"{commit}^{{commit}}", stderr=subprocess.DEVNULL).returncode \
-            and git("-C", store, "fetch", "--quiet", "--no-tags", "--no-auto-maintenance", "--depth", "1", url,
-                    commit).returncode:
+            and git("-C", store, "fetch", "--quiet", "--no-tags", "--depth", "1", url, commit).returncode:
         refuse(f"cannot fetch the commit {commit} of {url}")
     archive = git("-C", store, "archive", "--format=tar", commit, text=False)
     if archive.returncode:
