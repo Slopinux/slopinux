@@ -80,7 +80,7 @@ the one place where the source is changed, also if there is already a copy elsew
 | `slophello` | program | `slophello/` | its own repository | nothing | Stage 1 image, the Rust package's test image, SDK, compiler and SPAM tests | has its repository, which uses the SDK (3A) |
 | `slopfetch` | program, only a SPAM package (D-268) | its own repository | its own repository | nothing | no image | moved: 0.1.3 is published in `dev`; no files here any more |
 | `slopmatrix` | program, only a SPAM package | its own repository | its own repository | nothing | no image | made there; 0.1.1 is published in `dev` |
-| `slopbox` | program; its commands are links to it | its own repository; a copy in `slopbox/` | its own repository | nothing | images, SDK | moved: 0.1.2 is published in `dev` and `core` |
+| `slopbox` | program; its commands are links to it | its own repository | its own repository | nothing | images, SDK | moved: 0.1.2 is published in `dev` and `core` |
 | `slopsh` | program | its own repository; a copy in `slopsh/` | its own repository | nothing | images, SDK | moved: 0.1.1 is published in `dev` and `core` |
 | `slopgfx` | program; `slopui` is a link to it | its own repository | its own repository | nothing; starts `login-verify` | images | moved: 0.1.1 is published in `dev` and `core`. `run-test-gfx` here builds the copy, so before a change of the program is released it has to be run with the files from there |
 | `spam` | program | its own repository; a copy in `spam/` | its own repository | nothing; links `sloptls` | images, SDK | moved (D-254): 0.2.0 is published in `dev` and `core`, 0.2.1 in `dev`, without a recipe (D-167) |
