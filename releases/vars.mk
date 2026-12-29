@@ -1,8 +1,9 @@
 # The programs of the images in this repository (D-287), and which targets run in the tree with the
 # sources instead. The top Makefile reads every vars.mk before any rules.mk.
 
-# From the releases that releases/programs.lock names. Each is in build/bin, and its stamp has the name
+# From the releases that this lock names. Each is in build/bin, and its stamp has the name
 # that it has where the program is built, so that the rules of the images are the same in both trees.
+PROGRAMS_LOCK := releases/programs.lock
 RELEASED := getty login login-verify passwd slopbox slopctl slopdisk slopgfx slopinit slopinstall sloplog \
             sloplogd slopnet slopsetup slopsh slopuser spam test-crash-writer test-journal-record
 BASE_PACKAGES_AUDITS      := $(RELEASED:%=$(BUILD)/.audit-%)
