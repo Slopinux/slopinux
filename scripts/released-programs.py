@@ -15,6 +15,7 @@ import importlib.util
 import io
 import os
 from pathlib import Path
+import stat
 import sys
 import tarfile
 import tempfile
@@ -58,7 +59,7 @@ def programs(content, url):
 def write(path, content):
     """Several runs may write the same file at a time, so each has a part of its own."""
     if path.is_file() and not path.is_symlink() and path.read_bytes() == content \
-            and path.stat().st_mode & 0o777 == 0o755:
+            and stat.S_IMODE(path.stat().st_mode) == 0o755:
         return
     descriptor, part = tempfile.mkstemp(dir=path.parent.parent, prefix=f"{path.name}.")
     with os.fdopen(descriptor, "wb") as file:

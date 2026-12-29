@@ -110,6 +110,9 @@ def main():
     (OUT / "slopdisk").write_bytes(b"changed")
     (OUT / "slopinstall").chmod(0o644)
     made("a changed program and a changed mode", both)
+    for mode in (0o4755, 0o2755, 0o1755):
+        (OUT / "slopinstall").chmod(mode)
+        made(f"the mode {mode:o}", both)
     (OUT / "slopdisk").unlink()
     (OUT / "slopdisk").symlink_to(WORK / "elsewhere")
     made("a link in the place of a program", both)
