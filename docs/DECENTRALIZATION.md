@@ -93,7 +93,7 @@ the one place where the source is changed, also if there is already a copy elsew
 | `slopctl` | program | its own repository | its own repository | `slopinit`: `slopinit.h`, which its repository pins (D-272) | images, SDK | moved (D-274): 0.1.1 is published in `dev` and `core` |
 | `sloplogd` | program | its own repository | its own repository | nothing but its own header `sloplogd/include/sloplogd.h`, which `slopinit`, `sloplog`, the account programs and `test-journal-record` use | images, SDK | moved (D-273): 0.1.1 is published in `dev` and `core`. Programs here use the copy of the header |
 | `sloplog` | program | its own repository | its own repository | `sloplogd`: `sloplogd.h`, which its repository pins (D-272) | images | moved (D-273): 0.1.1 is published in `dev` and `core` |
-| `slopuser` | the five account programs `getty`, `login`, `login-verify`, `passwd` and `slopuser`, and the library `slopauth` that they share: checking passwords and changing accounts (D-270, D-271) | its own repository; copies in `slopuser/` and `slopauth/` | its own repository | `sloplogd`: `sloplogd.h`, which its repository pins (D-272) | images; `slopgfx` starts `login-verify` | moved (D-282) on 2026-12-28. Its first release there, 0.1.1, is published in `dev` and `core` |
+| `slopuser` | the five account programs `getty`, `login`, `login-verify`, `passwd` and `slopuser`, and the library `slopauth` that they share: checking passwords and changing accounts (D-270, D-271) | its own repository | its own repository | `sloplogd`: `sloplogd.h`, which its repository pins (D-272) | images; `slopgfx` starts `login-verify` | moved (D-282) on 2026-12-28. Its first release there, 0.1.1, is published in `dev` and `core` |
 | `slopsetup` | program, `/init` of a fresh disk; until 2026-12-28 `stage10-firstboot` (D-279) | its own repository | its own repository | nothing; starts `slopuser` and `passwd` | disk | moved (D-264) on 2026-12-28: 0.1.0 is published in `dev` and `core` |
 | `slopinstall` | the `slopsh` script that installs a system from the packages on the medium (D-284); 0.1.0 was a program, `/init` of the first installer (D-228) | its own repository | its own repository | `slopdisk`, `spam` | installer | moved (D-264): 0.2.0 is published in `dev`, 0.1.0 also in `core`. No files here any more. The media tests pin its release (D-286) |
 | `slopdisk` | program: prepares an empty disk for `slopinstall` (D-284) | its own repository | its own repository | nothing | installer | made there; 0.1.0 is published in `dev` and `core` |
@@ -430,7 +430,7 @@ all of them; `sloplibc`, `slopcrypto`, `sloptls`, `spam`, `slopbox`, `slopsh`, `
    from outside the build.
 2. `slopbox` and `slopsh` (D-249).
 3. `slopgfx` (slopgfx-001). It starts `/bin/login-verify` (D-239), so the two packages must agree
-   on [that interface](slopuser/README.md#login-verify), wherever each of them is.
+   on [that interface](https://github.com/Slopinux/slopuser/blob/main/docs/slopuser/README.md#login-verify), wherever each of them is.
 4. `slopnet` (slopnet-001).
 5. `slopsetup` and `slopinstall` (D-264).
 6. `test-journal-record` and `test-crash-writer` (D-265).
