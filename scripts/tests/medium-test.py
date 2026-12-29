@@ -5,6 +5,7 @@ the disk. An installed disk must boot, set up its accounts, be upgraded and roll
 medium-test.py OVMF. Environment: BUILD, KERNEL, and PROGRAMS, a directory with `spam`, `slopdisk` and
 `slopinstall` from their own repositories; every other program is that of BUILD.
 """
+import contextlib
 import datetime
 import hashlib
 import json
@@ -202,19 +203,20 @@ class Console:
 
     def __enter__(self):
         self.end = time.monotonic() + TIMEOUT
-        self.output = self.log.open("wb")
-        self.process = subprocess.Popen(self.args, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                        stderr=subprocess.STDOUT)
-        self.until(f"SlopBoot  /  {self.title}")
-        self.until("Loading Linux...")
+        # Python calls __exit__ only when this has returned. If it fails before, the stack ends QEMU
+        # and closes the log here.
+        with contextlib.ExitStack() as opened:
+            self.output = opened.enter_context(self.log.open("wb"))
+            self.process = opened.enter_context(subprocess.Popen(
+                self.args, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT))
+            opened.callback(self.process.kill)
+            self.until(f"SlopBoot  /  {self.title}")
+            self.until("Loading Linux...")
+            self.opened = opened.pop_all()
         return self
 
     def __exit__(self, *error):
-        self.process.kill()
-        self.process.wait()
-        self.process.stdin.close()
-        self.process.stdout.close()
-        self.output.close()
+        self.opened.close()
 
     def read(self):
         """More output, or False at the end."""

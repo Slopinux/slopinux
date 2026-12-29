@@ -1,7 +1,7 @@
 """A boot that hangs at power-off keeps the console output after its last expected prompt.
 
 stage10-test.py, medium-test.py and live-iso-test.py run here with a QEMU that prints a panic there and
-does not end."""
+does not end. The computer of medium-test.py must also be gone if it stops before the kernel starts."""
 import contextlib
 import io
 import json
@@ -87,6 +87,32 @@ class Hang(unittest.TestCase):
             "medium-test.py",
             ["SlopBoot  /  Slopinux Installer", "Loading Linux...", "Verifying the disk."],
             "query-blockstats", SystemExit, boot)
+
+    def stall(self, *lines):
+        """The boot stops before Console has its prompts. QEMU must be gone, and the log complete."""
+        def boot(names, work):
+            names["Console"].__init__.__globals__["OVMF"] = "firmware"
+            console = names["Console"]("hang", work / "disk", iso=work / "iso")
+            program, console.args[0] = console.args[0], work / "no-qemu"
+            with self.assertRaises(FileNotFoundError), console:
+                pass
+            self.assertTrue(console.output.closed)
+            console.args[0] = program
+            try:
+                with console:
+                    self.fail("the boot did not stop")
+            finally:
+                with self.assertRaises(ChildProcessError):  # else it runs, or nobody has waited for it
+                    os.waitpid(console.process.pid, os.WNOHANG)
+                self.assertTrue(console.process.stdout.closed)
+                self.assertTrue(console.output.closed)
+        self.run_boot("medium-test.py", lines, "", SystemExit, boot)
+
+    def test_before_the_loader(self):
+        self.stall("BdsDxe: loading Boot0001")
+
+    def test_in_the_loader(self):
+        self.stall("SlopBoot  /  Slopinux Installer")
 
     def test_live(self):
         def boot(names, work):
