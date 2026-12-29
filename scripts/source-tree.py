@@ -64,9 +64,13 @@ def read(lock):
 
 def component(name, commit, url, store):
     """{path: (mode, content)} of the files of a component that go into the tree. The mode is LINK, with
-    the target as the content, or 0o755 or 0o644."""
+    the target as the content, or 0o755 or 0o644.
+
+    Git's automatic maintenance would go on in the background after a fetch and write the file `shallow`
+    again. A fetch that has read it then fails: "shallow file has changed since we read it"."""
     if git("-C", store, "cat-file", "-e", f"{commit}^{{commit}}", stderr=subprocess.DEVNULL).returncode \
-            and git("-C", store, "fetch", "--quiet", "--no-tags", "--depth", "1", url, commit).returncode:
+            and git("-C", store, "fetch", "--quiet", "--no-tags", "--no-auto-maintenance", "--depth", "1", url,
+                    commit).returncode:
         refuse(f"cannot fetch the commit {commit} of {url}")
     archive = git("-C", store, "archive", "--format=tar", commit, text=False)
     if archive.returncode:
