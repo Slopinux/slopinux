@@ -38,7 +38,7 @@ def copy_file(source, destination, mode):
 
 class Image(NamedTuple):
     """What one image has that another has not."""
-    init: str        # the program that is /init
+    init: str        # the program that is /init, or that the script FIRST_BOOT starts
     programs: str    # in /bin
     units: tuple     # copied to services/available and enabled
     overlay: str = ""  # a directory whose files are copied to the same paths
@@ -70,7 +70,9 @@ SLOPBOX_LINKS = """
 DIRECTORIES = ("bin", "dev", "proc", "sys", "run", "tmp", "home", "root", "var/log/slop",
                "var/lib/slop", UNITS + "/available", UNITS + "/enabled")
 # Directories and programs are 0755 and other files 0644, except:
-MODES = {"root": 0o700, "tmp": 0o1777, "var/log/slop": 0o700, "var/lib/slop": 0o700,
+# In an image that has this script /init leads to it, through a link: slopinstall takes nothing else there.
+FIRST_BOOT, FIRST_BOOT_LINK = "etc/slop/first-boot.sl", "etc/slop/first-boot"
+MODES = {FIRST_BOOT: 0o755, "root": 0o700, "tmp": 0o1777, "var/log/slop": 0o700, "var/lib/slop": 0o700,
          "etc/shadow": 0o600}
 ROOT_ACCOUNT = {"etc/passwd": "root:x:0:0:root:/root:/bin/slopsh\n",
                 "etc/group": "root:x:0:\n",
@@ -85,9 +87,11 @@ STAGE6 = Image(
     fifos=("home/alice/userdemo.fifo",),
     modes={"bin/passwd": 0o4755, "home/alice": 0o700, "home/alice/userdemo.fifo": 0o600})
 DISK = Image(
-    init="slopsetup",  # replaced by slopinit when the accounts are made
+    init="slopsetup",  # it puts slopinit in the place of /init when the accounts are made
     programs="slopinit " + BASE_PROGRAMS + " slopnet spam",
-    units=("services-stage6/available/logger.conf", "services-stage6/available/getty.conf"),
+    units=("services-stage6/available/logger.conf", "services-vga-login/available/getty-vga.conf",
+           "installed/getty-serial.conf"),
+    files={FIRST_BOOT: "installed/first-boot", "etc/slop/serial-login": "installed/serial-login"},
     text=ROOT_ACCOUNT,
     modes={"bin/passwd": 0o4755})
 LIVE = Image(
@@ -103,18 +107,20 @@ LIVE = Image(
     modes={"bin/live-session": 0o644},  # slopsh reads it
     kernel_modules=True)
 # What `spam bootstrap` does not install (D-284): the accounts, the services, and links to programs that
-# come from the packages. /init leads to slopsetup until the accounts are made.
+# come from the packages.
 INSTALLED = DISK._replace(
     linked=True,
     units=DISK.units + ("installed/passwd.conf",),
-    files={"etc/slop/renew-passwd": "installed/renew-passwd"},
-    text=ROOT_ACCOUNT | {UNITS + "/available/getty.conf": "\nafter = logger passwd\n"},
+    files=DISK.files | {"etc/slop/renew-passwd": "installed/renew-passwd"},
+    text=ROOT_ACCOUNT | {f"{UNITS}/available/getty-{name}.conf": "\nafter = logger passwd\n"
+                         for name in ("vga", "serial")},
     modes={})
 INSTALLER = Image(
     init="slopinit",
     programs="slopbox slopctl slopdisk slopsh spam",
     scripts="slopinstall",
-    units=("medium/install.conf",),
+    units=("medium/install-screen.conf", "medium/install-serial.conf"),
+    files={"etc/slop/install": "medium/install"},
     text=ROOT_ACCOUNT)
 
 
@@ -148,10 +154,13 @@ def prepare_tree(image, tree, binaries, *, installed=False, modules=None):
     touched. Links, directories and FIFOs are not in the result, but the links to the
     programs of image.linked are, with the program in `binaries` as their source.
     """
-    names = {"init": image.init} | {f"bin/{name}": name for name in image.programs.split()}
+    init = f"libexec/{image.init}" if FIRST_BOOT in image.files else "init"
+    names = {init: image.init} | {f"bin/{name}": name for name in image.programs.split()}
     files = {path: program(name, binaries, installed) for path, name in names.items()}
     programs, linked = set(files), {}
     links = {f"bin/{name}": "slopbox" for name in SLOPBOX_LINKS}
+    if init != "init":
+        links |= {"init": f"/{FIRST_BOOT_LINK}", FIRST_BOOT_LINK: Path(FIRST_BOOT).name}
     if image.linked:
         files, linked = {}, files
         links |= {path: f"{PROFILE}/{PLACES[name]}" for path, name in names.items()}
@@ -182,7 +191,7 @@ def prepare_tree(image, tree, binaries, *, installed=False, modules=None):
 
     modes = MODES | image.modes
     directories = {Path(path) for path in DIRECTORIES}
-    for path in (*DIRECTORIES, *files, *image.fifos):
+    for path in (*DIRECTORIES, *files, *links, *image.fifos):
         directories.update(Path(path).parents)  # with "." for the tree itself
     if tree.exists():
         shutil.rmtree(tree)
@@ -191,7 +200,7 @@ def prepare_tree(image, tree, binaries, *, installed=False, modules=None):
         (tree / path).chmod(modes.get(path.as_posix(), 0o755))
     placed = []
     for path, source in files.items():
-        executable = path == "init" or path.startswith("bin/")
+        executable = path == "init" or path.startswith(("bin/", "libexec/"))
         mode = modes.get(path, 0o755 if executable else 0o644)
         content, text = source.read_bytes() if source else b"", image.text.get(path, "")
         (tree / path).write_bytes(content + text.encode())
@@ -340,7 +349,8 @@ def esp(work, kernel, loader, report, initrd=None, *, live=False):
     title = "Slopinux Live" if live else ("Slopinux Installer" if initrd else "Slopinux")
     if initrd:
         shutil.copyfile(initrd, files / "initrd.gz")
-    console = "tty0" if live else "ttyS0,115200"
+    # The kernel writes to both. The last is /dev/console, where slopinit writes.
+    console = "tty0" if live else "ttyS0,115200 console=tty0"
     mode = "L" if live else ("1" if initrd else "0")
     entry = f"{title}\n{mode}\nconsole={console} quiet panic=1"
     if not initrd:

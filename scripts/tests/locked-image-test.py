@@ -695,7 +695,8 @@ def host():
     check(digest(locks.out / image.name) == normal, "a copy of the checkout gives another image")
     (tools / "xorriso").write_text(xorriso)
     for names, path in ((("live",), "gfx/bin/load-gpu-modules"), (("live",), "live/motd"),
-                        (("installer",), "medium/install.conf"),
+                        (("installer",), "medium/install"),
+                        (("disk", "installer"), "installed/first-boot"),
                         (("installer",), "installed/passwd.conf"),
                         (("stage6",), "stage6-overlay/etc/shadow"),
                         (("stage6", "disk", "installer", "live"), "sloplog.conf")):
@@ -811,9 +812,14 @@ def boot(image):
             ["qemu-system-x86_64", "-accel", accel, "-m", "1536", "-bios", FIRMWARE, "-display",
              "none", "-serial", "stdio", "-monitor", "none", "-nic", "none", "-no-reboot",
              "-snapshot", "-drive", f"file={image},format=raw,if=virtio"],
-            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT) as qemu:
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT) as qemu:
         try:
+            waiting = True
             while b"new username: " not in console:
+                if waiting and b"set up Slopinux on this console: " in console:
+                    qemu.stdin.write(b"\n")
+                    qemu.stdin.flush()
+                    waiting = False
                 left = timeout - (time.monotonic() - start)
                 ready = left > 0 and select.select([qemu.stdout], [], [], left)[0]
                 chunk = os.read(qemu.stdout.fileno(), 4096) if ready else b""

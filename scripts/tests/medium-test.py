@@ -12,6 +12,7 @@ import json
 import os
 from pathlib import Path
 import re
+import runpy
 import select
 import shutil
 import subprocess
@@ -34,6 +35,7 @@ LOGS = BUILD / "logs"
 ACCEL = subprocess.check_output(["scripts/qemu-accel.sh"], text=True).split()[0]
 TIMEOUT = float(os.getenv("TIMEOUT") or 180)
 MIB = 1024 * 1024
+VGA = runpy.run_path(str(Path(__file__).with_name("vga-console-test.py")))
 PASSWORD, CHANGED = "Local-test-123!", "Another-test-456!"
 STORE = "/var/lib/spam/store/"
 ESCAPES = re.compile(rb"\x1b\[[0-9;?=]*[A-Za-z]")
@@ -158,7 +160,8 @@ def contents(out):
     disk, _ = image_contents.read(out / stage10.INSTALLED_REPORT)
     links = {path: row["CONTENT"] for path, row in disk.items() if row["TYPE"] == "link"
              and row["CONTENT"].startswith("/")}
-    check(links == {f"root/{'init' if name == 'slopsetup' else f'bin/{name}'}":
+    check(links.pop("root/init") == f"/{stage10.FIRST_BOOT_LINK}", "/init of the template")
+    check(links == {f"root/{'libexec' if name == 'slopsetup' else 'bin'}/{name}":
                     f"{stage10.PROFILE}/{stage10.PLACES[name]}"
                     for name in (stage10.DISK.init, *stage10.DISK.programs.split())},
           f"the links of the template: {links}")
@@ -270,6 +273,11 @@ class Console:
         check(b"Power down" in self.pending, f"it did not switch off; log: {self.log}")
         return self.text()
 
+    def here(self, question):
+        """The person is at this console, and not at the other one."""
+        self.until(question)
+        self.send("")
+
     def login(self, name, password):
         self.until("login (ttyS0): ")
         self.send(name)
@@ -290,6 +298,78 @@ class Console:
         self.rest()
 
 
+class Screen:
+    """A computer without a serial port. Its screen shows whether it waits, but nobody can read it here."""
+
+    def __init__(self, label, disk, *more):
+        control = os.path.relpath(scratch / f"{label}.sock")
+        self.label, self.picture, self.end = label, scratch / f"{label}.ppm", time.monotonic() + TIMEOUT
+        self.process = subprocess.Popen([
+            "qemu-system-x86_64", "-accel", ACCEL, "-m", "1024", "-bios", OVMF, "-display", "none",
+            "-serial", "none", "-monitor", "none", "-nic", "none", "-no-reboot",
+            "-qmp", f"unix:{control},server=on,wait=off",
+            "-drive", f"file={disk},format=raw,if=virtio", *more])
+        self.qmp = VGA["QMP"](control, self.end, self.process)
+
+    def look(self):
+        """How many pixels are not black, and whether there are colours."""
+        if self.process.poll() is not None or time.monotonic() >= self.end:
+            sys.exit(f"medium-test: FAIL: {self.label}: no question")
+        time.sleep(0.5)
+        self.qmp.screendump(self.picture)
+        kind, size, _, pixels = self.picture.read_bytes().split(b"\n", 3)
+        width, height = map(int, size.split())
+        if kind != b"P6" or len(pixels) != width * height * 3:
+            sys.exit(f"medium-test: FAIL: {self.label}: not a picture")
+        red, green, blue = pixels[::3], pixels[1::3], pixels[2::3]
+        return width * height - green.count(0), not red == green == blue
+
+    def start(self):
+        """Wait for the menu of SlopBoot, the only thing with colours, and then for its end."""
+        while not self.look()[1]:
+            pass
+        while self.look()[1]:
+            pass
+
+    def answer(self, text):
+        """Type when there is some text and nothing but the cursor has changed for some seconds."""
+        seen = [0]
+        while len(seen) < 6 or min(seen) < 200 or max(seen) - min(seen) > 40:
+            seen = [*seen[-5:], self.look()[0]]
+        self.qmp.send_key(f"{text}\n")
+
+    def off(self):
+        try:
+            check(self.process.wait(max(1, self.end - time.monotonic())) == 0, f"{self.label}: QEMU failed")
+        finally:
+            self.process.kill()
+            self.qmp.close()
+
+
+def without_serial_port(iso, disk):
+    """Install and set up with the keyboard and the screen alone (D-290)."""
+    password = "Local-test-1234"  # which the helper can type
+    screen = Screen("screen-install", disk, "-cdrom", iso, "-boot", "order=d,strict=on")
+    screen.start()
+    screen.answer("")
+    screen.answer("INSTALL vda")
+    screen.off()
+    screen = Screen("screen-first", disk)
+    screen.start()
+    for answer in ("", "tester", password, password, password, password, "root", password,
+                   "ps > /root/processes", "slopctl poweroff"):
+        screen.answer(answer)
+    screen.off()
+    # With a serial port the login is there too, in the same system.
+    with Console("screen-second", disk) as console:
+        console.login("root", password)
+        rows = [line.split() for line in console.command("cat /root/processes").splitlines()[1:]]
+        # Without a port the login on it waits. If it were started again and again, there would be thousands.
+        check(any(row[-1].endswith("sleep") for row in rows) and max(int(row[0]) for row in rows) < 1000,
+              f"the processes without a serial port: {rows}")
+        console.switch_off()
+
+
 def blank(name, size):
     disk = scratch / name
     with disk.open("xb") as file:
@@ -301,6 +381,7 @@ def refused(iso, label, disk, message, answer=None, after=0, **options):
     """The installer ends without a change to the disk. It gets the answer some seconds after its question."""
     before = digest(disk)
     with Console(label, disk, iso=iso, **options) as console:
+        console.here("Press Enter to install Slopinux from this console: ")
         if answer is not None:
             console.until("Type INSTALL vda to confirm: ")
             time.sleep(after)
@@ -332,6 +413,7 @@ def life(iso, disk, repository, packages):
     """Install, boot twice, upgrade, boot, roll back, boot."""
     old, new = packages
     with Console("install", disk, iso=iso, monitor=True) as console:
+        console.here("Press Enter to install Slopinux from this console: ")
         console.until("Type INSTALL vda to confirm: ")
         console.send("INSTALL vda")
         output = console.until("Verifying the disk.\n")
@@ -349,6 +431,7 @@ def life(iso, disk, repository, packages):
         check(text in output, f"install: no {text!r} in {output}")
     check("aborted" not in output, output)
     with Console("first", disk) as console:
+        console.here("Press Enter to set up Slopinux on this console: ")
         console.until("new username: ")
         console.send("tester")
         for _ in ("tester", "root"):
@@ -431,6 +514,8 @@ def main():
     later = datetime.datetime.now(datetime.UTC) + datetime.timedelta(days=40)
     refused(iso, "expired", empty, "The packages on this medium cannot be used. Is the date right?",
             date=later.strftime("%Y-%m-%dT%H:%M:%S"))
+
+    without_serial_port(iso, blank("screen.img", 512))
 
     old = archive_of(repository, "slopuser", "1.0.0")
     repository.publish(*trees("2.0.0"))

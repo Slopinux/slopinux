@@ -119,10 +119,9 @@ class Layout(unittest.TestCase):
                     for name in ("slopinit slopctl sloplogd sloplog slopbox slopsh getty login "
                                  "passwd slopuser slopnet spam slopsetup").split():
                         (binaries / name).touch(mode=0o777)
-                    conf = work / "config/slop"
-                    units = conf / "services-stage6/available"
-                    units.mkdir(parents=True)
-                    for path in (conf / "sloplog.conf", units / "logger.conf", units / "getty.conf"):
+                    for source in stage10.configuration(stage10.DISK).values():
+                        path = work / source.relative_to(stage10.ROOT)
+                        path.parent.mkdir(parents=True, exist_ok=True)
                         path.touch()
                     os.umask(builder)
                     with patch.object(stage10, "ROOT", work), patch.object(stage10, "run"), \
@@ -137,7 +136,7 @@ class Layout(unittest.TestCase):
                     if path.is_symlink():
                         continue
                     name = path.relative_to(tree).as_posix()
-                    program = name == "init" or name.startswith("bin/")
+                    program = name.startswith(("bin/", "libexec/")) or name == stage10.FIRST_BOOT
                     default = 0o755 if path.is_dir() or program else 0o644
                     mode = {"root": 0o700, "var/log/slop": 0o700, "var/lib/slop": 0o700,
                             "tmp": 0o1777, "etc/shadow": 0o600, "bin/passwd": 0o4755}.get(name, default)
@@ -202,7 +201,13 @@ class Layout(unittest.TestCase):
                     setuid = file.path == "bin/passwd" and label != "live"
                     self.assertEqual(bool(file.mode & 0o6000), setuid, file.path)
                 self.assertEqual((tree / "bin/passwd").read_text(), "passwd")
-                self.assertEqual((tree / "init").read_text(), image.init)
+                if label == "disk":  # both consoles are asked before slopsetup starts (D-290)
+                    self.assertEqual((tree / "libexec/slopsetup").read_text(), "slopsetup")
+                    first = tree / os.readlink(tree / "init").removeprefix("/")
+                    self.assertEqual(first.resolve(), (tree / stage10.FIRST_BOOT).resolve())
+                    self.assertIn("exec /libexec/slopsetup ", first.read_text())
+                else:
+                    self.assertEqual((tree / "init").read_text(), image.init)
 
                 # A missing program is noticed before the old tree is touched.
                 before = tree.stat()
@@ -216,7 +221,8 @@ class Layout(unittest.TestCase):
     def test_audited(self):
         """The audit gets every program of the media, also one that is no ELF file (D-251)."""
         def expected(image):
-            return {"init", *(f"bin/{name}" for name in image.programs.split())}
+            init = "libexec/slopsetup" if image is stage10.DISK else "init"
+            return {init, *(f"bin/{name}" for name in image.programs.split())}
 
         for make, programs in ((stage10.disk, expected(stage10.DISK)),
                                (stage10.live_iso, expected(stage10.LIVE))):
@@ -268,7 +274,10 @@ class Layout(unittest.TestCase):
             links = dict(line.split(" ") for line in (build / "media/links").read_text().splitlines())
             self.assertEqual(links, {f"/{path.relative_to(build / 'one/root')}": os.readlink(path)
                                      for path in (build / "one/root").rglob("*") if path.is_symlink()})
-            self.assertEqual(links["/init"], f"{stage10.PROFILE}/libexec/slopsetup")
+            # slopinstall wants /init to lead to a link.
+            self.assertEqual(links["/init"], "/etc/slop/first-boot")
+            self.assertEqual(links["/etc/slop/first-boot"], "first-boot.sl")
+            self.assertEqual(links["/libexec/slopsetup"], f"{stage10.PROFILE}/libexec/slopsetup")
             self.assertEqual(links["/bin/ls"], "slopbox")
 
             before = (build / "slopinux.iso.report").read_bytes()

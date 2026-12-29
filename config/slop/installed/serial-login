@@ -1,0 +1,7 @@
+# slopsh-version: 1
+# Many computers have no serial port, but /dev/ttyS0 is always there. getty would end at once and be started again
+# without a pause, and slopinit's messages about it would fill the screen (D-290).
+if [ "$(cat /sys/class/tty/ttyS0/type)" = 0 ]; then
+    exec sleep 100000000
+fi
+exec /bin/getty ttyS0

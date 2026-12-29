@@ -13,7 +13,8 @@ That file is `packages/medium.tar`, beside the locks, because without it nobody 
 `make iso` makes a medium for a virtual machine, with the packages of this tree in version 0.0.0 and keys that
 are thrown away. A system from it never gets an update from the official `core`.
 
-On the medium `slopinit` starts one service, [slopinstall](https://github.com/Slopinux/slopinstall). Its
+On the medium `slopinit` asks on the screen and on the serial console `ttyS0`. Where somebody presses Enter first it
+starts [slopinstall](https://github.com/Slopinux/slopinstall). Its
 documentation says what the medium must have in `/media` and what the installer does with it. The programs of
 the medium are the packages of the lock too.
 
@@ -23,9 +24,11 @@ the medium are the packages of the lock too.
 |---|---|
 | partition 1, FAT | SlopBoot, its configuration and the kernel, with its licence and the address of its source in `licenses/linux/` (D-289). In no package, so `spam upgrade` does not change them |
 | partition 2, ext4 | the template, and then the packages of `slopbase` in `/var/lib/spam` |
+| `/init` | until the accounts are made: a script that asks on both consoles and starts `slopsetup` (D-290) |
 | `/init`, `/bin/NAME` | links into the default SPAM profile. An upgrade or rollback changes the programs that are used; `/init` counts at the next boot |
 | `/bin/ls` and the like | links to `/bin/slopbox` |
 | `/bin/passwd` | a set-user-ID copy that the service `passwd` makes at boot, when the package `slopuser` is another one than at the last boot |
+| `getty` on `tty1` and `ttyS0` | the services `getty-vga` and `getty-serial`. Without a serial port the second one only waits |
 | `/etc` | the accounts and services of the template; they belong to the system, not to a package |
 
 The medium's repository is not on the installed system. Its trusted state is, so `core` can be added with the same

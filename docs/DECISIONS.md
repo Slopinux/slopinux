@@ -306,6 +306,7 @@ one and mark the old one `Superseded by D-NNN`.
 | D-286 | The tests here take released programs from GitHub release pages, pinned by SHA-256 (completes D-278, D-284) | project (this file) |
 | D-287 | Two trees: images take the components' released programs, and what needs sources is built from their pinned commits (completes D-258, D-286) | project (this file) |
 | D-289 | The ISOs are on the website, and the kernel's licence goes with them (completes D-250, D-284) | project (this file) |
+| D-290 | The installer and the installed system use the screen and the serial console (changes D-228, D-284) | project (this file) |
 
 ---
 
@@ -4430,3 +4431,25 @@ one and mark the old one `Superseded by D-NNN`.
 - **Limits:** the ISOs have no signature, only the SHA-256 in the website's repository. GitHub gives a website 100 GB of
   traffic a month, about 1,400 downloads. An installer works for 31 days (D-284), so the pin needs a new commit each month.
 
+## D-290 — The installer and the installed system use the screen and the serial console (changes D-228, D-284)
+
+- **Date:** 2026-12-29 · **Status:** ZBager decided that this is fixed before the first ISOs are published (#618). How is
+  proposed for review.
+- **Problem:** the installer, the first setup and the login were on `ttyS0` only. In a normal window of a virtual
+  machine there was a black screen with a cursor after the boot menu, and it looked like a crash. The first person who
+  tried the ISO saw exactly that. On a computer without a serial port nothing could be installed at all.
+- **Choice:** nobody can know which console the person sees, so both ask.
+  1. The kernel gets `console=ttyS0,115200 console=tty0`. It writes to both, and slopinit to the screen.
+  2. The medium has a unit for each console. Both run `/etc/slop/install`: `Press Enter to install Slopinux from this
+     console`. The first console gets `slopinstall`; the other one says so when somebody presses Enter there.
+  3. `/init` of a new disk leads to the script `/etc/slop/first-boot.sl`. It asks in the same way and starts `slopsetup`
+     on the console with the answer. `slopsetup` still puts slopinit in the place of `/init`, so the script runs only until
+     the accounts are made. It is reached through a second link, because `slopinstall` 0.2.0 wants `/init` to lead to a link.
+  4. An installed system has a login on `tty1` and on `ttyS0`. The one on `ttyS0` starts with a script that waits
+     instead if the kernel has found no serial port. `getty` would end at once and be started again without end.
+- **Alternatives:** only the screen: it would shut out everybody who works over a serial line, and the tests. A key in the
+  menu of SlopBoot: the wrong choice is again a black screen. Taking the screen whenever there is a graphics card: QEMU
+  has one also with `-display none`. The question in `slopinstall` and `slopsetup` themselves: cleaner, but two new
+  packages in `core` and new metadata from the server for the same result.
+- **Limits:** one more Enter for the installation and one for the first setup. On other serial ports than the first there is
+  nothing. Live still has its shell only on the screen.

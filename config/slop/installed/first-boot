@@ -1,0 +1,26 @@
+#!/bin/slopsh
+# slopsh-version: 1
+# /init until slopsetup has made the accounts and put slopinit there. It asks on the screen and on the serial
+# console, because nobody can know which of them the person in front of the computer sees (D-290).
+answer=/run/first-boot
+ask() {
+    printf 'Press Enter to set up Slopinux on this console: ' && read -r _ && echo "$1" >"$answer"
+}
+rm -f "$answer"
+ask tty1 </dev/tty1 >/dev/tty1 2>&1 &
+screen=$!
+ask ttyS0 </dev/ttyS0 >/dev/ttyS0 2>&1 &
+serial=$!
+until [ -s "$answer" ]; do
+    sleep 1
+done
+kill "$screen" "$serial" 2>/dev/null
+wait
+tty=$(cat "$answer")
+rm -f "$answer"
+case $tty in
+    tty1) other=ttyS0 ;;
+    *) other=tty1 ;;
+esac
+{ echo; echo "The setup continues on the other console."; } 2>/dev/null >"/dev/$other"
+exec /libexec/slopsetup <"/dev/$tty" >"/dev/$tty" 2>&1
