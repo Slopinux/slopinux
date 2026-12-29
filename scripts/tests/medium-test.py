@@ -254,7 +254,8 @@ class Console:
                 stream.write(json.dumps({"execute": name}).encode() + b"\n")
                 stream.flush()
                 while "return" not in (answer := json.loads(stream.readline())):
-                    check("error" not in answer, f"{name}: {answer}")
+                    if "error" in answer:  # anything else is an event, and their number varies
+                        raise AssertionError(f"{name}: {answer}")
         return answer["return"]
 
     def disk_reads(self):
