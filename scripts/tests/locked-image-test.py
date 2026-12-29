@@ -525,7 +525,7 @@ def stand_ins():
     (files / "modules/psmouse.ko").write_bytes(b"module")
     tools = scratch / "tools"
     tools.mkdir()
-    for name in ("mkfs.fat", "mcopy", "xorriso"):
+    for name in ("mkfs.fat", "mmd", "mcopy", "xorriso"):
         # The image of xorriso and the catalog it extracts are empty. With HANG it says where it
         # is and waits, and with EDIT, "LABEL FILE COPY", it puts FILE in the place of COPY when it
         # makes the image LABEL.
