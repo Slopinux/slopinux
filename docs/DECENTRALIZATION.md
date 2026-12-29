@@ -283,8 +283,9 @@ still make development images from the released programs in `build/bin/`. Only a
    `run-test-medium` makes its own installer, so install one system from this one by hand, on an
    empty disk in a virtual machine ([guide](../README.md#stage-10-install-in-a-disposable-uefi-vm)).
 
-7. **Open:** nobody has decided yet who publishes the images, where, and how a user checks
-   them. An owner does it, after the two reviews that [stage10](stage10/STATUS.md) still names.
+7. **Agent:** a pull request in [slopinux.github.io](https://github.com/Slopinux/slopinux.github.io) that pins the
+   merged commit and the SHA-256 of the two ISOs. Its CI builds them again and publishes them only if they are the
+   same (D-289). **Owner:** merge it, after the two reviews that [stage10](stage10/STATUS.md) still names.
 
 For an update, publish the new packages and repeat steps 3 to 7. A new kernel, loader or tool
 and a changed file of `config/slop` or of the scripts in the locks need them too.

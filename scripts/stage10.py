@@ -303,7 +303,36 @@ def finish(image, build, report, *more, tree=None):
                          image.with_name(f"{image.name}.old"), tree)
 
 
+# What the kernel's licence asks for beside it (D-289). kernel-pin.py unpacks the kernel's release, so
+# these are in one directory with a pinned kernel, and another one, for a test, has none of them.
+NOTICES = ("COPYING", "GPL-2.0", "kernel.lock", "pinned")
+SOURCE = """The file vmlinuz is the Linux kernel. It is free software under the GNU General Public License,
+version 2: see COPYING and GPL-2.0 beside this file. The programs of Slopinux are not part of it.
+
+Its complete source, the configuration and the scripts that built it are at
+{page}
+
+The source there is the file
+{url}
+with the SHA-256
+{digest}
+"""
+
+
+def notices(kernel):
+    """{file name: bytes} for licenses/linux on the boot partition."""
+    copying, gpl, source, pinned = (kernel.with_name(name) for name in NOTICES)
+    if not all(path.is_file() for path in (copying, gpl, source, pinned)):
+        return {}
+    digest, url = source.read_text().split()
+    archive = pinned.read_text().split()[1]  # .../releases/download/TAG/FILE
+    page = archive.rpartition("/")[0].replace("/releases/download/", "/releases/tag/")
+    return {"COPYING": copying.read_bytes(), "GPL-2.0": gpl.read_bytes(),
+            "SOURCE.txt": SOURCE.format(page=page, url=url, digest=digest).encode()}
+
+
 def esp(work, kernel, loader, report, initrd=None, *, live=False):
+    kernel = Path(kernel)
     files = work / "fat"
     (files / "EFI/BOOT").mkdir(parents=True)
     shutil.copyfile(loader, files / "EFI/BOOT/BOOTX64.EFI")
@@ -317,8 +346,13 @@ def esp(work, kernel, loader, report, initrd=None, *, live=False):
     if not initrd:
         entry += " root=/dev/vda2 rw rootfstype=ext4 rootwait init=/init"
     (files / "slopboot.conf").write_text(entry + "\n", encoding="ascii")
-    report.tree("esp", files, {"EFI/BOOT/BOOTX64.EFI": "SlopBoot", "vmlinuz": "the kernel",
-                               "initrd.gz": "initrd/"}, modes=False)
+    texts = {f"licenses/linux/{name}": content for name, content in notices(kernel).items()}
+    for name, content in texts.items():
+        (files / name).parent.mkdir(parents=True, exist_ok=True)
+        (files / name).write_bytes(content)
+    report.tree("esp", files, dict.fromkeys(texts, "the kernel's release") | {
+        "EFI/BOOT/BOOTX64.EFI": "SlopBoot", "vmlinuz": "the kernel", "initrd.gz": "initrd/"},
+        modes=False)
     for path in files.rglob("*"):
         os.utime(path, (FAT_EPOCH, FAT_EPOCH))
     fat = work / "esp.img"

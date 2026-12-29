@@ -42,6 +42,7 @@ from package_repository import Repository, move_passwd, run
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts"))
 import base_packages
+import stage10
 import tree_installer
 
 BUILD = Path(os.environ.get("BUILD", ROOT / "build")).resolve()
@@ -515,6 +516,10 @@ def stand_ins():
     files = scratch / "inputs"
     (files / "modules").mkdir(parents=True)
     (files / "vmlinuz").write_bytes(kernel)
+    for name in ("COPYING", "GPL-2.0"):
+        (files / name).write_text(f"{name} of the test\n")
+    (files / "kernel.lock").write_text(f"{'5' * 64} https://source.invalid/linux.tar.xz\n")
+    (files / "pinned").write_text(f"{'6' * 64} https://site.invalid/releases/download/v1/kernel.tar.gz\n")
     (files / "loader").write_bytes(b"loader")
     (files / "modules/load-order").write_text("psmouse.ko\n")
     (files / "modules/psmouse.ko").write_bytes(b"module")
@@ -633,7 +638,7 @@ def host():
                        ("installer", ["xorriso", "slopbase", "slopdisk", "slopinstall", "medium.tar"]),
                        ("live", ["xorriso", "psmouse.ko", "load-order"])):
         words = {text.split()[1] for text in (scratch / f"{name}.lock").read_text().splitlines()}
-        check({"vmlinuz", "BOOTX64.EFI", "mcopy", "slopnet", *more} <= words,
+        check({"vmlinuz", *stage10.NOTICES, "BOOTX64.EFI", "mcopy", "slopnet", *more} <= words,
               f"the lock of {name} has only {words}")
     kernel = (files / "vmlinuz").read_bytes()
     other = scratch / "other"
@@ -641,8 +646,21 @@ def host():
     (other / "loader").write_bytes(b"another loader")
     (other / "vmlinuz").write_bytes(kernel.replace(b"6.1.0", b"6.1.1"))
     (other / "same-version").write_bytes(kernel + b"\0")
+    for name in stage10.NOTICES:
+        shutil.copy(files / name, other)
     refused("disk", "kernel vmlinuz: locked 6.1.0-test ", kernel=other / "same-version")
     refused("installer", "kernel vmlinuz: locked 6.1.0-test ", kernel=other / "vmlinuz")
+    # What goes with the kernel under its licence (D-289): another text, and none.
+    shutil.copy(files / "vmlinuz", other)
+    (other / "GPL-2.0").write_text("another\n")
+    refused("live", "kernel GPL-2.0: locked - ", kernel=other / "vmlinuz")
+    (other / "GPL-2.0").unlink()
+    refused("disk", "kernel GPL-2.0: locked - ", kernel=other / "vmlinuz")
+    # The images that are given to others must have it, so the locks in the repository must name it.
+    for path in sorted((ROOT / "packages").glob("*.lock")):
+        words = {text.split()[1] for text in path.read_text().splitlines() if text.startswith("kernel ")}
+        check(words in (set(), {"vmlinuz", *stage10.NOTICES}),
+              f"packages/{path.name} has a kernel without its licence: {words}")
     refused("installer", "loader BOOTX64.EFI: locked - ", loader=other / "loader")
     refused("installer", "--metadata: No such file", metadata=other / "missing")
     refused("live", "--loader: No such file", loader=other / "missing")
@@ -868,6 +886,14 @@ def media():
         check_report(file, BUILD / file)
     wrong = image_contents.differences(out / "slopinux.iso", out / "slopinux.iso.report")
     check(not wrong, "\n".join(["the reports of the installer are wrong:", *wrong]))
+    kernel = Path(os.environ["KERNEL"])
+    if stage10.notices(kernel):  # that of another build host has none
+        for report in ("slopinux.img", "slopinux.iso", "slopinux.iso.disk", "slopinux-live.iso"):
+            rows = image_contents.read(out / f"{report}.report")[0]
+            for name, content in stage10.notices(kernel).items():
+                row = rows.get(f"esp/licenses/linux/{name}")
+                check(row and row["CONTENT"] == hashlib.sha256(content).hexdigest(),
+                      f"{report} has not {name} of its kernel: {row}")
     boot(out / "slopinux.img")
     two_disks(repository, make, locks)
 

@@ -305,6 +305,7 @@ one and mark the old one `Superseded by D-NNN`.
 | D-285 | A component may consist of `slopsh` scripts (completes D-240, D-265) | project (this file) |
 | D-286 | The tests here take released programs from GitHub release pages, pinned by SHA-256 (completes D-278, D-284) | project (this file) |
 | D-287 | Two trees: images take the components' released programs, and what needs sources is built from their pinned commits (completes D-258, D-286) | project (this file) |
+| D-289 | The ISOs are on the website, and the kernel's licence goes with them (completes D-250, D-284) | project (this file) |
 
 ---
 
@@ -4399,3 +4400,30 @@ one and mark the old one `Superseded by D-NNN`.
   first build here needs the network, once for each release and commit. An SDK is made from pinned commits, and
   `released_inputs.py` compares these.
 - **Limits:** a pinned commit is not signed, just as `release.tar`; the reviewed locks decide.
+
+---
+
+## D-289 — The ISOs are on the website, and the kernel's licence goes with them (completes D-250, D-284)
+
+- **Date:** 2026-12-29 · **Status:** the owners (Brzechuu and ZBager) decided that the website's CI makes the ISOs, that the
+  website offers them, and that the text of the GPL and a link to the kernel's source go with them; how is
+  proposed for review.
+- **Problem:** the first images from locks exist, but nobody could get them. They contain Linux, which is under the GPL,
+  version 2: whoever passes it on has to give the licence and the source too.
+- **Choice:**
+  1. [slopinux.github.io](https://github.com/Slopinux/slopinux.github.io) offers `slopinux.iso` and
+     `slopinux-live.iso`. Its CI builds them with `make locked-images` from the locks here, at the commit that a file
+     there pins. That file has the SHA-256 of both ISOs too, and with any other one nothing is published. So the
+     public files are byte for byte those that were tested in QEMU.
+  2. `slopinux.img` is not offered: the installer makes such a disk, and the file has 336 MB.
+  3. The boot partition of every medium, and so of every installed disk, has `licenses/linux/` beside the kernel:
+     `COPYING` and `GPL-2.0` from the kernel's own release, and `SOURCE.txt`, which names the release page of
+     [Slopinux/kernel](https://github.com/Slopinux/kernel) with the source, and the file of kernel.org with its SHA-256.
+     `scripts/stage10.py` makes that text from what `kernel-pin.py` unpacked, so it cannot name another kernel.
+  4. The locks name these files. `locked-image-test` refuses a committed lock with a kernel but without them. A
+     kernel of the build host, for tests, has none, and then the image has no such directory.
+- **Alternatives:** files on a GitHub release page: an owner would upload each by hand, and nothing would show that they are
+  the tested ones. Images that the website's CI builds from the newest packages: nobody would have tested them.
+- **Limits:** the ISOs have no signature, only the SHA-256 in the website's repository. GitHub gives a website 100 GB of
+  traffic a month, about 1,400 downloads. An installer works for 31 days (D-284), so the pin needs a new commit each month.
+

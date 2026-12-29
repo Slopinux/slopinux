@@ -67,6 +67,35 @@ class Layout(unittest.TestCase):
             self.assertFalse((tree / "disk.img").exists())
             self.assertFalse([*tree.rglob("slopsetup*"), *tree.rglob("slopinstall*")])
 
+    def test_kernel_notices(self):
+        """The boot partition says what the kernel's licence is and where its source is (D-289)."""
+        with tempfile.TemporaryDirectory(dir=stage10.ROOT / "build") as tmp:
+            work = Path(tmp)
+            kernel = work / "kernel/vmlinuz"
+            kernel.parent.mkdir()
+            texts = {"vmlinuz": "kernel", "COPYING": "copying\n", "GPL-2.0": "gpl\n",
+                     "kernel.lock": f"{'a' * 64} https://source.invalid/linux-7.4.tar.xz\n",
+                     "pinned": f"{'b' * 64} https://site.invalid/kernel/releases/download/v7.4-1/k.tar.gz\n"
+                               f"{'c' * 64}  vmlinuz\n"}
+            for name, text in texts.items():
+                (kernel.parent / name).write_text(text)
+            (work / "loader").touch()
+            made = work / "made"
+            made.mkdir()
+            with patch.object(stage10, "run"), patch.object(image_report, "audit", return_value="-"):
+                report = stage10.Report(work)
+                stage10.esp(made, str(kernel), work / "loader", report)
+            place = made / "fat/licenses/linux"
+            self.assertEqual({path.name for path in place.iterdir()}, {"COPYING", "GPL-2.0", "SOURCE.txt"})
+            self.assertEqual((place / "GPL-2.0").read_text(), "gpl\n")
+            source = (place / "SOURCE.txt").read_text().splitlines()
+            for line in ("https://site.invalid/kernel/releases/tag/v7.4-1",
+                         "https://source.invalid/linux-7.4.tar.xz", "a" * 64):
+                self.assertIn(line, source)
+            # A kernel of the build host has none of these files. Its image is only for a test.
+            (kernel.parent / "pinned").unlink()
+            self.assertEqual(stage10.notices(kernel), {})
+
     def test_root_tree(self):
         build = stage10.ROOT / "build"
         build.mkdir(exist_ok=True)

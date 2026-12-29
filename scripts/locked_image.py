@@ -139,11 +139,17 @@ def copy(source, destination, what):
 
 
 def boot_files(options, stage):
-    kernel = copy(options.kernel, stage / "vmlinuz", "--kernel")
+    """The loader, and the kernel with the files that say what its licence and source are, if it has
+    them. stage10.py makes the texts beside it from these."""
+    place = stage / "kernel"
+    place.mkdir()
+    kernel = copy(options.kernel, place / "vmlinuz", "--kernel")
     version = output(sys.executable, ROOT / "scripts/kernel-version.py",
-                     stage / "vmlinuz").split()[0]
-    return {"kernel vmlinuz": f"{version} {kernel}",
-            "loader BOOTX64.EFI": f"- {copy(options.loader, stage / 'BOOTX64.EFI', '--loader')}"}
+                     place / "vmlinuz").split()[0]
+    found = {f"kernel {name}": f"- {copy(options.kernel.with_name(name), place / name, '--kernel')}"
+             for name in stage10.NOTICES if options.kernel.with_name(name).exists()}
+    return found | {"kernel vmlinuz": f"{version} {kernel}",
+                    "loader BOOTX64.EFI": f"- {copy(options.loader, stage / 'BOOTX64.EFI', '--loader')}"}
 
 
 def modules(options, stage):
@@ -367,7 +373,7 @@ def finish(options, stage):
             for make in makers:
                 work = stage / make.__name__
                 work.mkdir()
-                make(work, stage, stage / "vmlinuz", stage / "BOOTX64.EFI", profile)
+                make(work, stage, stage / "kernel/vmlinuz", stage / "BOOTX64.EFI", profile)
     except (OSError, ValueError, subprocess.CalledProcessError) as error:
         refuse(f"no image was built: {error}")
 

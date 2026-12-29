@@ -21,7 +21,7 @@ the medium are the packages of the lock too.
 
 | Place | From |
 |---|---|
-| partition 1, FAT | SlopBoot, its configuration and the kernel. In no package, so `spam upgrade` does not change them |
+| partition 1, FAT | SlopBoot, its configuration and the kernel, with its licence and the address of its source in `licenses/linux/` (D-289). In no package, so `spam upgrade` does not change them |
 | partition 2, ext4 | the template, and then the packages of `slopbase` in `/var/lib/spam` |
 | `/init`, `/bin/NAME` | links into the default SPAM profile. An upgrade or rollback changes the programs that are used; `/init` counts at the next boot |
 | `/bin/ls` and the like | links to `/bin/slopbox` |
