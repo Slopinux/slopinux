@@ -4,7 +4,7 @@ Their reports (D-251) must be what the images hold, and name the locked packages
 
 locked-image-test.py [OVMF]
 
-All packages of packages/base.toml are published to a repository made here with keys made
+All packages of packages/base.toml are published to a repository `core` made here with keys made
 here. Without OVMF (make locked-image-test) the test writes a lock of the Stage 6 image and
 builds the image from it, which must be byte for byte IMAGE. A newer package in the
 repository must change nothing until the lock is written again. Then every input that is
@@ -15,14 +15,15 @@ writes three locks and three images as one set: wherever that fails or is stoppe
 between two files, every old file must stay, and nothing else may be touched.
 
 With OVMF (make run-test-locked-media, in the CI job with the media tools) it uses the two
-targets for the owners, `make image-locks` and `make locked-images`, requires the images of
-`make iso live-iso` byte for byte, and boots the disk through firmware to the first question
-of its setup. Then the disk in the installer gets another version of a package than the disk
-beside it, and must have a report of its own.
+targets for the owners, `make image-locks` and `make locked-images`, requires the disk and Live
+of `make image live-iso` byte for byte, and boots the disk through firmware to the first question
+of its setup. medium-test.py boots the installer. Then the installer gets another version of a
+package than the disk image beside it, and must have a report of the disk that it installs.
 
-Environment: BUILD, IMAGE, and for the media MAKE, KERNEL and optionally QEMU_ACCEL and
-TIMEOUT. Everything is written below BUILD/test/locked-image*.
+Environment: BUILD, IMAGE, PROGRAMS (a directory with the released `spam`, `slopdisk` and `slopinstall`,
+D-286), and for the media MAKE, KERNEL and optionally QEMU_ACCEL and TIMEOUT. Everything is written below BUILD/test/locked-image*.
 """
+import contextlib
 import hashlib
 import os
 from pathlib import Path
@@ -41,9 +42,13 @@ from package_repository import Repository, move_passwd, run
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts"))
 import base_packages
+import tree_installer
 
 BUILD = Path(os.environ.get("BUILD", ROOT / "build")).resolve()
 BIN = BUILD / "bin"
+PROGRAMS = Path(os.environ["PROGRAMS"]).resolve()
+# This signs, locks and installs. The spam of this tree is only a program of the images here.
+SPAM = PROGRAMS / "spam"
 FIRMWARE = sys.argv[1] if len(sys.argv) > 1 else None
 scratch = BUILD / "test" / ("locked-image-media" if FIRMWARE else "locked-image")
 out = scratch / "out"
@@ -73,7 +78,7 @@ def check_rows(file, normal, **versions):
     """A report is that of the normal image, but with the package and version of each program."""
     rows, _ = image_contents.read(out / f"{file}.report")
     others, _ = image_contents.read(f"{normal}.report")
-    owners = {place: name for name, package in base_packages.PACKAGES.items()
+    owners = {place: name for name, package in base_packages.EVERY.items()
               for place in package["programs"]}
     check(any(row["AUDIT"] != "-" for row in rows.values()), f"no program in {file}")
     for path, row in rows.items():
@@ -89,31 +94,32 @@ def check_rows(file, normal, **versions):
 
 
 def publish(*names):
-    """A repository with these packages in version 1.0.0, without slopbase, which the spam of this
-    tree cannot sign (D-284)."""
-    repository = Repository(scratch, BIN / "spam", "test")
-    trees = [scratch / "trees" / name for name in names if base_packages.PACKAGES[name]["programs"]]
+    """A repository with these packages in version 1.0.0, and its metadata for the installer."""
+    repository = Repository(scratch, SPAM, "core")
+    trees = [scratch / "trees" / name for name in names]
     for tree in trees:
-        base_packages.write(tree, tree.name, BIN, "1.0.0")
+        here = tree.name in base_packages.PACKAGES
+        base_packages.write(tree, tree.name, BIN if here else PROGRAMS, "1.0.0")
         if tree.name == "test-crash-writer":
             # At another place, another program of the same name.
             (tree / "payload/libexec").mkdir()
             shutil.copy(BIN / "slophello", tree / "payload/libexec/test-crash-writer")
     repository.publish(*trees)
-    return repository
+    return repository, tree_installer.metadata(repository, scratch / "metadata.tar")
 
 
 class Locks:
     """The repository, and the program with the inputs of every image."""
 
     def __init__(self, kernel, loader, modules):
-        self.repository = publish(*base_packages.PACKAGES)
-        self.inputs = {"--kernel": kernel, "--loader": loader, "--modules": modules}
+        self.repository, metadata = publish(*base_packages.EVERY)
+        self.inputs = {"--kernel": kernel, "--loader": loader, "--modules": modules,
+                       "--metadata": metadata}
         self.program, self.out = ROOT / "scripts/locked_image.py", out
 
     def run(self, command, image, *more, fails=False, **inputs):
         arguments = [sys.executable, "-B", self.program, command, image,
-                     scratch / f"{image}.lock", self.repository.path, "--spam", BIN / "spam"]
+                     scratch / f"{image}.lock", self.repository.path, "--spam", SPAM]
         if image != "stage6":
             changed = {f"--{name}": path for name, path in inputs.items()}
             for option, value in (self.inputs | changed).items():
@@ -121,7 +127,7 @@ class Locks:
         return run([*arguments, *more], scratch, fails=fails)
 
     def write(self, image, **options):
-        return self.run("write", image, "--name", "test", "--root-sha256",
+        return self.run("write", image, "--name", "core", "--root-sha256",
                         self.repository.fingerprint, **options)
 
     def build(self, image, **options):
@@ -133,12 +139,12 @@ class Locks:
         arguments = [sys.executable, "-B", root / "scripts/locked_set.py", command]
         if command == "build":
             arguments += ["--locks", root / "packages"]
-        arguments += [place, *MEDIA, "--", self.repository.path, "--spam", BIN / "spam"]
+        arguments += [place, *MEDIA, "--", self.repository.path, "--spam", SPAM]
         changed = {f"--{name}": path for name, path in inputs.items()}
         for option, value in (self.inputs | changed).items():
             arguments += [option, value]
         if command == "write":
-            arguments += ["--name", "test", "--root-sha256", self.repository.fingerprint]
+            arguments += ["--name", "core", "--root-sha256", self.repository.fingerprint]
         return arguments
 
 
@@ -200,12 +206,17 @@ def old_set(command, place):
 
 
 def unchanged(build, place, start, expected):
-    """`start` runs a command that must fail and leave `place` alone and nothing in `build`."""
+    """`start` runs a command that must fail and leave `place` alone and nothing in `build`. What
+    run-test-medium has there for a moment, when it runs beside this, goes away by itself."""
     before, others = tree(place), set(build.glob("locked-*"))
     error = start()
     check(expected in error, f"the error does not say {expected!r}:\n{error}")
     check(tree(place) == before, f"something in {place} changed:\n{error}")
-    check(set(build.glob("locked-*")) == others, f"files were left in {build}:\n{error}")
+    end = time.monotonic() + 60
+    left = set(build.glob("locked-*")) - others
+    while (left := {path for path in left if path.exists()}) and time.monotonic() < end:
+        time.sleep(0.1)
+    check(not left, f"files were left: {sorted(map(str, left))}\n{error}")
 
 
 def two_at_once(locks, place, loader):
@@ -246,14 +257,26 @@ def two_at_once(locks, place, loader):
     fault("")
 
 
+@contextlib.contextmanager
+def empty_filesystems(checkout):
+    """For what does not depend on the content of the images: it saves most of the time."""
+    ext4, stage10 = checkout / "scripts/make-disk-image.sh", checkout / "scripts/stage10.py"
+    before = {file: file.read_text() for file in (ext4, stage10)}
+    size = "f.truncate(64 * MIB)"  # of the FAT, which the stand-ins leave empty
+    check(before[stage10].count(size) == 1, f"stage10.py has not one {size}")
+    ext4.write_text('#!/bin/sh\n: >"$3"\n')
+    stage10.write_text(before[stage10].replace(size, "f.truncate(512)"))
+    try:
+        yield
+    finally:
+        for file, content in before.items():
+            file.write_text(content)
+
+
 def host_sets(locks, checkout):
     """In a copy of the checkout, so that packages/ and build/ are those of the test."""
     build = checkout / "build"
     marker = scratch / "hangs"
-    # What is in the images does not matter here, so their filesystems stay empty to save time.
-    filesystem = checkout / "scripts/make-disk-image.sh"
-    original = filesystem.read_text()
-    filesystem.write_text('#!/bin/sh\n: >"$3"\n')
 
     def failed(command, place, expected, value=""):
         fault(value)
@@ -385,18 +408,15 @@ def host_sets(locks, checkout):
     loader.write_bytes(b"a second loader")
     two_at_once(locks, checkout / "packages", loader)
     check(not list(build.glob("locked-*")), f"two runs left files in {build}")
-    filesystem.write_text(original)
 
 
 # ---------------------------------------------------------------------------
 # The host suite
 
-def one_image(locks):
+def one_image(locks, *images):
     """locked_image.py alone replaces an image and its reports as one set too."""
     build = locks.out.parent
-    for image, names in (("stage6", ["stage6-root.img", "stage6-root.img.report"]),
-                         ("installer", ["slopinux.iso", "slopinux.iso.report",
-                                        "slopinux.iso.disk.report"])):
+    for image, *names in images:
         place = build / f"one-{image}"
         place.mkdir()
 
@@ -585,7 +605,7 @@ def host():
                   f"package slopsh 1.0.0 {slopsh} -"):
         edited(line["slopsh"], f"{wrong}\n", f"line {number} is not KIND NAME VERSION SHA256: "
                f"{wrong!r}")
-    edited(line["test"], f"repository  - {locks.repository.fingerprint}\n",
+    edited(line["core"], f"repository  - {locks.repository.fingerprint}\n",
            "is not a lock of the image stage6 as this program writes it: line ")
     extra = f"package slopnet 1.0.0 {slopsh}\n"
     edited(line["slopsh"], line["slopsh"] + extra, "is not a lock of the image stage6")  # order
@@ -595,15 +615,15 @@ def host():
     edited(line["mke2fs.conf"], f"tool mke2fs.conf - {slopsh}\n",
            f"tool mke2fs.conf: locked - {slopsh}")
     edited(line[CONFIG], "", f"file {CONFIG}: locked nothing, found - ")
-    edited(line["test"], line["test"] * 2, "is not a lock of the image stage6")
-    edited(line["test"], "", "must name one repository")
-    edited(line["test"], f"repository test - {slopsh}\n", "repository test was not added")
+    edited(line["core"], line["core"] * 2, "is not a lock of the image stage6")
+    edited(line["core"], "", "must name one repository")
+    edited(line["core"], f"repository core - {slopsh}\n", "repository core was not added")
 
     # Changes in the repository.
     archive = locks.repository.path / "packages" / f"{slopsh}.slpkg"
     content = archive.read_bytes()
     archive.write_bytes(content[:-1] + bytes([content[-1] ^ 1]))
-    refused("stage6", "slopsh@1.0.0 from repository test is refused")
+    refused("stage6", "slopsh@1.0.0 from repository core is refused")
     archive.unlink()
     refused("stage6", "slopsh@1.0.0")
     archive.write_bytes(content)
@@ -611,7 +631,8 @@ def host():
     # Changes of the other inputs.
     for name in ("disk", "installer", "live"):
         locks.write(name)
-    for name, more in (("disk", []), ("installer", ["xorriso"]),
+    for name, more in (("disk", []),
+                       ("installer", ["xorriso", "slopbase", "slopdisk", "slopinstall", "medium.tar"]),
                        ("live", ["xorriso", "psmouse.ko", "load-order"])):
         words = {text.split()[1] for text in (scratch / f"{name}.lock").read_text().splitlines()}
         check({"vmlinuz", "BOOTX64.EFI", "mcopy", "slopnet", *more} <= words,
@@ -625,6 +646,7 @@ def host():
     refused("disk", "kernel vmlinuz: locked 6.1.0-test ", kernel=other / "same-version")
     refused("installer", "kernel vmlinuz: locked 6.1.0-test ", kernel=other / "vmlinuz")
     refused("installer", "loader BOOTX64.EFI: locked - ", loader=other / "loader")
+    refused("installer", "--metadata: No such file", metadata=other / "missing")
     refused("live", "--loader: No such file", loader=other / "missing")
     (other / "modules/psmouse.ko").write_bytes(b"another module")
     refused("live", "module psmouse.ko: locked - ", modules=other / "modules")
@@ -657,6 +679,8 @@ def host():
     check(digest(locks.out / image.name) == normal, "a copy of the checkout gives another image")
     (tools / "xorriso").write_text(xorriso)
     for names, path in ((("live",), "gfx/bin/load-gpu-modules"), (("live",), "live/motd"),
+                        (("installer",), "medium/install.conf"),
+                        (("installer",), "installed/passwd.conf"),
                         (("stage6",), "stage6-overlay/etc/shadow"),
                         (("stage6", "disk", "installer", "live"), "sloplog.conf")):
         file = checkout / "config/slop" / path
@@ -717,8 +741,15 @@ def host():
         refused(name, f"file scripts/{path}: locked - ")
         file.write_text(content)
     during_the_build(locks, checkout, tools, refused)
-    one_image(locks)
-    host_sets(locks, checkout)
+    one_image(locks, ("stage6", "stage6-root.img", "stage6-root.img.report"))
+    file = scratch / "installer.lock"
+    content = file.read_text()
+    with empty_filesystems(checkout):
+        locks.write("installer")
+        one_image(locks, ("installer", "slopinux.iso", "slopinux.iso.report",
+                          "slopinux.iso.disk.report"))
+        host_sets(locks, checkout)
+    file.write_text(content)
 
     # The newest packages are valid, but another one than packages/base.toml says has passwd. That
     # gives no lock, and no image from a lock that names them. The media get as far with the
@@ -783,14 +814,15 @@ def boot(image):
 
 def media():
     # The Stage 6 image alone has the test programs, and this job does not build them.
-    repository = publish(*(name for name, package in base_packages.PACKAGES.items()
-                           if not package.get("test-only")))
+    repository, metadata = publish(*(name for name, package in base_packages.EVERY.items()
+                                     if not package.get("test-only")))
     for name in ("MAKEFLAGS", "MFLAGS", "MAKELEVEL"):
         os.environ.pop(name, None)
     make = [os.environ["MAKE"], f"BUILD={BUILD}", f"KERNEL={os.environ['KERNEL']}",
-            f"LOCKS={scratch}", f"LOCKED_OUT={out}", f"SPAM_REPO={repository.path}"]
-    run([*make, "image-locks", "SPAM_REPO_NAME=test",
-         f"SPAM_ROOT_SHA256={repository.fingerprint}"], scratch)
+            f"LOCKS={scratch}", f"LOCKED_OUT={out}", f"SPAM_REPO={repository.path}",
+            f"SPAM_METADATA={metadata}", f"MEDIUM_PROGRAMS={PROGRAMS}"]
+    locks = ["image-locks", "SPAM_REPO_NAME=core", f"SPAM_ROOT_SHA256={repository.fingerprint}"]
+    run([*make, *locks], scratch)
     run([*make, "locked-images"], scratch)
     # An xorriso without a version is refused after the disk was built, or its lock written. No
     # file may be of the new set then.
@@ -805,15 +837,13 @@ def media():
     before = state()
     path = os.environ["PATH"]
     os.environ["PATH"] = f"{scratch / 'tools'}:{path}"
-    for command in (["locked-images"], ["image-locks", "SPAM_REPO_NAME=test",
-                                        f"SPAM_ROOT_SHA256={repository.fingerprint}"]):
+    for command in (["locked-images"], locks):
         error = run([*make, *command], scratch, fails=True)
         check("xorriso does not say its version" in error, error)
         check(state() == before, f"a failed {command[0]} left files of a new set")
     os.environ["PATH"] = path
     # The targets pass every place on, and neither changes anything before it is checked nor
     # leaves a mixed set when the last move fails.
-    locks = ["image-locks", "SPAM_REPO_NAME=test", f"SPAM_ROOT_SHA256={repository.fingerprint}"]
     with tempfile.TemporaryDirectory() as outside:
         outside = Path(outside)
         for name in ("images", "images.new"):
@@ -834,31 +864,27 @@ def media():
                   lambda: run([*make, *command, f"{name}={place}"], scratch, fails=True),
                   "made by the test")
         fault("")
-    for file in ("slopinux.img", "slopinux.iso", "slopinux-live.iso"):
+    for file in ("slopinux.img", "slopinux-live.iso"):
         check(digest(out / file) == digest(BUILD / file),
               f"{file} built from its lock is not the normal one")
         check_report(file, BUILD / file)
-    check_rows("slopinux.iso.disk", BUILD / "slopinux.img")
-    for directory in (out, BUILD):  # with the same inputs both are one disk
-        rows, _ = image_contents.read(directory / "slopinux.iso.report")
-        check(rows["initrd/disk.img"]["CONTENT"] == digest(directory / "slopinux.img"),
-              f"the installer in {directory} has another disk")
-    wrong = image_contents.differences(BUILD / "slopinux.iso", BUILD / "slopinux.iso.report")
-    check(not wrong, "\n".join(["the report of the ordinary installer is wrong:", *wrong]))
+    wrong = image_contents.differences(out / "slopinux.iso", out / "slopinux.iso.report")
+    check(not wrong, "\n".join(["the reports of the installer are wrong:", *wrong]))
     boot(out / "slopinux.img")
-    two_disks(repository, make)
+    two_disks(repository, make, locks)
 
 
-def two_disks(repository, make):
+def two_disks(repository, make, locks):
     """The locks of the disk and the installer are both valid, but have two versions of one
     package. The report of the disk that people install must be there, and be right."""
     changed = scratch / "changed/slopnet"
     base_packages.write(changed, "slopnet", BIN, "2.0.0")
     shutil.copy(BIN / "slopsh", changed / "payload/bin/slopnet")
     repository.publish(changed)
+    metadata = tree_installer.metadata(repository, scratch / "second.tar")
+    make = [*make, f"SPAM_METADATA={metadata}"]
     old = (scratch / "disk.lock").read_text()
-    run([*make, "image-locks", "SPAM_REPO_NAME=test",
-         f"SPAM_ROOT_SHA256={repository.fingerprint}"], scratch)
+    run([*make, *locks], scratch)
     check("\npackage slopnet 1.0.0 " in old and "\npackage slopnet 2.0.0 "
           in (scratch / "installer.lock").read_text(), "the locks do not differ in slopnet")
     (scratch / "disk.lock").write_text(old)
@@ -870,16 +896,15 @@ def two_disks(repository, make):
     check_report("slopinux.img", BUILD / "slopinux.img")
     wrong = image_contents.differences(iso, f"{iso}.report")
     check(not wrong, "\n".join(["the reports of the installer are wrong:", *wrong]))
-    rows = {name: image_contents.read(out / f"{name}.report")[0]
-            for name in ("slopinux.img", "slopinux.iso.disk")}
     path = "root/bin/slopnet"
-    for name, version, program in (("slopinux.img", "1.0.0", "slopnet"),
-                                   ("slopinux.iso.disk", "2.0.0", "slopsh")):
-        row = rows[name].pop(path)
-        check((row["PACKAGE"], row["VERSION"], row["CONTENT"])
-              == ("slopnet", version, digest(BIN / program)), f"{path} in {name}: {row}")
-    check(rows["slopinux.img"] == rows["slopinux.iso.disk"],
-          "the two disks differ in more than slopnet")
+    for name, version in (("slopinux.img", "1.0.0"), ("slopinux.iso.disk", "2.0.0")):
+        row = image_contents.read(out / f"{name}.report")[0][path]
+        check((row["PACKAGE"], row["VERSION"]) == ("slopnet", version), f"{path} in {name}: {row}")
+    # The archive in the installer, which has the name of its SHA-256.
+    archive = re.search(r"^package slopnet 2\.0\.0 ([0-9a-f]{64})$", (scratch / "installer.lock").read_text(),
+                        re.M)[1]
+    check(f"initrd/media/core/packages/{archive}.slpkg" in image_contents.read(f"{iso}.report")[0],
+          "the installer does not have slopnet 2.0.0")
 
     # The command of docs/DECENTRALIZATION.md, with the right files and with wrong ones.
     command = [sys.executable, "-B", ROOT / "scripts/tests/image_contents.py", iso]
@@ -888,8 +913,8 @@ def two_disks(repository, make):
     other = (out / "slopinux.img.report").read_text()
     for text, message in ((None, f"{report.name} is missing"),
                           (other, f"{report.name}: the image's SHA-256"),
-                          (good.replace(f"\n{path}\tfile\t0755", f"\n{path}\tfile\t0700"),
-                           f"{report.name}: {path}: report ('file', '0700'")):
+                          (good.replace(f"\n{path}\tlink\t0777", f"\n{path}\tlink\t0700"),
+                           f"{report.name}: {path}: report ('link', '0700'")):
         check(text != good, "the report was not changed")
         report.unlink() if text is None else report.write_text(text)
         error = run(command, scratch, fails=True)

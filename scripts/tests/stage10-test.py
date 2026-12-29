@@ -1,62 +1,33 @@
-"""Boot firmware only: reject unsafe installs, install, provision, reboot."""
-import json
+"""The disk image slopinux.img through firmware: set up the accounts, reboot. The installer is tested by
+medium-test.py (D-284)."""
 import os
 from pathlib import Path
 import select
-import socket
+import shutil
 import subprocess
 import sys
 import tempfile
 import time
-
-import image_contents
-import iso_owner
 
 BUILD = Path(sys.argv[1]).resolve()
 BUILD.relative_to(Path(__file__).resolve().parents[2] / "build")
 LOGS = BUILD / "logs"
 ACCEL = subprocess.check_output(["scripts/qemu-accel.sh"], text=True).split()[0]
 TIMEOUT = float(os.getenv("TIMEOUT") or 180)
-SIZE = 321 * 1024 * 1024
 
 
-def qmp(stream, command):
-    stream.write(json.dumps({"execute": command}).encode() + b"\n")
-    stream.flush()
-    while True:
-        message = json.loads(stream.readline())
-        if "event" not in message:
-            if "error" in message:
-                raise RuntimeError(message)
-            return message["return"]
-
-
-def reads(stream):
-    for drive in qmp(stream, "query-blockstats"):
-        if drive.get("device") == "target":
-            return drive["stats"]["rd_bytes"]
-    raise RuntimeError("missing target disk statistics")
-
-
-def boot(disk, label, dialogue, cd=False, verify_reads=False):
+def boot(disk, label, dialogue):
     args = ["qemu-system-x86_64", "-accel", ACCEL, "-m", "1536", "-bios", sys.argv[2],
             "-display", "none", "-serial", "stdio", "-monitor", "none", "-nic", "none",
-            "-no-reboot", "-drive", f"file={disk},format=raw,if=virtio,id=target"]
-    if verify_reads:
-        monitor = os.path.relpath(disk.parent / "qmp.sock")
-        args += ["-no-shutdown", "-qmp", f"unix:{monitor},server=on,wait=off"]
-    if cd:
-        args += ["-cdrom", str(BUILD / "slopinux.iso"), "-boot", "order=d,strict=on"]
+            "-no-reboot", "-drive", f"file={disk},format=raw,if=virtio"]
     start = time.monotonic()
     pending = b""
     log = LOGS / f"stage10-{label.replace(' ', '-')}.log"
     with log.open("wb") as console, \
-         socket.socket(socket.AF_UNIX) as sock, sock.makefile("rwb") as stream, \
          subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                           stderr=subprocess.STDOUT) as proc:
         try:
-            title = b"Slopinux Installer" if cd else b"Slopinux"
-            for prompt, reply in [(b"SlopBoot  /  " + title, None),
+            for prompt, reply in [(b"SlopBoot  /  Slopinux", None),
                                   (b"Loading Linux...", None), *dialogue]:
                 while prompt not in pending:
                     left = TIMEOUT - (time.monotonic() - start)
@@ -68,27 +39,9 @@ def boot(disk, label, dialogue, cd=False, verify_reads=False):
                     console.write(chunk)
                     pending = (pending + chunk)[-65536:]
                 pending = pending.split(prompt, 1)[1]
-                if verify_reads and reply == b"INSTALL vda":
-                    sock.settimeout(max(0, TIMEOUT - (time.monotonic() - start)))
-                    sock.connect(monitor)
-                    if "QMP" not in json.loads(stream.readline()):
-                        raise RuntimeError("missing QMP greeting")
-                    qmp(stream, "qmp_capabilities")
-                    before = reads(stream)
                 if reply is not None:
                     proc.stdin.write(reply + b"\n")
                     proc.stdin.flush()
-            if verify_reads:
-                # -no-shutdown keeps the counters available after guest poweroff.
-                while True:
-                    sock.settimeout(max(0, TIMEOUT - (time.monotonic() - start)))
-                    if json.loads(stream.readline()).get("event") == "SHUTDOWN":
-                        break
-                volume = reads(stream) - before
-                print(f"virtio target read after confirmation: {volume} bytes")
-                if volume < SIZE:
-                    raise RuntimeError("less than one full virtio read-back")
-                qmp(stream, "quit")
             console.write(proc.communicate(
                 timeout=max(0, TIMEOUT - (time.monotonic() - start)))[0])
             if proc.returncode:
@@ -107,27 +60,7 @@ def boot(disk, label, dialogue, cd=False, verify_reads=False):
 
 
 def test(disk):
-    with disk.open("xb") as f:
-        f.truncate(SIZE - 512)
-    boot(disk, "wrong size", [(b"Need a 321 MiB", None)], True)
-    with disk.open("r+b") as f:
-        f.seek(SIZE - 1)
-        f.write(b"x")
-    boot(disk, "nonempty", [(b"Disk not blank", None)], True)
-    with disk.open("r+b") as f:
-        f.seek(SIZE - 1)
-        if f.read() != b"x":
-            raise RuntimeError("nonempty disk changed")
-        f.seek(SIZE - 1)
-        f.write(b"\0")
-    confirm = b"Type INSTALL vda to confirm: "
-    boot(disk, "cancel", [(confirm, b"no"), (b"Installation aborted", None)], True)
-    boot(disk, "install", [(confirm, b"INSTALL vda"), (b"Installation verified", None)],
-         cd=True, verify_reads=True)
-    # slopinux.img beside the ISO can be another disk, if their locks differ (D-251).
-    iso = image_contents.contents(BUILD / "slopinux.iso", "slopinux.iso")
-    if image_contents.digest(disk) != iso["initrd/disk.img"][2]:
-        raise RuntimeError("installed disk differs from image")
+    shutil.copyfile(BUILD / "slopinux.img", disk)
     login = b"login (ttyS0): "
     shell = b"slopsh$ "
     user, root = b"Local-test-123!", b"Admin-test-456!"
@@ -151,7 +84,6 @@ def test(disk):
 
 if __name__ == "__main__":
     LOGS.mkdir(exist_ok=True)
-    iso_owner.check(BUILD / "slopinux.iso")
     with tempfile.TemporaryDirectory(dir=BUILD) as directory:
         test(Path(directory) / "target.img")
-    print("Stage 10 installation PASS")
+    print("Stage 10 disk PASS")

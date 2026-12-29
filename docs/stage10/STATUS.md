@@ -30,26 +30,16 @@ Only verified facts, current state only: replace outdated text, do not add a log
 
 ### Stage 10 media
 
-Their two programs: [slopsetup](../slopsetup/STATUS.md) and
-[slopinstall](../slopinstall/STATUS.md).
+What the installer does: [README.md](README.md) (D-284). Its script and the program for the disk have their own
+repositories, [slopinstall](https://github.com/Slopinux/slopinstall) and
+[slopdisk](https://github.com/Slopinux/slopdisk). The program of the first boot is [slopsetup](../slopsetup/STATUS.md).
 
 - **State:** SYSTEM-TESTED
-- **Implemented:** UEFI disk, installer ISO and first-boot accounts (D-228); these and Live also from a lock file (D-250), each with a report of its contents, the installer also with one of the disk in it (D-251)
-- **Missing:** stable release; real lock files, which need the first release of our kernel (D-257)
+- **Implemented:** UEFI disk and first-boot accounts (D-228), the installer from packages with the template of the disk and the renewal of `/bin/passwd` at boot (D-284); these and Live also from a lock file (D-250), each with a report of its contents, the installer also with one of the disk that it installs (D-251)
+- **Missing:** stable release; real lock files, which need `slopinstall` 0.2.0 in `core` and the metadata of the server
 - **Builds:** `image`, `iso`; `image-locks`, `locked-images`
-- **Tests:** `locked-image-test`, `run-test-locked-media` PASS 2026-12-25 (KVM); `stage10-test` PASS 2026-12-25; `run-test-stage10` (seven boots) PASS 2026-12-25 (KVM) and 2026-12-23 (TCG)
-- **Known problems:** QEMU only, fixed empty virtio disk, private ttyS0 required; no Secure Boot or hardware validation
-
-### Installer from packages
-
-What it does: [README.md](README.md) (D-284).
-
-- **State:** SYSTEM-TESTED with the released programs
-- **Implemented:** the medium `slopinux-medium.iso` from a lock, the template of the disk, the renewal of `/bin/passwd` at boot
-- **Missing:** a make target for a real medium, whose packages must all be in `core` first (`slopinstall` 0.2.0 is not)
-- **Builds:** `locked_image.py write|build medium`
-- **Tests:** `run-test-medium` 132 checks PASS 2026-12-29 (KVM), with the released programs of `stage10/programs.lock`, and once with the released `slopuser` 0.1.1 and `slopbox` 0.1.2 too
-- **Known problems:** an empty virtio disk `vda` and a private ttyS0 only; no way to update the kernel; no boot entry for the packages before an upgrade
+- **Tests:** `run-test-medium` 132 checks, `run-test-stage10`, `run-test-locked-media` 124 checks and `locked-image-test` 462 checks PASS 2026-12-29 (KVM), with `slopdisk` 0.1.0, `slopinstall` 0.2.0 and `spam` 0.2.1
+- **Known problems:** the installer: an empty virtio disk `vda` and a private ttyS0 only, no way to update the kernel, no boot entry for the packages before an upgrade. `slopinux.img` still has copies of the programs in `/bin` and no packages. No Secure Boot or hardware validation
 
 ## Known issues
 
@@ -60,4 +50,4 @@ None recorded besides *Known problems* above.
 1. SlopBoot: review before release.
 2. Live: physical console compatibility.
 3. Media: release input and redistribution review.
-4. Installer from packages: it replaces `slopinux.iso` and D-228's installer.
+4. `slopinux.img` with the layout of an installed disk, from the same template and packages.

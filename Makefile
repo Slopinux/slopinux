@@ -33,7 +33,7 @@ ROOTFS  := $(BUILD)/rootfs
 
 COMPONENTS := sloplibc slopcrypto slopauth slopuser login-images slophello slopinit \
               slopinit-selftest slopctl sloplogd sloplog slopbox slopgfx slopnet slopsh sloptls spam slopcc-build \
-              test-crash-writer test-journal-record slopsetup slopinstall stage10 \
+              test-crash-writer test-journal-record slopsetup stage10 \
               rust-port
 # Every file the build rules are read from; the slopcc builds depend on it.
 BUILD_FILES := Makefile scripts/toolchain.mk $(COMPONENTS:%=%/vars.mk) $(COMPONENTS:%=%/rules.mk) \
@@ -121,7 +121,7 @@ SDK_TEST_PROGRAMS  := slopbox-ubsan slopbox-guard-test slopbox-ps-race-test \
     slopgfx-ubsan slopgfx-test-ubsan slopgfx-test \
     slopcrypto-test slopcrypto-test-ubsan slopcrypto-rust-test sloptls-test-ubsan \
     sloptls-trace-ubsan sloptls-trace spam-https-test-ubsan \
-    sandbox-probe test-journal-record-at-path slopsetup-steps slopinstall-steps \
+    sandbox-probe test-journal-record-at-path slopsetup-steps \
     sloplogd-ubsan journal-test ratelimit-test ratelimit-test-ubsan journal-fuzz journal-fuzz-ubsan \
     journal-fuzz-debug \
     slopinit-ubsan slopinit-test logfwd-test slopinit-control-test \
@@ -313,7 +313,7 @@ BASE_PACKAGES := $(BUILD)/packages
 BASE_PACKAGES_AUDITS := $(SLOPINIT_AUDIT) $(SLOPCTL_AUDIT) $(SLOPLOGD_AUDIT) $(SLOPLOG_AUDIT) \
     $(SLOPBOX_AUDIT) $(SLOPSH_AUDIT) $(GETTY_AUDIT) $(LOGIN_AUDIT) $(LOGIN_VERIFY_AUDIT) \
     $(PASSWD_AUDIT) $(SLOPUSER_AUDIT) $(SLOPNET_AUDIT) \
-    $(BUILD)/.audit-spam $(SLOPGFX_AUDIT) $(SLOPSETUP_AUDIT) $(SLOPINSTALL_AUDIT)
+    $(BUILD)/.audit-spam $(SLOPGFX_AUDIT) $(SLOPSETUP_AUDIT)
 
 packages: $(BASE_PACKAGES_AUDITS)
 	@$(PYTHON) scripts/base_packages.py $(BIN) $(BASE_PACKAGES)
@@ -326,8 +326,8 @@ stage6-packages-test: stage6-root-image $(BASE_PACKAGES_AUDITS) $(SLOPHELLO_AUDI
 
 # The same image from the packages and tools that a lock file names, and what must stop that
 # build (D-250).
-locked-image-test: stage6-root-image $(BASE_PACKAGES_AUDITS) $(SLOPHELLO_AUDIT)
-	@BUILD="$(BUILD)" IMAGE="$(STAGE6_ROOT_IMAGE)" \
+locked-image-test: stage6-root-image $(BASE_PACKAGES_AUDITS) $(SLOPHELLO_AUDIT) $(MEDIUM_NEEDS)
+	@BUILD="$(BUILD)" IMAGE="$(STAGE6_ROOT_IMAGE)" PROGRAMS="$(MEDIUM_PROGRAMS)" \
 	    $(PYTHON) scripts/tests/locked-image-test.py
 
 # The report of the Stage 6 image is what the image holds, and notices changes (D-251).
@@ -488,7 +488,7 @@ SDK_TEST_COMPONENTS := $(LIBDIR)/start.o $(SLOPLIBC_LIB) $(SLOPLIBC_UBSAN_LIB) $
     $(SLOPCRYPTO_RLIB) $(SLOPTLS_RLIB) $(BUILD)/.audit-spam \
     $(SLOPINIT_AUDIT) $(SLOPCTL_AUDIT) $(SLOPLOGD_AUDIT) $(SLOPLOG_AUDIT) \
     $(TEST_JOURNAL_RECORD_AUDIT) $(TEST_CRASH_WRITER_AUDIT) \
-    $(SLOPSETUP_AUDIT) $(SLOPINSTALL_AUDIT) \
+    $(SLOPSETUP_AUDIT) \
     $(GETTY_AUDIT) $(LOGIN_AUDIT) $(LOGIN_VERIFY_AUDIT) $(PASSWD_AUDIT) $(SLOPUSER_AUDIT)
 
 # One component at a time built from its own directory and the SDK: the same bytes.

@@ -46,7 +46,7 @@ never end up in a runtime image, and the ELF audit enforces that.
 
 ## Running tests
 
-Tests of one component are described in its own file (D-234): [sloplibc](sloplibc/TESTING.md), [slopinit](slopinit/TESTING.md), [slopctl](slopctl/TESTING.md), [sloplogd](sloplogd/TESTING.md), [sloplog](sloplog/TESTING.md), [slopbox](slopbox/TESTING.md), [slopsh](slopsh/TESTING.md), [slopuser and slopauth](slopuser/TESTING.md), [slopcrypto](slopcrypto/TESTING.md), [sloptls](sloptls/TESTING.md), [slopnet](slopnet/TESTING.md), [spam](spam/TESTING.md), [slopgfx](slopgfx/TESTING.md), [the components as compiled by slopcc](slopcc-build/TESTING.md), [rust-port](rust-port/TESTING.md), [stage10](stage10/TESTING.md), [slopsetup](slopsetup/TESTING.md), [slopinstall](slopinstall/TESTING.md), [test-journal-record](test-journal-record/TESTING.md), [test-crash-writer](test-crash-writer/TESTING.md).
+Tests of one component are described in its own file (D-234): [sloplibc](sloplibc/TESTING.md), [slopinit](slopinit/TESTING.md), [slopctl](slopctl/TESTING.md), [sloplogd](sloplogd/TESTING.md), [sloplog](sloplog/TESTING.md), [slopbox](slopbox/TESTING.md), [slopsh](slopsh/TESTING.md), [slopuser and slopauth](slopuser/TESTING.md), [slopcrypto](slopcrypto/TESTING.md), [sloptls](sloptls/TESTING.md), [slopnet](slopnet/TESTING.md), [spam](spam/TESTING.md), [slopgfx](slopgfx/TESTING.md), [the components as compiled by slopcc](slopcc-build/TESTING.md), [rust-port](rust-port/TESTING.md), [stage10](stage10/TESTING.md), [slopsetup](slopsetup/TESTING.md), [test-journal-record](test-journal-record/TESTING.md), [test-crash-writer](test-crash-writer/TESTING.md).
 This section keeps the tests of shared tools and of whole images. Describe a new test in
 the file of the component it tests.
 
@@ -410,7 +410,7 @@ the file of the component it tests.
   `SHA256SUMS`, and pass the ELF audit.
 - `make sdk-test` (part of `check`) — builds `sloplibc`, `slopcrypto`, `slophello`, `slopbox`,
   `slopsh`, `slopgfx`, `sloptls`, `spam`,
-  `slopsetup`, `slopinstall`, `test-journal-record` and `test-crash-writer` one at a
+  `slopsetup`, `test-journal-record` and `test-crash-writer` one at a
   time in `build/test/sdk/`, from a copy of the component's directory and the unpacked archive of
   `make sdk-archive` (D-238, D-240).
   Every program must pass the audit there and equal the ordinary build's byte for byte;
@@ -953,7 +953,7 @@ A manual TCG run keeps
 |---|---|---|---|
 | `make check` | `make -j all`, then `make check` | ordinary user `slop` (with the supplementary group `slopextra`, D-083) | `check-reports` |
 | `make run-tests` | `make -j all`, then `make run-tests` with `QEMU_ACCEL=kvm` | ordinary user `slop` (with `slopextra`) | `run-tests-reports` |
-| `make run-tests-media` | `make -j iso live-iso`, then `make run-tests-media` with `QEMU_ACCEL=kvm`: `run-test-stage10`, `run-test-live`, `run-test-locked-media` and `run-test-medium` side by side ([stage10](stage10/TESTING.md)). Only this job installs the media tools and checks out SlopBoot (D-244) | ordinary user `slop` (with `slopextra`) | `run-tests-media-reports` |
+| `make run-tests-media` | `make -j image live-iso`, then `make run-tests-media` with `QEMU_ACCEL=kvm`: `run-test-stage10`, `run-test-live`, `run-test-locked-media` and `run-test-medium` side by side ([stage10](stage10/TESTING.md)). Only this job installs the media tools and checks out SlopBoot (D-244) | ordinary user `slop` (with `slopextra`) | `run-tests-media-reports` |
 | `make slopcc-components-test` | `make -j all`, then `make slopcc-components-test`: the slopcc build, then every component's host suite on it and slopsh's on the `-O1` build (D-151 choice 28), each with a `suite-time:` line (D-149 choice 1); six suites have longer time limits than on GCC's build (D-149 question C) | ordinary user `slop` (with `slopextra`) | `slopcc-components-test-reports` (with `reports/` and `logs/` of `build/slop-run`, `slop-ubsan`, `slop-O1-run` and `slop-O1-ubsan`) |
 | `make check (root)` | the same | root, Docker's default capabilities | `check-root-reports` |
 

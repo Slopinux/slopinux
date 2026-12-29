@@ -58,12 +58,17 @@ def ext4(image, work):
     details = re.split(r"^debugfs: stat .*$", debugfs(
         image, [f'stat "/{path}"' for path in others], work), flags=re.M)[1:]
     content = {path: digest(work / str(n)) for n, path in enumerate(files)}
+    long = []  # links of 60 bytes and more, whose target is in a block like the data of a file
     for path, text in zip(others, details, strict=True):
         if match := re.search(r'^Fast link dest: "(.*)"$', text, re.M):
             content[path] = match[1]
+        elif found[path][0] == "link":
+            long.append(path)
         else:
             numbers = re.search(r"^Device major/minor number: (\d+):(\d+)", text, re.M)
             content[path] = ":".join(str(int(number)) for number in numbers.groups())
+    debugfs(image, [f'dump "/{path}" "{work}/link-{n}"' for n, path in enumerate(long)], work)
+    content |= {path: (work / f"link-{n}").read_text() for n, path in enumerate(long)}
     return {path: (*entry, content.get(path, "-")) for path, entry in found.items()}
 
 
@@ -94,7 +99,7 @@ def directory(top, modes=True):
 
 def contents(image, name, disk=None):
     """{path in the report: (type, mode, content)} of the image, which is called `name`. The
-    disk in an installer is written to the file `disk`."""
+    template of the disk in the installer is written to the file `disk`."""
     with tempfile.TemporaryDirectory(dir=image.parent) as directory_name:
         work = Path(directory_name)
         parts = {}
@@ -120,9 +125,9 @@ def contents(image, name, disk=None):
             with gzip.open(work / "esp/initrd.gz") as packed:
                 (work / "initrd").write_bytes(packed.read())
             parts["initrd"] = cpio(work / "initrd")
-            if disk and "disk.img" in parts["initrd"]:
+            if disk and "media/disk.img" in parts["initrd"]:
                 disk.write_bytes(next(entry[-1] for entry in mkcpio.iter_archive(
-                    str(work / "initrd")) if entry[0] == "disk.img"))
+                    str(work / "initrd")) if entry[0] == "media/disk.img"))
     return {part if path == "." else f"{part}/{path}": entry
             for part, entries in parts.items() for path, entry in entries.items()}
 
@@ -159,11 +164,11 @@ def differences(image, report, name=None):
 
 
 def disk_differences(disk, rows, report):
-    """The same for the disk in an installer, whose own report has these rows. They must name
-    the disk's report, which must be there and be right for exactly this disk."""
-    row = rows.get("initrd/disk.img")
+    """The same for the template of the disk in the installer, whose own report has these rows.
+    They must name the template's report, which must be there and be right for exactly this one."""
+    row = rows.get("initrd/media/disk.img")
     if not row or not row["SOURCE"].endswith(f" {report.name}"):
-        return [f"initrd/disk.img: the report does not name {report.name}"]
+        return [f"initrd/media/disk.img: the report does not name {report.name}"]
     if not report.is_file():
         return [f"{report.name} is missing"]
     return [f"{report.name}: {line}" for line in differences(disk, report, "slopinux.img")]

@@ -218,7 +218,7 @@ xHCI and USB HID for USB keyboards). Legacy BIOS is unsupported.
 
 Use a private serial console. The first person at the keyboard sets both
 passwords. This experimental build targets x86-64 QEMU with OVMF, Secure
-Boot off and one 512-byte-sector virtio disk. **Never pass a host device.**
+Boot off and one empty 512-byte-sector virtio disk of at least 512 MiB. **Never pass a host device.**
 Another kernel must have EFI stub, DOS partitions, virtio PCI/block, ext4,
 serial console, devtmpfs automount and gzip initramfs support built in.
 See [dependencies](docs/DEPENDENCIES.md) for the extra media tools.
@@ -227,25 +227,28 @@ See [dependencies](docs/DEPENDENCIES.md) for the extra media tools.
 make iso
 # Use a fresh directory; keep the installed disk separate from generated images.
 vm=$(mktemp -d build/vm.XXXXXXXX) || exit 1
-truncate -s 321M "$vm/disk.img"
+truncate -s 2G "$vm/disk.img"
 boot() {
     qemu-system-x86_64 -m 1536 -bios /usr/share/edk2/x64/OVMF.4m.fd \
         -display none -serial stdio -monitor none -nic none \
         -drive "file=$vm/disk.img,format=raw,if=virtio" "$@"
 }
 boot -cdrom build/slopinux.iso -boot order=d,strict=on
-# After verification and poweroff:
+# After "Slopinux is installed and verified" and poweroff:
 boot
 ```
 
+The installer is made from the programs of this tree, as packages signed with keys that are thrown
+away. It installs for 30 days, and a system from it gets no updates from the official repository
+([more](docs/stage10/README.md)).
 Type `INSTALL vda` at the installer prompt. Any other answer cancels.
 On the first disk boot choose a lowercase username, then set the user and
 root passwords. If password confirmation fails, boot again to resume.
 Log in and use `slopctl poweroff` as root to shut down. Back up the VM
-before `make clean`, which removes `build/`. `make image` builds just the pristine disk;
-`make iso` regenerates both outputs. To skip the installer, copy
-`build/slopinux.img` to the fresh VM directory as `disk.img` and run `boot`.
-`make run-test-stage10` automates installation and persistence testing.
+before `make clean`, which removes `build/`. To skip the installer, run `make image`, copy
+`build/slopinux.img` to the fresh VM directory as `disk.img` and run `boot`. That disk has the
+programs without packages. `make run-test-medium` automates the installation,
+`make run-test-stage10` the first boots of the disk image.
 
 ## Components
 

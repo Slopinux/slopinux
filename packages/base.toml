@@ -63,11 +63,6 @@ version = "0.1.0"
 description = "First boot setup of an installed system"
 programs = ["libexec/slopsetup"]
 
-[slopinstall]
-version = "0.1.0"
-description = "Installer that writes Slopinux to a blank disk"
-programs = ["libexec/slopinstall"]
-
 # What an installed disk has (D-284): `spam bootstrap DIR slopbase` installs all of it. `make check`
 # compares the list with the programs of the disk image. A change of it needs a new version.
 [slopbase]
@@ -92,3 +87,7 @@ test-only = true
 [slopdisk]
 repository = "Slopinux/slopdisk"
 programs = ["bin/slopdisk"]
+
+[slopinstall]
+repository = "Slopinux/slopinstall"
+programs = ["libexec/slopinstall"]

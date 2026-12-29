@@ -64,7 +64,6 @@ COMPONENTS = {
                               ["bin/test-journal-record"]),
     "test-crash-writer": (["test-crash-writer"], ["bin/test-crash-writer"]),
     "slopsetup": (["slopsetup"], ["bin/slopsetup"]),
-    "slopinstall": (["slopinstall"], ["bin/slopinstall"]),
     "slopuser": (["slopauth", "slopuser", "sloplogd/include", "scripts/check-no-test-hooks.sh"],
                  ["bin/getty", "bin/login", "bin/login-verify", "bin/passwd", "bin/slopuser"]),
 }
@@ -90,7 +89,6 @@ TESTS = {
                                       "journal-fuzz-ubsan", "journal-fuzz-debug"]),
     "test-journal-record": (["tests/test-journal-record"], ["test-journal-record-at-path"]),
     "slopsetup": (["tests/slopsetup"], ["slopsetup-steps"]),
-    "slopinstall": (["tests/slopinstall"], ["slopinstall-steps"]),
     "slopuser": (["tests/slopuser"], ["slopuser-ubsan", "login-ubsan", "login-verify-ubsan",
                                       "passwd-ubsan", "slopuser-test", "slopuser-test-ubsan",
                                       "passwd-test", "passwd-test-ubsan", "slopuser-auth-test"]),
