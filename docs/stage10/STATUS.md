@@ -38,7 +38,7 @@ repositories, [slopinstall](https://github.com/Slopinux/slopinstall) and
 - **Implemented:** UEFI disk and first-boot accounts (D-228), the installer from packages with the template of the disk and the renewal of `/bin/passwd` at boot (D-284); these and Live also from a lock file (D-250), each with a report of its contents, the installer also with one of the disk that it installs (D-251)
 - **Missing:** stable release; real lock files, which need `slopinstall` 0.2.0 in `core` and the metadata of the server
 - **Builds:** `image`, `iso`; `image-locks`, `locked-images`
-- **Tests:** `run-test-medium` 138 checks, `run-test-stage10`, `run-test-locked-media` 124 checks and `locked-image-test` 462 checks PASS 2026-12-29 (KVM), with `slopdisk` 0.1.0, `slopinstall` 0.2.0 and the fixed `spam` of [Slopinux/spam#8](https://github.com/Slopinux/spam/pull/8)
+- **Tests:** `run-test-medium` 132 checks, `run-test-stage10`, `run-test-locked-media` 124 checks and `locked-image-test` 462 checks PASS 2026-12-29 (KVM), with `slopdisk` 0.1.0, `slopinstall` 0.2.0 and `spam` 0.2.1
 - **Known problems:** the installer: an empty virtio disk `vda` and a private ttyS0 only, no way to update the kernel, no boot entry for the packages before an upgrade. `slopinux.img` still has copies of the programs in `/bin` and no packages. No Secure Boot or hardware validation
 
 ## Known issues

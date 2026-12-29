@@ -47,7 +47,7 @@ STATUS.md for a result from before 2026-12-22 mean [STATUS-ARCHIVE.md](../STATUS
   the disk as it was. On a blank 512 MiB disk it installs, sets up the accounts, lets a user change the
   password, upgrades every package, rolls back, and boots after each step. `/bin/passwd` must follow both
   ways. After the confirmation, QMP counts what is read from the disk: at least the size of all programs must come
-  back from it when the packages are verified. It makes 138 checks in three minutes with KVM; `TIMEOUT` is 180 s per boot. The consoles are in
+  back from it when the packages are verified. It makes 132 checks in three minutes with KVM; `TIMEOUT` is 180 s per boot. The consoles are in
   `build/logs/medium-*.log`.
 - `run-test-live` and `run-test-medium` first check that the files in their ISO belong to user and group 0, so
   that the ISO does not depend on who builds it (#491).
