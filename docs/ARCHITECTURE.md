@@ -452,7 +452,7 @@ The Rust TLS library is `sloptls/` (crate `sloptls`, `build/lib/libsloptls.rlib`
 D-115): X.509 parsing, chain validation and host names, later the TLS 1.3 client. It
 links like `spam` (rlib plus `libslopcrypto.a`) and keeps all its `unsafe` code in
 `sloptls/src/verify.rs` and `sloptls/src/crypto.rs`.
-Its API, limits and RFC 5280 step table are in [docs/sloptls/README.md](sloptls/README.md).
+Its API, limits and RFC 5280 step table are in [docs/sloptls/README.md](https://github.com/Slopinux/sloptls/blob/main/docs/sloptls/README.md).
 
 ### Rust host workstream: initial x86_64 contract
 
