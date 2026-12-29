@@ -212,9 +212,10 @@ pass their QEMU suites, and a missing package stops the build.
 The twelve base packages 0.1.0 are in `core` since 2026-12-26, signed by ZBager (D-275), and
 `sdk-2` is released, so step 2 is done for them. Images built from them passed the suites of step 6
 as a trial with Arch's kernel. On 2026-12-28 `core` also got `slopsetup` and `slopinstall` 0.1.0 and the
-nine packages 0.1.1 from the components' own repositories, and the same suites passed again. Step 1 is
-done too: the kernel is Linux 7.4 (D-283). There is no lock in this repository yet, because the check of
-step 4 still refuses `slopuser` 0.1.0, `slopcc` 0.1.2, `slopcc-bootstrap` 0.1.0 and `slopfetch` 0.1.3. Until then
+nine packages 0.1.1 from the components' own repositories, and on 2026-12-29 five more, among them
+`slopuser` 0.1.1; the same suites passed both times. Step 1 is done too: the kernel is Linux 7.4 (D-283).
+There is no lock in this repository yet, because the check of step 4 still refuses `slopcc` 0.1.2,
+`slopcc-bootstrap` 0.1.0 and `slopfetch` 0.1.3, which were made with SDK 2 and are in no image. Until then
 every image is a development image, built from this tree. Only an owner signs, publishes and merges:
 
 1. **Owner:** publish a release of [Slopinux/kernel](https://github.com/Slopinux/kernel) (D-257).
