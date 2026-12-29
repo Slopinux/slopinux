@@ -90,8 +90,8 @@ def made(what, expected):
 def refused(what, reason):
     before = state()
     result = run()
-    message = result.stderr.splitlines()[-1] if result.stderr else ""  # git may say something before it
-    check(result.returncode == 1 and message.startswith("source-tree: ") and reason in message,
+    messages = [line for line in result.stderr.splitlines() if line.startswith("source-tree: ")]
+    check(result.returncode == 1 and len(messages) == 1 and reason in messages[0],
           f"{what}: status {result.returncode}: {result.stderr}")
     check(state() == before, f"{what} changed files")
 
@@ -107,6 +107,8 @@ def small_repository():
     (WORK / "bin").mkdir(parents=True)
     (WORK / "bin/git").write_text(f"""#!/bin/sh
 case " $* " in *" fetch "*) echo fetched >>"{WORK}/calls" ;; esac
+# git's other half may still write when the program has ended.
+case " $* " in *" fetch "*" {'0' * 40} "*) (sleep 1; echo "fatal: a late line" >&2) >/dev/null & ;; esac
 export GIT_TRACE="{WORK}/trace"
 exec "{real}" -c "url.file://{WORK}/.insteadOf=https://release.invalid/" "$@"
 """)
