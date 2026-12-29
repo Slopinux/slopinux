@@ -32,7 +32,7 @@ Only verified facts, current state only: replace outdated text, do not add a log
 
 What the installer does: [README.md](README.md) (D-284). Its script and the program for the disk have their own
 repositories, [slopinstall](https://github.com/Slopinux/slopinstall) and
-[slopdisk](https://github.com/Slopinux/slopdisk). The program of the first boot is [slopsetup](../slopsetup/STATUS.md).
+[slopdisk](https://github.com/Slopinux/slopdisk). The program of the first boot is [slopsetup](https://github.com/Slopinux/slopsetup/blob/main/docs/slopsetup/STATUS.md).
 
 - **State:** SYSTEM-TESTED
 - **Implemented:** UEFI disk and first-boot accounts (D-228), the installer from packages with the template of the disk and the renewal of `/bin/passwd` at boot (D-284); these and Live also from a lock file (D-250), each with a report of its contents, the installer also with one of the disk that it installs (D-251)

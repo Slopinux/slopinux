@@ -1,7 +1,7 @@
 # stage10 tests
 
 The programs of the first boot and of the installer have tests of their own:
-[slopsetup](../slopsetup/TESTING.md), and
+[slopsetup](https://github.com/Slopinux/slopsetup/blob/main/docs/slopsetup/TESTING.md), and
 [slopinstall](https://github.com/Slopinux/slopinstall) and
 [slopdisk](https://github.com/Slopinux/slopdisk) in their own repositories.
 

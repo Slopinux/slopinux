@@ -197,7 +197,7 @@ Acceptance criteria for this stage:
 ## Stage 5 — slopsh  *(complete 2026-12-04, evidence in STATUS.md)*
 
 The native shell grows in reviewable phases; each phase includes tests and an
-implementation report before the next phase. See [the language and phase report](slopsh/README.md).
+implementation report before the next phase. See [the language and phase report](https://github.com/Slopinux/slopsh/blob/main/docs/slopsh/README.md).
 On 2026-12-03 the owner set the scope of this stage to Phases 1, 2 and 5 below: a
 complete Unix shell with interactive editing. Phases 3, 4 and 6 (typed scripting and
 structured pipelines) move to [Stage 11](#stage-11--structured-slopsh) (D-026; Stage 10
@@ -771,7 +771,7 @@ physical keys from text input. Keep the pointer responsive if an app hangs.
 #### Automation by intent
 
 slopsh commands in the graphics image, inside an authorised script session
-with one selected Counter (D-181; [launch examples](slopgfx/README.md#script-a-counter)):
+with one selected Counter (D-181; [launch examples](https://github.com/Slopinux/slopgfx/blob/main/docs/slopgfx/README.md#script-a-counter)):
 
 ```sh
 slopui wait counter/main/increment --enabled --timeout-ms 2000
@@ -827,7 +827,7 @@ global keyboard injection from permission to press one button.
 | G4b seat and recovery (done, D-174) | QMP keyboard and mouse move a cursor and drag two test windows; exit, VT switch and killed renderer restore text/input; serial rescue remains usable |
 | G5a private clients (done, D-175) | Two counter processes, fixed sealed slots, malformed packet cases, focus, shortcuts, stalled client, disconnect, ELF audit and QMP screenshots |
 | G5b session and WM (done, D-176–D-179) | Client damage, bounded close, corner resize/configure tokens, maximise/restore, deterministic lifecycle fuzzing, paired client buffers and private launch contract (one or two instances of Counter or Palette) |
-| WM1–WM3 (D-199) | [Dynamic windows, taskbar and launcher](slopgfx/README.md#managing-windows): up to six live instances, minimise and restore, keyboard and pointer menu, launch from an empty desktop |
+| WM1–WM3 (D-199) | [Dynamic windows, taskbar and launcher](https://github.com/Slopinux/slopgfx/blob/main/docs/slopgfx/README.md#managing-windows): up to six live instances, minimise and restore, keyboard and pointer menu, launch from an empty desktop |
 | Terminal (D-201) | UTF-8 output with Polish glyphs and bounded reflow of screen and history |
 | Terminal (D-202) | Latin-1, arrows, joined box drawing and block graphics |
 | Terminal (D-203) | One-cell display of 67 decomposed Latin letter/mark pairs |
@@ -836,8 +836,8 @@ global keyboard injection from permission to press one button.
 | SlopPad (D-213) | Multiline notes, active-line automation, desktop clipboard and UTF-8 save copies in guest `/tmp`. No file loading yet. |
 | Desktop appearance (D-218, D-215) | Seven app icons, adaptive task labels and a retained alpine landscape. |
 | Graphical login (D-216, D-217) | Opt-in keyboard login to a desktop session in the dedicated QEMU image. Uses local account policy and starts an unprivileged terminal. |
-| G7 presentation (on bochs-drm, D-182, D-183) | [Frame measurements](slopgfx/README.md#frame-benchmark), opt-in KMS flips, explicit fbdev fallback and alternating-buffer damage tests. Open: measure idle repaints, timer wakeups and stalled clients in the real event loop |
-| G8 compatibility (prototype gates met) | [Client matrix](slopgfx/README.md#application-compatibility). G8a Bars source port (D-184), G8b/c isolated Wayland and X11 host labs, G8d local damage and scoped input (D-185). No guest wire service or remote transport |
+| G7 presentation (on bochs-drm, D-182, D-183) | [Frame measurements](https://github.com/Slopinux/slopgfx/blob/main/docs/slopgfx/README.md#frame-benchmark), opt-in KMS flips, explicit fbdev fallback and alternating-buffer damage tests. Open: measure idle repaints, timer wakeups and stalled clients in the real event loop |
+| G8 compatibility (prototype gates met) | [Client matrix](https://github.com/Slopinux/slopgfx/blob/main/docs/slopgfx/README.md#application-compatibility). G8a Bars source port (D-184), G8b/c isolated Wayland and X11 host labs, G8d local damage and scoped input (D-185). No guest wire service or remote transport |
 
 ## Rust host workstream (owner request 2026-12-14)
 

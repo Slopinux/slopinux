@@ -39,12 +39,12 @@ for colours, rectangles, lines, bounded P6 PPM images and an original bitmap fon
 counter processes, or `slopgfx desktop counter palette` to try the colour
 picker alongside a counter (D-174–D-179). `slopgfx desktop bars` opens the
 framebuffer demo in a resizable window. Run `slopgfx desktop terminal` for
-an [interactive slopsh window](docs/slopgfx/README.md#terminal) or
+an [interactive slopsh window](https://github.com/Slopinux/slopgfx/blob/main/docs/slopgfx/README.md#terminal) or
 `slopgfx desktop terminal terminal` for two independent sessions.
-The [development login](docs/slopgfx/README.md#graphical-login) uses
+The [development login](https://github.com/Slopinux/slopgfx/blob/main/docs/slopgfx/README.md#graphical-login) uses
 public test accounts. Graphical clients use `no_new_privs`; change
 passwords with `passwd` from a console login.
-The [compatibility lab](docs/slopgfx/README.md#linux-compatibility-lab)
+The [compatibility lab](https://github.com/Slopinux/slopgfx/blob/main/docs/slopgfx/README.md#linux-compatibility-lab)
 tests Wayland and X11 clients separately on the Linux host. Drag a title bar to move, drag
 the lower-right corner to resize and use left Alt-F10 to maximise or restore.
 Left Alt-Tab switches focus (white square); Enter increments the counter
@@ -52,7 +52,7 @@ or cycles colours. Try `slopgfx desktop --kms` for event-driven DRM page
 flips and `slopgfx bench --kms` for a 10-second drag benchmark (D-182, D-183).
 Use `slopgfx desktop --control 1 'slopui press counter/main/increment'`
 to increment the rear counter from slopsh without changing focus
-([script controls](docs/slopgfx/README.md#script-a-counter)).
+([script controls](https://github.com/Slopinux/slopgfx/blob/main/docs/slopgfx/README.md#script-a-counter)).
 Click X to close a demo, press Esc to exit or F2 to
 exit to tty2 (Alt-F1 returns to tty1). slopinit mounts `/proc`,
 `/sys`, `/dev`, `/run` and `/tmp`, starts units from `/etc/slop/services`, and offers
@@ -66,9 +66,9 @@ that a user and a journal record created in boot 1 survive into boot 2.
 (`ls cat echo printf cp mv rm mkdir rmdir pwd touch chmod chown ln readlink stat head tail wc
 uname date env id whoami find grep sort ps kill df mount umount dmesg insmod sleep
 strings xxd hexdump base64 tee cut seq uniq`) in one audited multi-call binary.
-[slopsh](docs/slopsh/README.md) runs scripts, text pipelines and ordered
+[slopsh](https://github.com/Slopinux/slopsh/blob/main/docs/slopsh/README.md) runs scripts, text pipelines and ordered
 redirections, with job control and an editor with history and completion.
-[slopnet](docs/slopnet/README.md) configures interfaces, addresses and routes over netlink,
+[slopnet](https://github.com/Slopinux/slopnet/blob/main/docs/slopnet/README.md) configures interfaces, addresses and routes over netlink,
 resolves names through `/etc/hosts` and DNS, keeps a DHCPv4 lease, and offers `ping`,
 `connect` and `check`; `make run-tests` boots it with a virtio card on QEMU user
 networking. [SPAM](docs/spam/README.md) now provides signed local package installation/removal,
@@ -136,7 +136,7 @@ not HTTPS. `slopnet connect -W 5 www.kernel.org 443` checks TCP reachability to 
 HTTPS port; it does not perform TLS. The image needs the selected kernel's matching
 module tree (as the network test images do). No root privileges or host network
 changes are needed. Internet ping also depends on the host's ping socket permissions
-and the destination accepting ICMP; see [docs/slopnet/README.md](docs/slopnet/README.md#development-boot).
+and the destination accepting ICMP; see [docs/slopnet/README.md](https://github.com/Slopinux/slopnet/blob/main/docs/slopnet/README.md#development-boot).
 
 Every pull request and every push to `main` runs `make check`, `make run-tests`, `make run-tests-media` and
 `make slopcc-components-test` on GitHub Actions, and as root also `make check` and `make check-components`

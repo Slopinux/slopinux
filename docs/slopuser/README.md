@@ -37,7 +37,7 @@ packages that are released from two repositories: `slopuser` here and `slopgfx`,
 - **How:** in this order.
   1. A pull request here with the decision, `login-verify.c`, its tests and this file.
   2. A pull request for `slopgfx` with `login.c`, `tests/slopgfx/login.py` and
-     [its description](../slopgfx/README.md#the-password-check).
+     [its description](https://github.com/Slopinux/slopgfx/blob/main/docs/slopgfx/README.md#the-password-check).
   3. Release both packages, and take both into the images in one pull request, in which
      `make run-test-gfx` passes with the two together.
 - **If they do not match,** every graphical login is refused; console login still works. So
