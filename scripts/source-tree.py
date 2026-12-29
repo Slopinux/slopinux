@@ -25,7 +25,6 @@ import stat
 import subprocess
 import sys
 import tarfile
-import tomllib
 
 import file_set
 
@@ -90,13 +89,9 @@ def here():
     listed = git("-C", ROOT, "ls-files", "-z", "--cached", "--others", "--exclude-standard")
     if listed.returncode:
         refuse(f"{ROOT} is not a git checkout")
-    copies = [f"{name}/" for path in ROOT.glob("*/repository/split.toml")
-              for name in tomllib.loads(path.read_text())["moves"]]
     files = {}
     for name in listed.stdout.split("\0")[:-1]:
         path = ROOT / name
-        if f"{name}/".startswith(tuple(copies)):
-            continue  # an old copy of a component's file, which nothing here uses
         if path.is_symlink():
             files[name] = LINK, os.fsencode(os.readlink(path))
         elif path.is_file():  # not one that is deleted, and not the submodule

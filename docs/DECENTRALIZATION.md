@@ -138,10 +138,9 @@ An agent may change this order if a dependency asks for it, and says so in the p
 
 ### Copies that exist only for the move
 
-Nothing here uses the copies of the components' sources any more (D-287): the images take released
-programs, and what needs sources gets them from the pinned commits. The copies are removed in the pull
-requests after that one. Then these files are still in two repositories. `LICENSE` stays so. Every other
-one goes when its condition is met:
+The components' sources are gone here: the images take released
+programs, and what needs sources gets them from the pinned commits (D-287). These files are still in two
+repositories. `LICENSE` stays so. Every other one goes when its condition is met:
 
 | Copy | In | Goes when |
 |---|---|---|
