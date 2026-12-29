@@ -27,7 +27,7 @@ Edit a row only when a component's state changes.
 | SlopBoot | SYSTEM-TESTED | [stage10](stage10/STATUS.md) |
 | Slopinux Live | SYSTEM-TESTED | [stage10](stage10/STATUS.md) |
 | Stage 10 media | SYSTEM-TESTED | [stage10](stage10/STATUS.md) |
-| slopsetup | SYSTEM-TESTED | [slopsetup](slopsetup/STATUS.md) |
+| slopsetup | SYSTEM-TESTED | [slopsetup](https://github.com/Slopinux/slopsetup/blob/main/docs/slopsetup/STATUS.md) |
 | slopinstall | SYSTEM-TESTED | [its own repository](https://github.com/Slopinux/slopinstall/blob/main/docs/slopinstall/STATUS.md) |
 | test-journal-record | SYSTEM-TESTED | [test-journal-record](test-journal-record/STATUS.md) |
 | test-crash-writer | SYSTEM-TESTED | [test-crash-writer](test-crash-writer/STATUS.md) |
