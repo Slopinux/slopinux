@@ -197,7 +197,8 @@ spam update
 ## Contents of `extra`
 
 Programs that are no part of the base system (targets version 3). They are the same archives as in `dev`, each also
-as a recipe. To build from a recipe a user also needs `core`, for `slopcc` (D-268).
+as a recipe. To build from a recipe a user also needs `core`, for `slopcc` (D-268). In QEMU a user with both channels
+upgraded `slopfetch` 0.1.4 and built 0.1.5 from its recipe.
 
 | Package | Archive SHA-256 |
 |---|---|
