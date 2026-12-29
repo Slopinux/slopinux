@@ -452,7 +452,7 @@ The Rust TLS library is `sloptls/` (crate `sloptls`, `build/lib/libsloptls.rlib`
 D-115): X.509 parsing, chain validation and host names, later the TLS 1.3 client. It
 links like `spam` (rlib plus `libslopcrypto.a`) and keeps all its `unsafe` code in
 `sloptls/src/verify.rs` and `sloptls/src/crypto.rs`.
-Its API, limits and RFC 5280 step table are in [docs/sloptls/README.md](sloptls/README.md).
+Its API, limits and RFC 5280 step table are in [docs/sloptls/README.md](https://github.com/Slopinux/sloptls/blob/main/docs/sloptls/README.md).
 
 ### Rust host workstream: initial x86_64 contract
 
@@ -1130,7 +1130,7 @@ network drivers are requested (D-100).
   validated to point at `../available/<name>.conf`; a wrong target is reported and does
   not enable the unit. Unit files are trusted root-owned input for now; the package
   manager will own them in Stage 8.
-- **Packages:** SPAM (`spam`, D-064, [docs/spam/README.md](spam/README.md)) refuses unsigned or badly
+- **Packages:** SPAM (`spam`, D-064, [docs/spam/README.md](https://github.com/Slopinux/spam/blob/main/docs/spam/README.md)) refuses unsigned or badly
   signed packages by default; signature is checked before any file is extracted; paths in archives are validated (no `..`, absolute
   paths or symlink escapes). `spam` is never setuid and never gains privileges: an
   ordinary user works only in their user scope (private state owned by them, D-097);

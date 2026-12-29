@@ -415,7 +415,7 @@ before the stage starts, per the rule at the top of this file):
 ## Stage 8 — SPAM (Slop PAckage Manager) and slopcrypto
 
 Started before Stage 7 (D-064). Stage 8 implements the whole SPAM specification in
-[docs/spam/README.md](spam/README.md): the `spam` command, `.slpkg` packages, repositories, profiles,
+[docs/spam/README.md](https://github.com/Slopinux/spam/blob/main/docs/spam/README.md): the `spam` command, `.slpkg` packages, repositories, profiles,
 multiple versions, the build system and transactions. `sloppkg` was its working name.
 SPAM is the first Rust component and calls the C sloplibc and slopcrypto (D-065);
 SHA-512 and Ed25519 are added to C slopcrypto (D-066). Packages are gzip-compressed;

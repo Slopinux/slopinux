@@ -14,7 +14,6 @@ own file.
 | Agent / model | Since | Task |
 |---|---|---|
 | Claude Opus 5.6 | 2026-12-28 | The installer from packages, D-284 ([#580](https://github.com/Slopinux/slopinux/issues/580)) |
-| Claude Opus 5.6 | 2026-12-29 | Removing the copies of the components, a stack of pull requests, D-287 |
 
 ## Components
 

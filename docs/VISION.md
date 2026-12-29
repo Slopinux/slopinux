@@ -18,7 +18,7 @@ and honest about what works.
 - Users, groups, permissions, logging, configuration and service management.
 - A VGA text console beside the serial console, and later a small framebuffer
   graphics layer (colours, shapes, bitmaps) with original fonts (D-123).
-- A package manager, SPAM (`spam`, [docs/spam/README.md](spam/README.md)), with signed, verified `.slpkg`
+- A package manager, SPAM (`spam`, [docs/spam/README.md](https://github.com/Slopinux/spam/blob/main/docs/spam/README.md)), with signed, verified `.slpkg`
   packages, per-user and system installs, multiple versions and repositories.
 - Networking: interface and address configuration, routes, DNS, diagnostics.
 
@@ -71,7 +71,7 @@ and honest about what works.
 | sloplog | Journal | `sloplogd` persistent checksummed files under `/var/log/slop/`, rotating with `keep_files`, plus the `sloplog` query client and credential-checked `/dev/log` (D-048) |
 | slopbox | Core utilities | Implemented: ls cat echo printf cp mv rm mkdir rmdir pwd touch chmod chown ln readlink stat head tail wc uname date env id whoami find grep sort ps kill df mount umount dmesg strings xxd hexdump base64 tee cut seq uniq. Narrow command subsets are recorded in D-022 and D-198. |
 | [slopsh](https://github.com/Slopinux/slopsh/blob/main/docs/slopsh/README.md) | Shell | Unix and structured pipelines, redirection, environment, jobs, builtins, history, signals, scripts |
-| [SPAM](spam/README.md) (`spam`) | Package manager | `.slpkg` format, metadata, versions, dependencies, profiles, repositories, building, transactions; Rust (D-065) |
+| [SPAM](https://github.com/Slopinux/spam/blob/main/docs/spam/README.md) (`spam`) | Package manager | `.slpkg` format, metadata, versions, dependencies, profiles, repositories, building, transactions; Rust (D-065) |
 | slopcrypto | Crypto | SHA-256/HMAC/PBKDF2 for login in Stage 6 #5a; signatures (e.g. Ed25519), kernel randomness (`getrandom`) and package verification in Stage 8 |
 | slopnet | Networking tools | Uses kernel interfaces (netlink, sockets) |
 | slopuser | Users, groups and login | `slopuser` account tool (Stage 6 #3); `getty`, `login`, `passwd` in #5b |

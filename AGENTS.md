@@ -213,6 +213,9 @@ Owner decision D-258; the plan, the order and the state are in `docs/DECENTRALIZ
   shared tools. Do not add a new program to an existing component or package.
 - Once a component has moved, change it only in its own repository. A copy in two places is
   temporary and has a written condition for its removal.
+- `build/source` has the components' sources at the pinned commits (D-287). Make writes it: never edit
+  anything there. After a component's release, update its lines in `releases/` here (`docs/DECENTRALIZATION.md`,
+  "Moving a component").
 - If a change needs several repositories, link the pull requests and test the candidate files
   together, named by their SHA-256. Pins advance in the order of the dependencies.
 - A component's repository contains no script, credential or CI job that publishes to the official
@@ -228,8 +231,8 @@ its top-level source directory.
 
 Once a component has moved, its documents are in `docs/<component>/` of `Slopinux/<component>`: read and
 edit them there, and make new decisions about it there. The column "Edit it in" of
-`docs/DECENTRALIZATION.md` says who has moved. What `docs/` here still has of such a component is an old copy
-or, in its `DECISIONS.md`, history. Only `docs/spam/LIVE-REPO.md` belongs here.
+`docs/DECENTRALIZATION.md` says who has moved. `docs/` here has only the old `DECISIONS.md` of such a
+component, as history. Only `docs/spam/LIVE-REPO.md` belongs here.
 
 | File | Contents |
 |---|---|
