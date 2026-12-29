@@ -11,9 +11,11 @@ get, a new SDK that changes nothing for a package, the part that `make check` ru
 that the build and this check must both accept or both refuse, and everything about the records,
 tags and arguments that must not pass.
 
-Environment: BUILD. Everything is written below BUILD/test/released-inputs.
+Environment: BUILD, and SLOPCC_DOWNLOADS, where source-tree.py keeps the components' repositories. It
+runs in the tree with the sources (D-287). Everything is written below BUILD/test/released-inputs.
 """
 import hashlib
+import importlib.util
 import io
 import os
 from pathlib import Path
@@ -28,6 +30,9 @@ sys.path.insert(0, str(ROOT / "scripts"))
 import locked_image
 import released_inputs
 
+spec = importlib.util.spec_from_file_location("source_tree", ROOT / "scripts/source-tree.py")
+source_tree = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(source_tree)
 WORK = Path(os.environ.get("BUILD", ROOT / "build")).resolve() / "test/released-inputs"
 ENV = {**os.environ, "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_SYSTEM": "/dev/null",
        **{f"GIT_{who}_{what}": value for who in ("AUTHOR", "COMMITTER") for what, value in
@@ -325,6 +330,20 @@ LIBC_LOCK = {"sloplibc.lock": f"{digest('libc')} {SITE}/sloplibc/releases/downlo
 status, output = run({"slophello": "0.2.0"}, [record("slophello", "0.2.0", commit(
     "slophello", {**pins(OLD), **LIBC_LOCK}, "v0.2.0"))])
 check(status == 1 and UNCOPIED in output and "slophello" not in output, output)
+# A main branch that pins the library's commit (D-287). The copy beside the pin counts for nothing.
+PINNED = f"{libc_old} {SITE}/sloplibc.git\n"
+before = git("slopinux", "rev-parse", "HEAD")
+here({"releases/sources.lock": PINNED, "sloplibc/a.c": "an old copy\n"}, NEXT)
+passed(run(VERSIONS, GOOD, "--library", "sloplibc=0.1.0"))
+git("slopinux", "rm", "--quiet", "-r", "sloplibc")
+here({}, NEXT)
+passed(run(VERSIONS, GOOD, "--library", "sloplibc=0.1.0"))
+here({"releases/sources.lock": PINNED.replace(libc_old, git("sloplibc", "rev-parse", "HEAD"))}, NEXT)
+stopped(run(VERSIONS, GOOD, "--library", "sloplibc=0.1.0"),
+        "has a newer sloplibc than sdk-3: raise scripts/sdk-version")
+here({"releases/sources.lock": PINNED.replace(libc_old, "0" * 40)}, NEXT)
+stopped(run(VERSIONS, GOOD, "--library", "sloplibc=0.1.0"), "has a newer sloplibc than sdk-3")
+git("slopinux", "reset", "--quiet", "--hard", before)
 git("sloplibc", "tag", "--delete", "v0.1.1")
 # The same for slopcrypto, which had no release until here.
 commit("slopcrypto", {"slopcrypto/b.c": "good\n"}, "v0.1.0")
@@ -550,14 +569,17 @@ passed(run({"slopfetch": "0.1.8"}, [SEVEN]))
 
 # The packages that are not compared with slopcrypto: the build rules here do not link it to them.
 # Those of slopcc link it only to the programs of its tests.
-for name in released_inputs.WITHOUT_SLOPCRYPTO - {"slopcc", released_inputs.BOOTSTRAP}:
+components = source_tree.read(ROOT / "releases/sources.lock")
+for name in released_inputs.WITHOUT_SLOPCRYPTO & components.keys():
     rules = [ROOT / name / file for file in ("vars.mk", "rules.mk")]
-    check(not any("SLOPCRYPTO" in path.read_text() for path in rules if path.exists()),
-          f"{name} links slopcrypto")
-# Those that must pin a library: as split.toml has it, as long as the component is here.
-for path in ROOT.glob("*/repository/split.toml"):
-    name, libraries = path.parts[-3], tomllib.loads(path.read_text()).get("libraries", [])
-    check(released_inputs.LIBRARIES_OF.get(name, ()) == tuple(libraries),
+    check(not any("SLOPCRYPTO" in path.read_text() for path in rules), f"{name} links slopcrypto")
+# Those that must pin a library: the ones that do.
+for name, (pinned, _) in components.items():
+    listed = source_tree.git("-C", Path(os.environ["SLOPCC_DOWNLOADS"]) / "sources.git", "ls-tree",
+                             "--name-only", pinned).stdout.split()
+    libraries = tuple(sorted(file.removesuffix(".lock") for file in listed
+                             if file.endswith(".lock") and file != "sdk.lock"))
+    check("sdk.lock" in listed and released_inputs.LIBRARIES_OF.get(name, ()) == libraries,
           f"{name} needs the locks of {libraries}")
 base = tomllib.loads((ROOT / "packages/base.toml").read_text())
 published = {line.split()[0] for line in (ROOT / "packages/released.txt").read_text().splitlines() if line}

@@ -20,8 +20,8 @@ of `make image live-iso` byte for byte, and boots the disk through firmware to t
 of its setup. medium-test.py boots the installer. Then the installer gets another version of a
 package than the disk image beside it, and must have a report of the disk that it installs.
 
-Environment: BUILD, IMAGE, PROGRAMS (a directory with the released `spam`, `slopdisk` and `slopinstall`,
-D-286), and for the media MAKE, KERNEL and optionally QEMU_ACCEL and TIMEOUT. Everything is written below BUILD/test/locked-image*.
+Environment: BUILD, IMAGE, and for the media MAKE, KERNEL and optionally QEMU_ACCEL and TIMEOUT.
+Everything is written below BUILD/test/locked-image*.
 """
 import contextlib
 import hashlib
@@ -46,9 +46,8 @@ import tree_installer
 
 BUILD = Path(os.environ.get("BUILD", ROOT / "build")).resolve()
 BIN = BUILD / "bin"
-PROGRAMS = Path(os.environ["PROGRAMS"]).resolve()
-# This signs, locks and installs. The spam of this tree is only a program of the images here.
-SPAM = PROGRAMS / "spam"
+# This signs, locks and installs.
+SPAM = BIN / "spam"
 FIRMWARE = sys.argv[1] if len(sys.argv) > 1 else None
 scratch = BUILD / "test" / ("locked-image-media" if FIRMWARE else "locked-image")
 out = scratch / "out"
@@ -98,8 +97,7 @@ def publish(*names):
     repository = Repository(scratch, SPAM, "core")
     trees = [scratch / "trees" / name for name in names]
     for tree in trees:
-        here = tree.name in base_packages.PACKAGES
-        base_packages.write(tree, tree.name, BIN if here else PROGRAMS, "1.0.0")
+        base_packages.write(tree, tree.name, BIN, "1.0.0")
         if tree.name == "test-crash-writer":
             # At another place, another program of the same name.
             (tree / "payload/libexec").mkdir()
@@ -820,7 +818,7 @@ def media():
         os.environ.pop(name, None)
     make = [os.environ["MAKE"], f"BUILD={BUILD}", f"KERNEL={os.environ['KERNEL']}",
             f"LOCKS={scratch}", f"LOCKED_OUT={out}", f"SPAM_REPO={repository.path}",
-            f"SPAM_METADATA={metadata}", f"MEDIUM_PROGRAMS={PROGRAMS}"]
+            f"SPAM_METADATA={metadata}"]
     locks = ["image-locks", "SPAM_REPO_NAME=core", f"SPAM_ROOT_SHA256={repository.fingerprint}"]
     run([*make, *locks], scratch)
     run([*make, "locked-images"], scratch)

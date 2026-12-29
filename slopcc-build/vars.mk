@@ -2,10 +2,8 @@
 # suites and their images. slopcc has a repository of its own (D-253, D-278); "README" here and in
 # rules.mk is its docs/slopcc/README.md there.
 
-# The release of slopcc that slopcc.lock pins (D-278), unpacked by scripts/slopcc-pin.py. A make
-# that a test starts with a BUILD of its own takes the downloaded file from the first one's.
+# The release of slopcc that slopcc.lock pins (D-278), unpacked by scripts/slopcc-pin.py.
 SLOPCC_LOCK      := slopcc-build/slopcc.lock
-export SLOPCC_DOWNLOADS ?= $(BUILD)/downloads
 SLOPCC_PACKAGES  := $(BUILD)/slopcc-packages
 # slophello's package and recipe, made with that slopcc (D-219), in release/.
 SLOPHELLO_PACKAGE         := $(BUILD)/slophello-package

@@ -58,10 +58,7 @@ def digest(path):
 
 def trees(version):
     """The packages of the installer and of the disk, with the programs that the images take."""
-    programs = scratch / "bin"
-    if not programs.exists():
-        tree_installer.binaries(programs, BUILD, PROGRAMS)
-    return tree_installer.trees(scratch / "trees", programs, version)
+    return tree_installer.trees(scratch / "trees", BUILD / "bin", version)
 
 
 def needed():
@@ -135,7 +132,7 @@ def unusable(out):
         work.mkdir()
         made = [shutil.copytree(tree, work / "trees" / tree.name) for tree in trees("1.0.0")]
         change(work / "trees" / path)
-        repository = Repository(work, PROGRAMS / "spam", "core")
+        repository = Repository(work, BUILD / "bin/spam", "core")
         repository.publish(*made)
         error = locked("write", repository, metadata(repository, f"unusable-{number}.tar"), fails=True)
         check(all(message in error for message in messages) and "Traceback" not in error,
@@ -344,7 +341,7 @@ def life(iso, disk, repository, packages):
         console.ask("quit")
         check(console.process.wait(20) == 0, f"QEMU failed; log: {console.log}")
     # What it verifies has to come from the disk and not from memory.
-    programs = sum((scratch / "bin" / Path(place).name).stat().st_size for package in needed()
+    programs = sum((BUILD / "bin" / Path(place).name).stat().st_size for package in needed()
                    for place in base_packages.EVERY[package]["programs"])
     check(volume >= programs, f"it read only {volume} bytes back, but the programs have {programs}")
     for text in ("check: PASS", "slopbase 1.0.0 explicit",
@@ -403,7 +400,7 @@ def life(iso, disk, repository, packages):
 
 
 def main():
-    repository = Repository(scratch, PROGRAMS / "spam", "core")
+    repository = Repository(scratch, BUILD / "bin/spam", "core")
     repository.publish(*trees("1.0.0"))
     good = metadata(repository, "medium.tar")
     locked("write", repository, good)
@@ -458,9 +455,6 @@ def archive_of(repository, name, version):
 
 if __name__ == "__main__":
     OVMF = sys.argv[1]
-    if not os.environ.get("PROGRAMS"):
-        sys.exit("medium-test: PROGRAMS must be a directory with spam, slopdisk and slopinstall")
-    PROGRAMS = Path(os.environ["PROGRAMS"]).resolve()
     LOGS.mkdir(exist_ok=True)
     os.umask(0o022)
     try:

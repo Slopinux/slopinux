@@ -3,7 +3,8 @@
 released-programs.py takes from a release.tar, keeps and refuses.
 
 The curl in the PATH is a stand-in without a network. It gives the files in WORK/served. How curl is
-called is checked by slopcc-pin-test. Last, stage10/programs.lock must name published releases.
+called is checked by slopcc-pin-test. Last, releases/programs.lock must name published releases, and
+releases/vars.mk exactly their programs.
 
 Environment: BUILD.
 """
@@ -16,6 +17,7 @@ import shutil
 import subprocess
 import sys
 import tarfile
+import tomllib
 
 ROOT = Path(__file__).resolve().parents[2]
 WORK = Path(os.environ["BUILD"]).resolve() / "test/released-programs"
@@ -62,9 +64,9 @@ def serve(*archives):
     LOCK.write_text("".join(lines))
 
 
-def run():
-    result = subprocess.run([sys.executable, "-B", ROOT / "scripts/released-programs.py", LOCK, DOWNLOADS,
-                             OUT], env=dict(os.environ, PATH=f"{WORK / 'bin'}:{os.environ['PATH']}"),
+def run(*options):
+    result = subprocess.run([sys.executable, "-B", ROOT / "scripts/released-programs.py", *options, LOCK,
+                             DOWNLOADS, OUT], env=dict(os.environ, PATH=f"{WORK / 'bin'}:{os.environ['PATH']}"),
                             capture_output=True, text=True, timeout=60, check=False)
     return result.returncode, result.stdout + result.stderr
 
@@ -86,9 +88,9 @@ def made(what, expected):
           f"{what}: {found}")
 
 
-def refused(what, reason):
+def refused(what, reason, *options):
     before = state()
-    status, output = run()
+    status, output = run(*options)
     check(status == 1 and output.startswith("released-programs: ") and reason in output,
           f"{what}: status {status}: {output.strip()}")
     check(state() == before, f"{what} changed files")
@@ -119,8 +121,8 @@ def main():
     check(not (WORK / "elsewhere").exists() and calls() == 2, "it wrote through a link, or fetched again")
 
     good = LOCK.read_bytes()
-    serve(archive(DISK))
-    refused("a program that the lock no longer has", "slopinstall is not from ")
+    serve(archive(DISK))  # make has other programs in that directory too
+    made("other programs beside those of the lock", both)
     directory = tarfile.TarInfo("release/tree/payload/bin/slopdisk")
     directory.type = tarfile.DIRTYPE
     for what, archives, reason in (
@@ -150,12 +152,38 @@ def main():
     LOCK.write_text(f"{wrong} {SITE}/wrong\n")
     refused("another file on the site", f"not {wrong}")
 
+    # --tree: the whole package of one release.
+    library = {"package.toml": b'[package]\nname = "a-library"\n', "payload/lib/a.a": b"!<arch>\n",
+               "payload/include/net/a.h": b"int a;\n"}
+    serve(archive(library | {"payload/bin/tool": b"a tool\n"}))
+    refused("a tree where something is already", "is there already", "--tree")
+    shutil.rmtree(OUT)
+    status, output = run("--tree")
+    found = {path.relative_to(OUT).as_posix(): path.read_bytes() for path in OUT.rglob("*") if path.is_file()}
+    check(status == 0 and found == library | {"payload/bin/tool": b"a tool\n"}, f"--tree: {found} {output}")
+    check([(OUT / f"payload/{name}").stat().st_mode & 0o777 for name in ("bin/tool", "lib/a.a")]
+          == [0o755, 0o644], "the modes of --tree")
+    shutil.rmtree(OUT)
+    OUT.mkdir()
+    serve(archive(library), archive(DISK))
+    refused("a tree of two releases", "has more than one release", "--tree")
+    serve(archive({"payload/lib/a.a": b""}))
+    refused("a tree without package.toml", "has no file package.toml", "--tree")
+
     published = {tuple(line.split()[:2]) for line in
                  (ROOT / "packages/released.txt").read_text().splitlines() if not line.startswith("#")}
-    for line in (ROOT / "stage10/programs.lock").read_text().splitlines():
+    packages = tomllib.loads((ROOT / "packages/base.toml").read_text())
+    for line in "".join((ROOT / lock).read_text() for lock in
+                        ("releases/programs.lock", "slopcc-build/sloplibc.lock")).splitlines():
         pin = re.fullmatch(r"[0-9a-f]{64} https://github\.com/Slopinux/([a-z0-9-]+)/releases/download/"
                            r"v([0-9.]+)/release\.tar", line)
-        check(pin and pin.groups() in published, f"stage10/programs.lock: no published release: {line}")
+        # A test-only package is in no channel (D-243), so nothing records it.
+        check(pin and (pin.groups() in published or packages[pin[1]].get("test-only")),
+              f"a lock names no published release: {line}")
+    text = (ROOT / "releases/vars.mk").read_text().replace("\\\n", " ")
+    named = re.search(r"^RELEASED := (.*)$", text, re.MULTILINE)[1].split()
+    packed = [Path(place).name for package in packages.values() for place in package["programs"]]
+    check(named == sorted(packed), f"RELEASED in releases/vars.mk must be {' '.join(sorted(packed))}")
     print(f"released-programs-test: PASS ({checks} checks)")
 
 

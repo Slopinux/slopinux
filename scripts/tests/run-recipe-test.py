@@ -3,7 +3,7 @@
 
 A good recipe must make exactly the files of the package, from the released source and with the
 packages that package.toml names and no others. One that makes something else, needs something
-else or fails must be refused. The recipes here compile nothing; split-test.py makes the package
+else or fails must be refused. The recipes here compile nothing; component-repository-test.py makes the package
 of slopcrypto with slopcc.
 
 Environment: BUILD, whose sdk/ is tested. Everything is written below BUILD/test/run-recipe.

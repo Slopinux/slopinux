@@ -24,7 +24,7 @@
     slopgfx-test-ubsan-slopcc slopsh-fuzz-ubsan-slopcc userdb-fuzz-ubsan-slopcc \
     config-fuzz-ubsan-slopcc slopcc-package-initramfs run-test-slopcc-package recipe-compiler-test
 
-CHECK_TARGETS += slopcc-pin-test slopcc-pinned-test recipe-compiler-test slopsh-spam-path-test \
+SOURCE_CHECKS += slopcc-pin-test slopcc-pinned-test recipe-compiler-test slopsh-spam-path-test \
     slopsh-left-out-test slopcc-libc slopcc-libc-test \
     slopcc-libc-compare slopcc-build-check-test slopcc-libc-compare-test slopcc-libc-repro
 SLOPCC_QEMU_SUITES += run-test-libc-slopcc run-test-libc-slopcc-debug run-test-slopcc \
@@ -279,8 +279,8 @@ slopcc-pinned-test: $(SLOPB_AUDITS) $(SLOPCC_INITRAMFS) $(SLOPCC_PACKAGES)/SHA25
 	    $(PYTHON) -B tests/slopcc-build/pinned_test.py
 
 # The components' recipes with the pinned slopcc package, and with older ones (D-277). The SDK has the
-# headers for slopcrypto's package, which a recipe asks for.
-recipe-compiler-test: sdk $(SLOPCC_PACKAGES)/SHA256SUMS $(SLOPSH_AUDIT) $(BUILD)/.audit-spam \
+# headers for slopcrypto's package, which a recipe asks for, and a component's repository pins its archive.
+recipe-compiler-test: sdk-archive $(SLOPCC_PACKAGES)/SHA256SUMS $(SLOPSH_AUDIT) $(BUILD)/.audit-spam \
         $(BUILD)/.audit-spam-build-fixture
 	@BUILD="$(BUILD)" MAKE="$(MAKE_COMMAND)" ARCHIVE="$(SDK_ARCHIVE)" \
 	    $(PYTHON) -B tests/slopcc-build/recipe_compiler_test.py
@@ -314,22 +314,16 @@ $(SLOPCC_LIBC_TEST_DEBUG_INITRAMFS): $(SLOPB_AUDITS) scripts/make-initramfs.sh s
 # Deadline: D-081's rule over the slowest measured TCG run (TESTING.md): 4 x 98 s -> 420 s.
 SLOPCC_PACKAGE_INITRAMFS := $(BUILD)/slopcc-package-initramfs.cpio
 
-# sloplibc's package as its own repository prepares it (D-261), with the list of files from there
-# and the library of the ordinary build, which GCC compiled: split-test-sloplibc requires the two to
-# be the same. And slophello from the compiler in slopcc's package with that library, which is what a
-# recipe that uses both packages must give.
+# sloplibc's package from its release (D-261, D-287), but with GCC's build of the library: the release has
+# the same bytes as the one inside slopcc's package (D-280), and the suite has to see which of the two a
+# program was linked with. Beside it slophello from the compiler in slopcc's package with that library,
+# which is what a recipe that uses both packages must give.
 SLOPLIBC_PACKAGE := $(BUILD)/sloplibc-package
-$(SLOPLIBC_PACKAGE)/slophello: $(LIBDIR)/start.o $(SLOPLIBC_LIB) $(SLOPCC_PACKAGES)/SHA256SUMS \
-        sloplibc/repository/settings.mk sloplibc/repository/recipe/package.toml.in \
-        scripts/release.py $(shell find sloplibc/include -name '*.h') slophello/slophello.c
+$(SLOPLIBC_PACKAGE)/slophello: slopcc-build/sloplibc.lock $(SLOPCC_PACKAGES)/SHA256SUMS \
+        $(LIBDIR)/start.o $(SLOPLIBC_LIB) scripts/released-programs.py slophello/slophello.c
 	@rm -rf $(SLOPLIBC_PACKAGE)
-	@set -e; list() { printf 'include sloplibc/repository/settings.mk\nlist:;@echo $$(%s)\n' $$1 | \
-	        env -u MAKEFLAGS $(MAKE_COMMAND) -s -f - list | \
-	        sed 's|=build/|=$(patsubst $(CURDIR)/%,%,$(BUILD))/|g'; }; \
-	    version=$$(list RELEASE_VERSION) files=$$(list RELEASE_PACKAGE) \
-	        sources=$$(list RELEASE_SOURCES); \
-	    $(PYTHON) scripts/release.py prepare sloplibc/repository/recipe $$version \
-	        $(SLOPLIBC_PACKAGE:$(CURDIR)/%=%) --library sloplibc --files $$files --sources $$sources
+	@$(PYTHON) -B scripts/released-programs.py --tree $< "$(SLOPCC_DOWNLOADS)" $(SLOPLIBC_PACKAGE)/tree
+	@cp $(LIBDIR)/start.o $(SLOPLIBC_LIB) $(SLOPLIBC_PACKAGE)/tree/payload/lib/
 	@tree=$(SLOPLIBC_PACKAGE)/tree/payload; tools=$(SLOPCC_PACKAGES)/packages/slopcc/payload/bin; \
 	    $$tools/slopcc -c -I$$tree/include -o $@.o slophello/slophello.c && \
 	    $$tools/slopld -static -o $@ $@.o $$tree/lib/start.o $$tree/lib/libsloplibc.a

@@ -3,7 +3,7 @@
 #
 # 1. A scratch root with a NULL-dereference source must be discovered and rejected,
 #    and the log must name the file and the analyzer warning.
-# 2. A copy of the tracked tree with a new top-level component (slopfoo/bad.c) must
+# 2. A copy of the tree with a new top-level component (slopfoo/bad.c) must
 #    also be discovered by the default whole-repository search and rejected.
 # 3. A root with no C sources must fail cleanly: a named reason, a written report and
 #    no shell error.
@@ -73,10 +73,14 @@ else
     fi
 fi
 
-# 2. Default discovery: copy the tracked tree and add a new top-level component.
+# 2. Default discovery: copy the tree and add a new top-level component. Git does not track the tree with
+# the components' sources (D-287).
+tree_files() {
+    if [ -f SOURCES ]; then find . -path ./build -prune -o ! -type d -print0; else git ls-files -z; fi
+}
 rm -rf "$TREE"
 mkdir -p "$TREE" || exit 1
-if ! git ls-files -z | cpio --null -pdm --quiet "$TREE" 2>>"$tree_log"; then
+if ! tree_files | cpio --null -pdm --quiet "$TREE" 2>>"$tree_log"; then
     fail "could not copy the tracked tree into $TREE"
 else
     mkdir -p "$TREE/slopfoo"

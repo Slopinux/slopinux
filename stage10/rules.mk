@@ -2,9 +2,9 @@
 
 .PHONY: image iso stage10-test slopboot slopboot-pin-test live-iso run-test-live \
     run-test-stage10 run-tests-media image-locks locked-images run-test-locked-media \
-    run-test-medium released-programs released-programs-test
+    run-test-medium
 
-CHECK_TARGETS += stage10-test released-programs-test
+IMAGE_CHECKS += stage10-test
 
 stage10-test: $(SLOPSETUP_AUDIT) slopboot-pin-test
 	$(PYTHON) scripts/tests/stage10-layout.py
@@ -29,16 +29,16 @@ else
 endif
 	$(MAKE) -C slopboot BUILD="$(abspath $(BUILD))/slopboot" check
 
-image: $(SLOPSETUP_AUDIT) $(STAGE10_BASE)
+image: $(STAGE10_BASE)
 	$(STAGE10_BUILD) image
 
-# The installer (D-284) with the packages of this tree, signed with keys made for it: only for a virtual
+# The installer (D-284) with the released programs in packages signed with keys made for it: only for a virtual
 # machine. The real one is built from the packages of `core`, by locked-images.
-iso: slopboot packages $(MEDIUM_NEEDS)
-	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" PROGRAMS="$(MEDIUM_PROGRAMS)" \
+iso: $(STAGE10_BASE) packages
+	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" \
 	    $(PYTHON) -B scripts/tests/tree_installer.py "$(BUILD)"
 
-live-iso: $(STAGE10_BASE) slopgfx login-verify $(GPU_KMODS)/load-order
+live-iso: $(STAGE10_BASE) $(GPU_KMODS)/load-order
 	$(STAGE10_BUILD) live
 
 run-test-live: live-iso
@@ -54,30 +54,22 @@ run-test-stage10: image
 #   make image-locks SPAM_REPO=REPO SPAM_REPO_NAME=core SPAM_ROOT_SHA256=HEX SPAM_METADATA=FILE [SPAM_CA=FILE]
 #   make locked-images SPAM_REPO=REPO SPAM_METADATA=FILE [SPAM_CA=FILE]
 # locked_set.py replaces the old files only when all three are right: never a mixed set.
-image-locks: $(MEDIUM_NEEDS) slopboot $(GPU_KMODS)/load-order
+image-locks: $(STAGE10_BASE) $(GPU_KMODS)/load-order
 	@$(call locked_set,write "$(LOCKS)") --name "$(SPAM_REPO_NAME)" \
 	    --root-sha256 "$(SPAM_ROOT_SHA256)"
 	@echo "$@: PASS, the files are in $(LOCKS)"
 
-locked-images: $(MEDIUM_NEEDS) slopboot $(GPU_KMODS)/load-order
+locked-images: $(STAGE10_BASE) $(GPU_KMODS)/load-order
 	@$(call locked_set,build --locks "$(LOCKS)" "$(LOCKED_OUT)")
 	@echo "$@: PASS, the files are in $(LOCKED_OUT)"
 
-run-test-locked-media: image live-iso packages $(MEDIUM_NEEDS)
-	@BUILD="$(BUILD)" MAKE="$(MAKE_COMMAND)" KERNEL="$(KERNEL)" PROGRAMS="$(MEDIUM_PROGRAMS)" \
+run-test-locked-media: image live-iso packages
+	@BUILD="$(BUILD)" MAKE="$(MAKE_COMMAND)" KERNEL="$(KERNEL)" \
 	    $(PYTHON) scripts/tests/locked-image-test.py "$(OVMF)"
 
-# The programs of the releases that stage10/programs.lock names, in $(RELEASED_PROGRAMS) (D-286).
-released-programs:
-	@$(PYTHON) -B scripts/released-programs.py stage10/programs.lock "$(SLOPCC_DOWNLOADS)" \
-	    "$(RELEASED_PROGRAMS)"
-
-released-programs-test:
-	@BUILD="$(BUILD)" $(PYTHON) -B scripts/tests/released-programs-test.py
-
 # The installer (D-284).
-run-test-medium: slopboot packages $(MEDIUM_NEEDS)
-	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" PROGRAMS="$(MEDIUM_PROGRAMS)" \
+run-test-medium: $(STAGE10_BASE) packages
+	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" \
 	    $(PYTHON) -B scripts/tests/medium-test.py "$(OVMF)"
 
 # Every suite that boots a medium through UEFI: one CI job (D-244). They are not in

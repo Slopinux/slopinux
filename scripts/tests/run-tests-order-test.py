@@ -44,7 +44,7 @@ def main():
     if len(sys.argv) != 2:
         sys.exit("usage: run-tests-order-test.py MAKE")
     order = suites(sys.argv[1])
-    if len(order) < 30:
+    if len(order) < 16:
         print("run-tests-order-test: FAIL: only %d suites in run-tests" % len(order))
         return 1
     print("run-tests-order-test: PASS (%d suites; the %d of the slopcc build after the "

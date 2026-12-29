@@ -1,93 +1,64 @@
-# The packages of the base system (D-245): `make packages` writes them to build/packages/.
+# The packages of the images (D-245), which locks name (D-250). Every program is built in the repository
+# of its component (D-287).
 #
-# programs: where each program of build/bin is in the package. In bin/ it is on the login
-# PATH, before /bin. libexec/ is for passwd, which a package may not have in bin/ (D-243),
-# and for programs that run only as /init of an image.
-# runtime: only for a package without programs, the packages that it installs, sorted.
-# version: raise it for every release; a published number is never used again.
-# repository: a program that is not built here. Only its place is, for the images that have it.
-# test-only: `make packages` leaves the package out, and only the Stage 6 image may use it.
+# programs: where each program is in the package. In bin/ it is on the login PATH, before /bin. libexec/
+# is for passwd, which a package may not have in bin/ (D-243), and for programs that run only as /init of
+# an image.
+# test-only: only the Stage 6 image may use it.
 
 [slopinit]
-version = "0.1.0"
-description = "Init system and service manager"
 programs = ["bin/slopinit"]
 
 [slopctl]
-version = "0.1.0"
-description = "Controls the services of slopinit"
 programs = ["bin/slopctl"]
 
 [sloplogd]
-version = "0.1.0"
-description = "Log daemon that writes the journal"
 programs = ["bin/sloplogd"]
 
 [sloplog]
-version = "0.1.0"
-description = "Reader of the journal of sloplogd"
 programs = ["bin/sloplog"]
 
 [slopbox]
-version = "0.1.0"
-description = "File, text, process and system commands in one program"
 programs = ["bin/slopbox"]
 
 [slopsh]
-version = "0.1.0"
-description = "Shell for scripts and interactive use"
 programs = ["bin/slopsh"]
 
 [slopuser]
-version = "0.1.0"
-description = "User accounts, passwords and login"
 programs = ["bin/getty", "bin/login", "bin/login-verify", "bin/slopuser", "libexec/passwd"]
 
 [slopnet]
-version = "0.1.0"
-description = "Network configuration and diagnosis"
 programs = ["bin/slopnet"]
 
 [spam]
-version = "0.1.0"
-description = "Package manager"
 programs = ["bin/spam"]
 
 [slopgfx]
-version = "0.1.0"
-description = "Graphical desktop, terminal and login"
 programs = ["bin/slopgfx"]
 
 [slopsetup]
-version = "0.1.0"
-description = "First boot setup of an installed system"
 programs = ["libexec/slopsetup"]
 
-# What an installed disk has (D-284): `spam bootstrap DIR slopbase` installs all of it. `make check`
-# compares the list with the programs of the disk image. A change of it needs a new version.
+[test-journal-record]
+programs = ["bin/test-journal-record"]
+test-only = true
+
+[test-crash-writer]
+programs = ["bin/test-crash-writer"]
+test-only = true
+
+[slopdisk]
+programs = ["bin/slopdisk"]
+
+[slopinstall]
+programs = ["libexec/slopinstall"]
+
+# The one package that is made here, by `make packages`: what an installed disk has (D-284). `spam
+# bootstrap DIR slopbase` installs all of it. `make check` compares the list with the programs of the disk
+# image. A change of it needs a new version, and a published number is never used again.
 [slopbase]
 version = "0.1.0"
 description = "The base system of an installed disk"
 programs = []
 runtime = ["slopbox", "slopctl", "slopinit", "sloplog", "sloplogd", "slopnet", "slopsetup", "slopsh",
            "slopuser", "spam"]
-
-[test-journal-record]
-version = "0.1.0"
-description = "Test program that writes one record to the journal"
-programs = ["bin/test-journal-record"]
-test-only = true
-
-[test-crash-writer]
-version = "0.1.0"
-description = "Test program that writes records which must survive a power cut"
-programs = ["bin/test-crash-writer"]
-test-only = true
-
-[slopdisk]
-repository = "Slopinux/slopdisk"
-programs = ["bin/slopdisk"]
-
-[slopinstall]
-repository = "Slopinux/slopinstall"
-programs = ["libexec/slopinstall"]

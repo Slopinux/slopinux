@@ -27,8 +27,8 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts"))
 import base_packages
 
-# Without slopbase, which the spam of this tree cannot sign (D-284).
-PACKAGES = {name: package["programs"] for name, package in base_packages.PACKAGES.items()
+# Without slopbase, which needs the others and could not stay when one is removed (D-284).
+PACKAGES = {name: package["programs"] for name, package in base_packages.EVERY.items()
             if package["programs"]}
 IN_IMAGE = (  # the packages with programs of the Stage 6 image
     "slopinit", "slopctl", "sloplogd", "sloplog", "slopbox", "slopsh", "slopuser",

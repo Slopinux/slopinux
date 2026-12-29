@@ -62,8 +62,6 @@ LIBRARY_SCRIPT = "#!/bin/slopsh\n# slopsh-version: 1\nset -eu\ncd /build/src/slo
 # spam package refuses root (D-112), and CI also runs this suite as root: release.py then
 # runs as this user. Group 0 lets it pass a /root that others may not enter.
 USER = {"user": 65534, "group": 0, "extra_groups": []} if os.geteuid() == 0 else {}
-# What the components' recipes ask for while slopcc's package has the C library (D-277).
-SLOPCC = "slopcc@>=0.1.2,<0.2.0"
 checks = 0
 
 # What stands between release.py and SPAM. FAULT is code that may change the result.
@@ -411,28 +409,16 @@ def test_without_recipe():
 
 
 def test_recipes():
-    """Step 3 of D-261 must name every recipe that takes the C library from slopcc's package: one
-    that is forgotten fails when slopcc no longer has it. Those of the components ask for a slopcc
-    that has it and is new enough (D-277); recipe-compiler-test tries what that means."""
-    text = (ROOT / "docs/DECISIONS.md").read_text()
-    step = re.search(r"\n  3\. New releases of every recipe .*?\((.*?)\)", text, re.S)
-    check(step, "docs/DECISIONS.md has no step 3 of D-261")
-    listed = set(re.findall(r"`([a-z0-9-]+)`", step[1]))
-    for script in sorted([*ROOT.glob("*/repository/recipe/build.sh.in"),
-                          *ROOT.glob("spam/recipes/*/build.sh.in")]):
-        path = script.relative_to(ROOT)
-        name = path.parts[0] if "repository" in path.parts else path.parts[2]
-        build = tomllib.loads(script.with_name("package.toml.in").read_text())[
-            "dependencies"]["build"]
+    """The recipes here ask for exactly the packages that they use. component-repository-test.py checks
+    those of the components."""
+    scripts = sorted(ROOT.glob("spam/recipes/*/build.sh.in"))
+    check(scripts, "there is no recipe in spam/recipes/")
+    for script in scripts:
+        build = tomllib.loads(script.with_name("package.toml.in").read_text())["dependencies"]["build"]
         asks = {entry.partition("@")[0] for entry in build}
         uses = set(re.findall(r"/deps/([a-z0-9-]+)", script.read_text()))
-        check(uses == asks, f"{path} uses {sorted(uses)} and asks for {sorted(asks)}")
-        library = re.search(r"/deps/slopcc/(lib|include)\b", script.read_text())
-        check(name in listed or not library,
-              f"{path} takes the C library from slopcc, but step 3 of D-261 does not name {name}")
-        wanted = "slopcc" if path.parts[0] == "spam" else SLOPCC
-        check(not library or wanted in build,
-              f"{path} takes the C library from slopcc, but asks for {build}, not {wanted}")
+        check(uses == asks, f"{script} uses {sorted(uses)} and asks for {sorted(asks)}")
+        check("slopcc" in build, f"{script} asks for {build}")
 
 
 def library(name, headers, recipe=True):

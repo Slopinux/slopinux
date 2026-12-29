@@ -2,7 +2,7 @@
 """Boot-test components in QEMU from their own directory and the SDK (D-240).
 
 `make run-tests` must pass in the future repository of each component that has a boot test
-tests/NAME/boot.sl, and must run that in the SDK's test image; split-test.py writes these
+tests/NAME/boot.sl, and must run that in the SDK's test image; component-repository-test.py writes these
 repositories (D-246, D-249). sloplibc has no such script: its libc-test must pass there
 as PID 1 (D-260). The other repositories in BUILD/test/sdk-boot/ are as sdk-test.py makes them: a
 component's directory, the unpacked archive and a Makefile. slophello must boot as PID 1. The
@@ -23,11 +23,11 @@ import subprocess
 import sys
 import time
 
-spec = importlib.util.spec_from_file_location("split_test",
-                                              Path(__file__).with_name("split-test.py"))
-split_test = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(split_test)
-sdk_test = split_test.sdk_test
+spec = importlib.util.spec_from_file_location(
+    "repositories", Path(__file__).with_name("component-repository-test.py"))
+repositories = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(repositories)
+sdk_test = repositories.sdk_test
 
 WORK = sdk_test.BUILD / "test" / "sdk-boot"
 PASS = "[result] boot-test: PASS"
@@ -67,14 +67,14 @@ RUN = {
                           "boot-test-slopsetup: PASS"),
 }
 # The components whose own repository boots them.
-SPLIT = [name for name in split_test.components()
-         if name in RUN or (split_test.ROOT / "tests" / name / "boot.sl").is_file()]
+OWN = [name for name in repositories.components()
+         if name in RUN or (repositories.ROOT / "tests" / name / "boot.sl").is_file()]
 # Repository, target, more arguments for make, whether it passes, a whole line of the serial log
 # and a part of what make prints.
 BOOTS = [
     ("slopbox", "boot-test-hangs", ["TIMEOUT=30"], False,
      "[test] hanging", "did not exit within 30s"),
-    *((f"split/{name}/repository", target, [], True, line, message) for name in SPLIT
+    *((f"own/{name}/repository", target, [], True, line, message) for name in OWN
       for target, line, message in [RUN.get(name, ("run-tests", PASS, f"boot-test-{name}: PASS"))]),
     ("slopbox", "boot-test-imitates", [], False,
      "[result] boot-test: FAIL (exit status 1)", "FAIL"),
@@ -125,14 +125,14 @@ def boot(repository, target, args, passes, line, message):
 def main():
     shutil.rmtree(WORK, ignore_errors=True)
     sdk_test.repository(WORK / "slopbox", ["slopbox"], SLOPBOX)
-    for name in SPLIT:
-        (WORK / "split" / name).mkdir(parents=True)
-        split = split_test.write(WORK / "split" / name, name)
-        (split / "build").mkdir()
-        for archive in (sdk_test.ARCHIVE, *split_test.LIBRARIES):
-            shutil.copy(archive, split / "build")  # so that make need not download it
-        for header in split_test.HEADERS:
-            there = split / header.relative_to(split_test.ROOT)
+    for name in OWN:
+        (WORK / "own" / name).mkdir(parents=True)
+        repository = repositories.write(WORK / "own" / name, name)
+        (repository / "build").mkdir(exist_ok=True)
+        for archive in (sdk_test.ARCHIVE, *repositories.LIBRARIES):
+            shutil.copy(archive, repository / "build")  # so that make need not download it
+        for header in repositories.HEADERS:
+            there = repository / header.relative_to(repositories.ROOT)
             there.parent.mkdir(parents=True)
             shutil.copy(header, there)
     for name, text in SCRIPTS.items():
