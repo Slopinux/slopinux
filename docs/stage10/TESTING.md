@@ -1,8 +1,9 @@
 # stage10 tests
 
 The programs of the first boot and of the installer have tests of their own:
-[slopsetup](../slopsetup/TESTING.md) and
-[slopinstall](../slopinstall/TESTING.md).
+[slopsetup](../slopsetup/TESTING.md), and
+[slopinstall](https://github.com/Slopinux/slopinstall) and
+[slopdisk](https://github.com/Slopinux/slopdisk) in their own repositories.
 
 Shared rules, deadlines and quality gates: [TESTING.md](../TESTING.md). Statements that cite
 STATUS.md for a result from before 2026-12-22 mean [STATUS-ARCHIVE.md](../STATUS-ARCHIVE.md).
@@ -15,27 +16,27 @@ STATUS.md for a result from before 2026-12-22 mean [STATUS-ARCHIVE.md](../STATUS
   builds and audits the EFI image; `make -C slopboot firmware-test` exercises
   eight failure paths in OVMF. `run-test-live` checks the SlopBoot title,
   automatic start and USB keyboard selection of verbose mode against
-  `/proc/cmdline`. `run-test-stage10` checks SlopBoot output on every
-  installer and installed-disk boot.
+  `/proc/cmdline`. `run-test-stage10` and `run-test-medium` check SlopBoot output on every
+  boot.
 - `make run-tests-media` runs `run-test-stage10`, `run-test-live`, `run-test-locked-media` and
   `run-test-medium`, which can run side by side. It is a CI job of its own and not part of
   `run-tests`, which must not need the media tools (D-244). The first two write the serial output of
   every boot to `build/logs/stage10-*.log` and `build/logs/live-*.log`, and `run-test-live` its
   screenshots to `build/logs/live-*.ppm`; CI keeps them.
 - `make run-test-locked-media` publishes the base packages with keys made for the run and
-  uses the owners' targets `make image-locks` and `make locked-images` (D-250). The disk, the
-  installer and Live must be byte for byte those of `make iso live-iso`, which the other two
-  suites boot, and the reports must be what these images hold (D-251). When one of the three is
+  uses the owners' targets `make image-locks` and `make locked-images` (D-250). The disk
+  and Live must be byte for byte those of `make image live-iso`, which two other
+  suites boot, and all reports must be what the images hold (D-251). When one of the three is
   refused, or the last replacement fails, the images and locks of before must all stay, and a
   place outside the allowed ones must be refused before anything there is changed. A second pair of
-  valid locks gives the installer another version of `slopnet` than the disk beside it:
-  `slopinux.iso.disk.report` must describe the disk in the installer, and `image_contents.py` must
+  valid locks gives the installer another version of `slopnet` than the disk image beside it:
+  `slopinux.iso.disk.report` must describe the disk that is installed, and `image_contents.py` must
   refuse the installer without that report, with that of `slopinux.img` in its place and with a
   changed one. It boots the disk built from its lock to the first question of the setup. What
   must stop such a build is tested by `make locked-image-test` in `check`. `TIMEOUT` is 180 s
   as in `run-test-stage10`; the boot takes 3 s with KVM and the whole suite about a minute. The console
   is in `build/logs/locked-disk.log`.
-- `make run-test-medium` tests the installer from packages (D-284), with the released `spam`, `slopdisk` and
+- `make run-test-medium` tests the installer (D-284), with the released `spam`, `slopdisk` and
   `slopinstall` that `stage10/programs.lock` names (D-286). `MEDIUM_PROGRAMS=DIR` takes these three from DIR
   instead, and any other program of the images that is there; the rest comes from this tree. It signs all
   packages with keys made for the run, writes a lock, builds the medium twice with the same bytes, and
@@ -45,10 +46,11 @@ STATUS.md for a result from before 2026-12-22 mean [STATUS-ARCHIVE.md](../STATUS
   medium: a used disk, a small one, a wrong answer, Ctrl-C and a medium whose metadata has expired must leave
   the disk as it was. On a blank 512 MiB disk it installs, sets up the accounts, lets a user change the
   password, upgrades every package, rolls back, and boots after each step. `/bin/passwd` must follow both
-  ways. It makes 132 checks in three minutes with KVM; `TIMEOUT` is 180 s per boot. The consoles are in
+  ways. After the confirmation, QMP counts what is read from the disk: at least the size of all programs must come
+  back from it when the packages are verified. It makes @MEDIUM@ checks in three minutes with KVM; `TIMEOUT` is 180 s per boot. The consoles are in
   `build/logs/medium-*.log`.
-- The first two suites first check that the files in their ISO belong to user and group 0, so that
-  the ISO does not depend on who builds it (#491).
+- `run-test-live` and `run-test-medium` first check that the files in their ISO belong to user and group 0, so
+  that the ISO does not depend on who builds it (#491).
 - `make run-test-live` boots the Live ISO six times through OVMF. Optical
   boots cover the timeout and `G`; a 1 GiB USB stick with xHCI keyboard
   and PS/2 disabled covers `T`, `V` and `G` with and without a USB mouse.
@@ -66,8 +68,7 @@ STATUS.md for a result from before 2026-12-22 mean [STATUS-ARCHIVE.md](../STATUS
   This snapshot cannot detect earlier transient read-only mounts.
   Default `TIMEOUT` of each boot: 240 s, by D-081's rule from the slowest TCG boot,
   55.2 s on the developer host (2026-12-23; 29 to 49 s with KVM).
-- `make stage10-test` (in `check`) needs the audited installer and first-boot
-  programs and checks the partition table, staged file modes under different
+- `make stage10-test` (in `check`) checks the partition table, staged file modes under different
   source and builder umasks, and slopbox links against `BASE_COMMANDS` in
   `scripts/release.py`. For the Stage 6 image, the disk and Live, with programs
   from a `bin` directory and from an installed profile, the list of files that
@@ -80,12 +81,8 @@ STATUS.md for a result from before 2026-12-22 mean [STATUS-ARCHIVE.md](../STATUS
   QEMU that hangs at power-off it checks that `run-test-stage10` and `run-test-live` keep the
   last output.
   `make run-test-stage10` is a
-  separate media gate requiring the optional UEFI tools (D-228). It boots
-  OVMF without `-kernel`, rejects wrong-sized and nonempty disks, cancels
-  an install, installs to a blank disk and compares every byte with the
-  generated image. QMP measures reads on the target alone from the confirmation
-  prompt to guest poweroff, excluding the initial blank scan. At least 321 MiB
-  must reach virtio. Three disk-only boots check resuming provisioning after
+  separate media gate requiring the optional UEFI tools (D-228). It boots a copy of the
+  disk image with OVMF, without `-kernel`. Three boots check resuming provisioning after
   mismatched passwords, both logins and a persistent marker. `TIMEOUT`
   bounds each boot (default 180 s; the slowest TCG boot took 12.3 s on the developer
   host, 2026-12-23).

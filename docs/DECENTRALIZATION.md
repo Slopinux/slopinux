@@ -198,10 +198,11 @@ hold programs only; recipes that build them inside Slopinux are not part of this
 
 Item 1 is done: the CI job `make run-tests-media` boots the disk, the installer and Live
 (D-244). Item 2 is done: `prepare_tree` in `scripts/stage10.py` writes the root tree of the
-Stage 6 image, of the disk, which the installer carries, and of Live (D-247). The build of
+Stage 6 image, of the disk image and of Live (D-247), and `template` and `iso` there those of
+the disk that the installer installs and of the installer, from the packages (D-284). The build of
 item 3 exists and is tested with keys made by the test (D-250). Item 4 is done: every build
-writes `IMAGE.report` beside the image, and that of the installer also a report of the disk in
-it, `slopinux.iso.disk.report` (D-251). Still open for phase 2: the first real locks. The next
+writes `IMAGE.report` beside the image, and that of the installer also a report of the disk
+that it installs, `slopinux.iso.disk.report` (D-251). Still open for phase 2: the first real locks. The next
 section has the steps.
 
 Done when: every program in a released image comes from a verified package, all four images
@@ -228,15 +229,16 @@ every image is a development image, built from this tree. Only an owner signs, p
    ([LIVE-REPO.md](spam/LIVE-REPO.md#publishing)). All base packages must be in the one repository
    that the images use (D-256). Leave out a component that has moved: its
    package comes from its own release ([step 8](#moving-a-component)). A version never has two
-   archives. The locks name `slopsetup` and `slopinstall`, not `stage10-firstboot` and
-   `stage10-install` (D-279).
+   archives. The lock of the installer needs `slopinstall` 0.2.0 or later.
 3. **Owner or agent:** on the system that will build the images, best the container and
    package snapshot of CI, write the locks. `HEX` is the fingerprint of `core` that a client gives
-   to `spam repo add`, and `FILE` the CA file for `https`.
+   to `spam repo add`, and `FILE` the CA file for `https`. `MEDIUM.tar` is the metadata for the
+   installer, which `admin.py medium core MEDIUM.tar` signs on the server for 31 days (D-284). The
+   installer cannot install after that time, and nobody can build the same one without this file.
 
    ```sh
    make image-locks SPAM_REPO=https://spam.piwo.ovh/core SPAM_REPO_NAME=core \
-       SPAM_ROOT_SHA256=HEX SPAM_CA=FILE
+       SPAM_ROOT_SHA256=HEX SPAM_CA=FILE SPAM_METADATA=MEDIUM.tar
    git add -N packages/*.lock && git diff packages/
    ```
 
@@ -264,11 +266,11 @@ every image is a development image, built from this tree. Only an owner signs, p
    `build/locked/` stay as they were.
 
    ```sh
-   make locked-images SPAM_REPO=https://spam.piwo.ovh/core SPAM_CA=FILE
+   make locked-images SPAM_REPO=https://spam.piwo.ovh/core SPAM_CA=FILE SPAM_METADATA=MEDIUM.tar
    ```
 
 6. **Agent:** compare the reports with the images, for the installer also the report of the
-   disk in it, then boot exactly these files with the suites of the media:
+   disk that it installs, then boot exactly these files with the suites of the media:
 
    ```sh
    (cd build/locked && python3 ../../scripts/tests/image_contents.py \
@@ -276,6 +278,9 @@ every image is a development image, built from this tree. Only an owner signs, p
    python3 scripts/tests/stage10-test.py build/locked /usr/share/edk2/x64/OVMF.4m.fd
    python3 scripts/tests/live-iso-test.py build/locked /usr/share/edk2/x64/OVMF.4m.fd
    ```
+
+   `run-test-medium` makes its own installer, so install one system from this one by hand, on an
+   empty disk in a virtual machine ([guide](../README.md#stage-10-install-in-a-disposable-uefi-vm)).
 
 7. **Open:** nobody has decided yet who publishes the images, where, and how a user checks
    them. An owner does it, after the two reviews that [stage10](stage10/STATUS.md) still names.

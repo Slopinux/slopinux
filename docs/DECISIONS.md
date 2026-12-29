@@ -301,7 +301,7 @@ one and mark the old one `Superseded by D-NNN`.
 | D-281 | A package may have programs in `bin/` and in `libexec/` (amends D-264) | project (this file) |
 | D-282 | How the account programs get their repository; the images with the console login stay here | project (this file) |
 | D-283 | The builds here take the pinned release of our kernel (completes D-257, replaces D-010 here) | project (this file) |
-| D-284 | A disk is installed from packages, and Slopinux is a rolling release (will replace D-228's installer) | project (this file) |
+| D-284 | A disk is installed from packages, and Slopinux is a rolling release (replaces D-228's installer) | project (this file) |
 | D-285 | A component may consist of `slopsh` scripts (completes D-240, D-265) | project (this file) |
 | D-286 | The tests here take released programs from GitHub release pages, pinned by SHA-256 (completes D-278, D-284) | project (this file) |
 
@@ -1382,7 +1382,7 @@ one and mark the old one `Superseded by D-NNN`.
 ## D-228 — Stage 10 UEFI media and blank-disk installation
 
 - **Date:** 2026-12-21 · **Status:** proposed for review.
-  The bootloader choice is superseded by D-230. D-284 will replace the installer.
+  The bootloader choice is superseded by D-230. D-284 replaces the installer.
 - **Problem:** boot a persistent installation without QEMU supplying the kernel
   and without exposing the Stage 6 test credentials.
 - **Choice:** target a single QEMU virtio disk, x86-64 OVMF and the kernel EFI
@@ -4284,12 +4284,11 @@ one and mark the old one `Superseded by D-NNN`.
 
 ---
 
-## D-284 — A disk is installed from packages, and Slopinux is a rolling release (will replace D-228's installer)
+## D-284 — A disk is installed from packages, and Slopinux is a rolling release (replaces D-228's installer)
 
 - **Date:** 2026-12-28 · **Status:** the owner (ZBager) decided points 1, 3 and 5, that `slopbase` is defined
   here, and that the disk program has its own repository. The rest is proposed for review. The
-  medium exists (`run-test-medium`), but it needs programs that are not released yet. Until it can be
-  built from published packages, D-228's installer stays.
+  medium is `slopinux.iso` since 2026-12-29, and D-228's installer is gone.
 - **Problem:** the ISO copies a finished disk image. The installed disk has copies of the programs in `/bin`
   and no SPAM state, so `spam upgrade` cannot update the programs that the system really uses
   ([#580](https://github.com/Slopinux/slopinux/issues/580)).

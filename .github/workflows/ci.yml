@@ -117,7 +117,7 @@ jobs:
           - target: run-tests-media
             user: slop
             dir: /home/slop/slopinux
-            build: iso live-iso
+            build: image live-iso
             packages: clang lld dosfstools mtools libisoburn edk2-ovmf
             submodules: true
           - target: slopcc-components-test

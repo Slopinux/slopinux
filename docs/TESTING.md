@@ -953,7 +953,7 @@ A manual TCG run keeps
 |---|---|---|---|
 | `make check` | `make -j all`, then `make check` | ordinary user `slop` (with the supplementary group `slopextra`, D-083) | `check-reports` |
 | `make run-tests` | `make -j all`, then `make run-tests` with `QEMU_ACCEL=kvm` | ordinary user `slop` (with `slopextra`) | `run-tests-reports` |
-| `make run-tests-media` | `make -j iso live-iso`, then `make run-tests-media` with `QEMU_ACCEL=kvm`: `run-test-stage10`, `run-test-live`, `run-test-locked-media` and `run-test-medium` side by side ([stage10](stage10/TESTING.md)). Only this job installs the media tools and checks out SlopBoot (D-244) | ordinary user `slop` (with `slopextra`) | `run-tests-media-reports` |
+| `make run-tests-media` | `make -j image live-iso`, then `make run-tests-media` with `QEMU_ACCEL=kvm`: `run-test-stage10`, `run-test-live`, `run-test-locked-media` and `run-test-medium` side by side ([stage10](stage10/TESTING.md)). Only this job installs the media tools and checks out SlopBoot (D-244) | ordinary user `slop` (with `slopextra`) | `run-tests-media-reports` |
 | `make slopcc-components-test` | `make -j all`, then `make slopcc-components-test`: the slopcc build, then every component's host suite on it and slopsh's on the `-O1` build (D-151 choice 28), each with a `suite-time:` line (D-149 choice 1); six suites have longer time limits than on GCC's build (D-149 question C) | ordinary user `slop` (with `slopextra`) | `slopcc-components-test-reports` (with `reports/` and `logs/` of `build/slop-run`, `slop-ubsan`, `slop-O1-run` and `slop-O1-ubsan`) |
 | `make check (root)` | the same | root, Docker's default capabilities | `check-root-reports` |
 

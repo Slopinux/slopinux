@@ -2,7 +2,6 @@
 as output."""
 import errno
 import gzip
-import hashlib
 import os
 from pathlib import Path
 import shutil

@@ -887,14 +887,14 @@ Targets, created as the stages need them:
 | `make run-test-stage6-packages` | Install, update and roll back the `slopuser` package on the root image; `passwd` must stay the set-user-ID `/bin/passwd` and work (D-243) | 6 |
 | `make run-test-stage6-crash` | Kill the VM with SIGKILL during fsynced writes three times; every next boot must replay the journal, mount `/` read-write, log in and keep every acknowledged record | 6 |
 | `make run-test-userdb-recovery` | Boot a copy of the root image five times: unsafe account files refused by login and a `user =` unit, a damaged `/etc/passwd` reported as `FILE:LINE`, repaired from a `slop.rescue` shell, then normal logins | 6 |
-| `make slopsetup` / `slopinstall` | Build/audit the program of the first boot / the installer | 10 |
-| `make slopsetup-test` / `slopinstall-test` | Run their source without its effects: the input checks and the order of the steps (D-264, run by `make check`) | 10 |
+| `make slopsetup` | Build/audit the program of the first boot | 10 |
+| `make slopsetup-test` | Run its source without its effects: the input checks and the order of the steps (D-264, run by `make check`) | 10 |
 | `make image` | Bootable disk image | 10 |
-| `make iso` | Bootable ISO | 10 |
+| `make iso` | The installer, with the packages of this tree and throwaway keys: only for a virtual machine (D-284) | 10 |
 | `make live-iso` | Bootable ISO that runs in RAM | 10 |
 | `make image-locks` / `make locked-images` | For a release: write `packages/IMAGE.lock` for the disk, the installer and Live from a SPAM repository / build them from these locks into `build/locked/`. Either all three are replaced or none (D-250) | 10 |
-| `make run-test-locked-media` | The same two targets with a repository and keys of the test: the same bytes as `make iso live-iso`, and one boot of the disk (D-250) | 10 |
-| `make run-tests-media` | Boot the disk, the installer (`run-test-stage10`) and Live (`run-test-live`) through UEFI and SlopBoot (D-244), `run-test-locked-media`, and the installer from packages (`run-test-medium`, D-284) | 10 |
+| `make run-test-locked-media` | The same two targets with a repository and keys of the test: the same bytes as `make image live-iso`, and one boot of the disk (D-250) | 10 |
+| `make run-tests-media` | Boot the disk (`run-test-stage10`), the installer (`run-test-medium`, D-284) and Live (`run-test-live`) through UEFI and SlopBoot (D-244), and `run-test-locked-media` | 10 |
 | `make clean` | Remove `build/` | 0 |
 
 Implemented from Stage 1: `sloplibc/` is archived as `build/lib/libsloplibc.a` and linked
@@ -944,8 +944,8 @@ network drivers are requested (D-100).
   targets build images for development, from the programs of this tree.
 - `scripts/image_report.py` writes `IMAGE.report` beside each of these images: every file,
   link, directory, FIFO and device with its mode, SHA-256, package, version and source
-  (D-251). The installer also gets `slopinux.iso.disk.report`, about the disk in it, which
-  can be another one than `slopinux.img`. For a program it runs the four checks of the ELF
+  (D-251). The installer also gets `slopinux.iso.disk.report`, about the disk that it installs.
+  That disk has other files than `slopinux.img`, because its programs are packages (D-284). For a program it runs the four checks of the ELF
   audit (§4.1) that need no linker map, because a package has none, and a finding stops the
   build. That does not replace the full audit, which `make` runs before a program is used.
 - All outputs under `build/` (`build/obj`, `build/bin`, `build/rootfs`, `build/reports`,
@@ -1190,7 +1190,7 @@ sloptls/     TLS library in Rust: X.509, chain validation, host names (D-115, do
 slopauth/    library that the account programs share: passwords, attempts, account files (D-270)
 login-images/  the images that test the console login with the programs of many components (D-282)
 slopuser/    account tool, getty, login, login-verify and passwd (Stage 6)
-stage10/     rules of the bootable media; slopsetup/ and slopinstall/ are their two programs
+stage10/     rules of the bootable media; slopsetup/ is the program of the first boot
 test-journal-record/  test-crash-writer/   test programs of the Stage 6 image (D-265)
 slopgfx/     framebuffer drawing, desktop, private display channel, Counter, Palette, Bars and terminal
 tests/       cross-component and system (QEMU) tests

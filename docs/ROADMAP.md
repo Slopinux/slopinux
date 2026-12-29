@@ -896,8 +896,8 @@ are separate milestones.
 
 ## Stage 10 — Complete distribution
 
-1. QEMU x86-64 UEFI (D-228): `make image`, `make iso`, text installer,
-   first-boot accounts and `make run-test-stage10` (implemented). See the
+1. QEMU x86-64 UEFI (D-228): `make image`, first-boot accounts and `make run-test-stage10`; `make iso`,
+   the text installer from packages (D-284), and `make run-test-medium` (implemented). See the
    [VM installation guide](../README.md#stage-10-install-in-a-disposable-uefi-vm).
 2. [Slopinux Live](../README.md#stage-10-slopinux-live) (D-229): hybrid
    UEFI ISO, RAM-only text and graphical sessions selected in SlopBoot
