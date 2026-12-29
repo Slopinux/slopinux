@@ -328,8 +328,9 @@ one is [`sdk-2`](https://github.com/Slopinux/slopinux/releases/tag/sdk-2), of 20
 refuses incomplete answers in its test image, and `sloplibc` with the debug allocator in `sdk/test/`, for
 `sloplogd` (D-273). The newest is [`sdk-4`](https://github.com/Slopinux/slopinux/releases/tag/sdk-4), of
 2026-12-28: it makes a library's package with its recipe (D-280), knows programs in `libexec/` (D-281) and
-takes a component that is only a `slopsh` script (D-285). `slophello`'s own repository uses the SDK, the
-generator and the shared CI too.
+takes a component that is only a `slopsh` script (D-285). Number 5 is not published yet: it boots the pinned
+kernel, has `sloplibc` 0.1.1 and starts one round of releases (D-288). `slophello`'s own repository uses the
+SDK, the generator and the shared CI too.
 
 **3B, `slopfetch`.** It has its own repository with its history. Its first release from there,
 0.1.3, was installed from `dev` and built from the recipe in QEMU. It is in no image (D-268), so its

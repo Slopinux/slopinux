@@ -27,8 +27,7 @@ SLOPLIBC_CANDIDATE :=
 SLOPCRYPTO_INCLUDE := slopcrypto/include
 INCLUDES   := -I$(SLOPLIBC_INCLUDE) -Isloplibc/arch/x86_64 -Islopinit -Isloplogd
 # The kernel of the images and of every QEMU suite is the release that scripts/kernel.lock pins
-# (D-283). KERNEL=FILE takes another one. toolchain.mk, which the SDK shares, has the build host's
-# kernel as its default, so this comes first.
+# (D-283). KERNEL=FILE takes another one.
 KERNEL ?= $(BUILD_ABS)/kernel/vmlinuz
 include scripts/toolchain.mk
 

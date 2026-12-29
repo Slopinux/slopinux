@@ -324,8 +324,8 @@ QEMU loads the same file with `-kernel -initrd` for the test images.
 the bzImage header by `scripts/kernel-version.py`. A missing or unset kernel fails with a message
 naming `KERNEL=`.
 
-A component's repository still boots the kernel of the build host by default,
-`/boot/vmlinuz-linux-zen` (D-010), because `toolchain.mk` in the SDK says so.
+A component's repository boots the same kernel from SDK 5 on: the SDK has the lock and the program
+(D-288). With an older SDK it still boots the build host's `/boot/vmlinuz-linux-zen` (D-010).
 
 ## 4. Toolchain
 
@@ -763,7 +763,7 @@ by themselves; for any other one use `make source-tree && make -C build/source T
 `build/downloads/`, so only a new pin needs the network.
 
 To try a component in the images before its release, copy its `build/release/release.tar` or CI's file to
-`build/downloads/slopcc-SHA256.tar` and write that SHA-256 into `releases/programs.lock`. The line in
+`build/downloads/SHA256` and write that SHA-256 into `releases/programs.lock`. The line in
 `releases/sources.lock` can name any commit that the repository on GitHub has. `make check` refuses to
 merge a version without a record in `packages/released.txt`.
 

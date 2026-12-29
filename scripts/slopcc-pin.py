@@ -6,7 +6,7 @@ usage: slopcc-pin.py LOCK DOWNLOADS OUT
 LOCK is slopcc-build/slopcc.lock or, in a library's repository, slopcc.release (D-280). It is one
 line as in the NAME.lock of a component's repository: the SHA-256 and the https address of the
 release.tar that slopcc's CI made and an owner put on the release page. The file is kept as
-DOWNLOADS/slopcc-SHA256.tar, and curl runs only if it is not there with that sum.
+DOWNLOADS/SHA256, and curl runs only if it is not there with that sum.
 
 OUT then has, for each package NAME of the release,
   packages/NAME/{package.toml,payload/}          the tree for `spam package`
@@ -44,7 +44,7 @@ def mode_of(name):
 
 def fetch(digest, url, downloads):
     """The bytes of the archive, from downloads or from the network."""
-    kept = downloads / f"slopcc-{digest}.tar"
+    kept = downloads / digest
     if kept.is_file():
         content = kept.read_bytes()
         if hashlib.sha256(content).hexdigest() == digest:

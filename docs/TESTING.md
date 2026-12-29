@@ -502,7 +502,8 @@ reports are in `build/source/build/reports/`. A component's own suites run in it
   SDK's test image; for `spam` it is only `make boot-test-spam`, because its other QEMU suites
   take minutes and run in its CI. A boot has the time limit of the component's repository, unless
   `TIMEOUT` is given here: 60 s, for `slopuser` 300 s. `sloplibc` has no such script and boots `libc-test`
-  with `make run-test-libc`. The two programs of Stage 10 boot twice: alone as PID 1, where they must
+  with `make run-test-libc`. Without `KERNEL=FILE` here each repository must fetch and boot the kernel that the
+  SDK pins (D-288): the console has to show its version. The two programs of Stage 10 boot twice: alone as PID 1, where they must
   give up and power off, and with their `boot.sl`. `slophello` must boot as PID 1 from its own directory and
   the unpacked archive. With this build's `slopinit` as the component's program a boot test
   must pass.
@@ -533,7 +534,8 @@ reports are in `build/source/build/reports/`. A component's own suites run in it
   The test requires a clear refusal of wrong versions, placeholders, manifests, sources,
   programs, names and output directories, of changed inputs, and when SPAM signs differently the
   second time, fails to publish, returns another recipe, does not update, or installs other files
-  or modes. The source archive of a library must unpack to one directory and have the same bytes
+  or modes. A package that needs another one to run is tried with that one beside it (`--beside`, D-288): SPAM must
+  install both, and a package that is there without being needed, or a wrong file of it, must be noticed. The source archive of a library must unpack to one directory and have the same bytes
   when it is made again (D-254). A library's package is tried with a stand-in made from
   `sloplibc`'s headers, `start.o` and `libsloplibc.a` (D-261): an update adds, changes and
   removes headers, and one that is left, missing or old after the update or the rollback must be

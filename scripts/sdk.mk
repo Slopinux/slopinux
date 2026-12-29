@@ -35,6 +35,19 @@ SLOPCRYPTO_INCLUDE   := $(if $(SLOPCRYPTO_CANDIDATE),slopcrypto/include,$(SDK)/s
 INCLUDES   := -I$(SLOPLIBC_INCLUDE) -I$(SLOPCRYPTO_INCLUDE)
 include $(SDK)/toolchain.mk
 
+# The kernel of the boot tests is the release that kernel.lock pins, as in the Slopinux repository
+# (D-283, D-288). It is fetched for the QEMU suites, and for each other target that needs $(KERNEL), such
+# as the drivers for an image, if its rule names $(PINNED_KERNEL). KERNEL=FILE takes another one.
+KERNEL ?= $(BUILD_ABS)/kernel/vmlinuz
+# Where what is fetched is kept. A make that a suite starts with a BUILD of its own uses the same place.
+export SLOPCC_DOWNLOADS ?= $(BUILD)/downloads
+PINNED_KERNEL :=
+ifeq ($(origin KERNEL),file)
+PINNED_KERNEL := $(KERNEL)
+# Where kernel-module.py finds the lists of its drivers.
+export MODULES_ROOT := $(BUILD_ABS)/kernel/lib/modules
+endif
+
 # The names the rules of the components use. The audit accepts only linker inputs below
 # build/, so the objects and archives are copied there.
 SDK_LIB := $(BUILD)/sdk
@@ -89,7 +102,14 @@ $(SLOPLIBC_RLIB): $(wildcard $(SDK)/sloplibc/rust/*.rs)
 	    --emit=link,dep-info=$(RUST_DEPS)/sloplibc.d sloplibc/rust/lib.rs
 endif
 
-# Boot tests in QEMU (D-240). KERNEL is the host's kernel image (D-010) and TIMEOUT the
+ifneq ($(PINNED_KERNEL),)
+# Always run: it compares the content. An unchanged kernel keeps its time.
+.PHONY: pinned-kernel-check
+$(PINNED_KERNEL): pinned-kernel-check
+	@$(PYTHON) -B $(SDK)/kernel-pin.py $(SDK)/kernel.lock "$(SLOPCC_DOWNLOADS)" $(BUILD_ABS)/kernel
+endif
+
+# Boot tests in QEMU (D-240). KERNEL is the kernel image, see above, and TIMEOUT the
 # seconds a boot may take (default 60); run-qemu.sh describes QEMU_MEM and the like.
 # $(1): the test's name, $(2): what the console must show as a whole line, $(3): the archives
 # that make the initramfs. The machine must also power off by itself and not panic.
@@ -108,7 +128,7 @@ endef
 define BOOT_TEST
 QEMU_SUITES += boot-test-$(1)
 .PHONY: boot-test-$(1)
-boot-test-$(1): $(2) $(3:%=$(BUILD)/.audit-%)
+boot-test-$(1): $(2) $(3:%=$(BUILD)/.audit-%) $(PINNED_KERNEL)
 	@rm -rf $(BUILD)/boot/$(1)
 	@mkdir -p $(BUILD)/boot/$(1)/bin
 	@cp $(2) $(BUILD)/boot/$(1)/test
@@ -125,7 +145,7 @@ endef
 define BOOT_INIT
 QEMU_SUITES += boot-test-$(1)
 .PHONY: boot-test-$(1)
-boot-test-$(1): $(BUILD)/.audit-$(1)
+boot-test-$(1): $(BUILD)/.audit-$(1) $(PINNED_KERNEL)
 	@rm -rf $(BUILD)/boot/$(1)
 	@mkdir -p $(BUILD)/boot/$(1)
 	@cp $(BIN)/$(1) $(BUILD)/boot/$(1)/init

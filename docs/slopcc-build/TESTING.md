@@ -14,7 +14,7 @@ quality gates: [TESTING.md](../TESTING.md). "README" below is
 downloads it once to `build/downloads/`, checks it and unpacks it to `build/slopcc-packages/`. For
 **a new release** change this one line, then run the suites below. Tools of your own are tried with
 `make SLOPB_TOOLS=/path/to/bin slopcc-components-test`. To try a candidate of `release.tar` before
-it is on the release page, put it at `build/downloads/slopcc-SHA256.tar` and its line in the lock:
+it is on the release page, put it at `build/downloads/SHA256` and its line in the lock:
 make fetches nothing when that file has the right sum.
 
 ## The suites
@@ -129,8 +129,8 @@ make fetches nothing when that file has the right sum.
   and both initramfs images byte for byte; it is apart from `repro-check` and these
   targets are the last of `make check`, so that a failure of the slopcc build stops no
   default-build target (D-145 choice 13). Since Stage 8 #14n (D-219) it also compares the
-  `SHA256SUMS` of `slophello`'s package and recipe, and the program in it with
-  `build/slop/bin/slophello`. The `slopld` form takes `--wrap=NAME`
+  `SHA256SUMS` of `slophello`'s package and recipe, and the program that the two commands of its recipe
+  give with the library of this build with `build/slop/bin/slophello`. The `slopld` form takes `--wrap=NAME`
   (a C identifier) between `-Map=FILE.map` and `-o` only; 12 of the 48 cases cover it.
   Since Stage 8 #14j (D-149, README §17) the same build, check,
   comparison and `slopcc-libc-repro` cover every other C component and the components'

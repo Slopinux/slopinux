@@ -11,7 +11,10 @@ ways and exits 1, one that is killed, one that hangs, a test image without a scr
 that prints the expected text in a longer line. A program slopinit must run as /init: with this
 build's slopinit a boot test passes, with slophello in its place it fails.
 
-Environment: that of sdk-test.py, and KERNEL and optionally MODULES_ROOT, TIMEOUT and QEMU_ACCEL.
+Without KERNEL every repository must take the kernel that kernel.lock in the SDK pins (D-288).
+
+Environment: that of sdk-test.py, SLOPCC_DOWNLOADS, and optionally KERNEL with MODULES_ROOT, TIMEOUT
+and QEMU_ACCEL.
 """
 from concurrent.futures import ThreadPoolExecutor
 import importlib.util
@@ -31,6 +34,8 @@ sdk_test = repositories.sdk_test
 
 WORK = sdk_test.BUILD / "test" / "sdk-boot"
 PASS = "[result] boot-test: PASS"
+# The first line of the kernel that this repository, and so the SDK, pins.
+PINNED = "Linux version " + re.search(r"kernel-([0-9.]+)-", (repositories.ROOT / "scripts/kernel.lock").read_text())[1]
 SCRIPTS = {
     "imitates": f"""echo "boot-test: PASS"
 echo "{PASS}"
@@ -44,7 +49,7 @@ exit 1
 SLOPBOX = "".join(f"$(eval $(call BOOT_TEST,{name},{name}.sl,slopbox))\n"
                   for name in (*SCRIPTS, "absent")) + """
 define BASE_ONLY
-boot-test-base-only: $(BUILD)/.audit-slopbox
+boot-test-base-only: $(BUILD)/.audit-slopbox $(PINNED_KERNEL)
 	@mkdir -p $(BUILD)/boot
 $(call BOOT,base-only,[result] boot-test: PASS,$(SDK)/image/base.cpio)
 endef
@@ -90,13 +95,13 @@ BOOTS = [
 
 
 def make(repository, *args):
-    settings = [f"{n}={os.environ[n]}" for n in ("KERNEL", "MODULES_ROOT", "TIMEOUT", "QEMU_ACCEL")
-                if os.environ.get(n)]
+    kernel = ("KERNEL", "MODULES_ROOT") if os.environ.get("KERNEL") else ()
+    settings = [f"{n}={os.environ[n]}" for n in (*kernel, "TIMEOUT", "QEMU_ACCEL") if os.environ.get(n)]
     # A component in C, the SDK's spam included, may not need Rust.
     rust = any(path.suffix == ".rs" for part in ("src", "rust")
                for path in (WORK / repository).glob(f"*/{part}/*"))
     return sdk_test.make(WORK / repository, *(() if rust else ("RUSTC=/no/rustc",)), *settings,
-                         *args)
+                         *args, variables={"SLOPCC_DOWNLOADS": os.environ["SLOPCC_DOWNLOADS"]})
 
 
 def boot(repository, target, args, passes, line, message):
@@ -113,6 +118,8 @@ def boot(repository, target, args, passes, line, message):
         return name, [f"no boot: {output}"], timing
     console = log.read_text(errors="replace")
     problems = []
+    if not os.environ.get("KERNEL") and PINNED not in console:
+        problems.append(f"the console does not have '{PINNED}'")
     if (status == 0) != passes:
         problems.append("passed" if status == 0 else "failed")
     if line not in (text.rstrip("\r") for text in console.split("\n")):

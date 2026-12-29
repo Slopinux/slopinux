@@ -11,8 +11,8 @@ make run-tests
 make release
 ```
 
-This needs GCC, binutils, make, Python 3.11, curl and, for `make run-tests`, QEMU and a Linux
-kernel image (`KERNEL=...`). With Rust sources it also needs `rustc` and `clippy-driver`, at
+This needs GCC, binutils, make, Python 3.11, curl and, for `make run-tests`, QEMU. make downloads the
+kernel that the SDK pins; `KERNEL=FILE` takes another one. With Rust sources it also needs `rustc` and `clippy-driver`, at
 least `RUST_VERSION` in `sdk/toolchain.mk`, and `openssl`. make downloads the Slopinux SDK that
 `sdk.lock` pins by its SHA-256: the C library, the build rules, the ELF audit and `spam`. If
 there is a `recipe/build.sh.in`, it builds the same source with the `slopcc` package on

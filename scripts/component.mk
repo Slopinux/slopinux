@@ -119,8 +119,6 @@ ifdef RELEASE_PACKAGE
 $(error settings.mk sets RELEASE_PACKAGE and RELEASE_RECIPE, but the files come from one of them)
 endif
 RELEASE_PACKAGE := $(foreach place,$(RELEASE_RECIPE),$(place)=build/package/tree/$(place))
-# The second build of repro-check takes the downloaded file from the first one's.
-export SLOPCC_DOWNLOADS ?= $(BUILD)/downloads
 SLOPCC_PACKAGES := $(BUILD)/slopcc-packages
 
 # Every make compares the unpacked packages with the lock, but writes them, and so makes what
@@ -152,6 +150,11 @@ all: $(ALL_TARGETS)
 check: all $(CHECK_TARGETS) analyze sdk-parts-check repro-check .WAIT ubsan-check
 
 run-tests: $(QEMU_SUITES)
+$(QEMU_SUITES): $(PINNED_KERNEL)
+# slopnet and spam choose the drivers for their images by the kernel (kernel-module.py --select).
+ifdef NET_KMODS
+$(NET_KMODS)/selected-kernel: $(PINNED_KERNEL)
+endif
 
 # GCC's static analyzer for every C source and Clippy for every Rust program.
 clippy: $(CLIPPY_TARGETS)
