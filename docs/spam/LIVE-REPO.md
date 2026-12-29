@@ -15,7 +15,7 @@ spam install slophello
 
 ## Contents of `dev`
 
-Checked with a `spam` client on 2026-12-29 (targets version 16). `extra` and `community` are
+Checked with a `spam` client on 2026-12-29 (targets version 17). `extra` and `community` are
 empty.
 
 | Package | Archive SHA-256 | Publisher key |
@@ -48,6 +48,7 @@ empty.
 | `slopuser` 0.1.1, also as a recipe | `8b6af7c017798ec0372ade252cca485f6c1434dfba9bcebd6775ff733e9231f7` | `3a9dc2f8…` |
 | `spam` 0.1.1 | `8a5e5a4534fdaf43da64fdd5776fc203e2b605114cb9e40cbfcc8b60904f476b` | `3a9dc2f8…` |
 | `spam` 0.2.0 | `6c1927cc1e02f8cb67e040f9a769f7368af0dd1e1f5f9ace45b948350352e090` | `3a9dc2f8…` |
+| `spam` 0.2.1 | `a34ffea8b0d228967f1e023122134aae24d3e42fbba77aa00ee6cac3f069d831` | `3a9dc2f8…` |
 
 `slopfetch` is the first program released from a repository of its own that was made with the
 SDK: the tag `v0.1.3` in [Slopinux/slopfetch](https://github.com/Slopinux/slopfetch). On the day of
@@ -103,6 +104,12 @@ their recipes; `slopuser` needs `slopcrypto` for that. As root both builds of `s
 account the home directory of a deleted one ([#595](https://github.com/Slopinux/slopinux/issues/595)).
 `spam bootstrap` filled an empty directory with `slopbase` and the ten packages that it names, all from `dev`.
 The script itself runs only on the medium: `run-test-medium` tests it there with the same file.
+
+`spam` 0.2.1 came on the same night. It fixes `spam import` and `spam upgrade`, which could install a second version
+of a package that another one of the same request needs ([Slopinux/spam#7](https://github.com/Slopinux/spam/issues/7)).
+In QEMU an ordinary user went from 0.2.0 to it, back and forward again. An import of `slopbase` and three of its
+packages gave eleven packages with one version each, while 0.2.0 installed `slopbox` twice. The program is byte
+for byte that of CI.
 
 `slopcc-bootstrap` is only for building `slopcc`, whose recipe names it. It has the same files, so SPAM
 refuses to install both in one profile. A program built with `cc`:
