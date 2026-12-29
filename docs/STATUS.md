@@ -52,7 +52,7 @@ Edit a row only when a component's state changes.
 | slopcrypto | UNIT-TESTED | [its own repository](https://github.com/Slopinux/slopcrypto/blob/main/docs/slopcrypto/STATUS.md) |
 | sloptls | UNIT-TESTED | [its own repository](https://github.com/Slopinux/sloptls/blob/main/docs/sloptls/STATUS.md) |
 | slopnet | SYSTEM-TESTED | [its own repository](https://github.com/Slopinux/slopnet/blob/main/docs/slopnet/STATUS.md) |
-| slopcc | UNIT-TESTED | [its own repository](https://github.com/Slopinux/slopcc/blob/main/docs/slopcc/STATUS.md); 0.1.2 is pinned here ([tests](slopcc-build/TESTING.md)) |
+| slopcc | UNIT-TESTED | [its own repository](https://github.com/Slopinux/slopcc/blob/main/docs/slopcc/STATUS.md); 0.1.3 is pinned here ([tests](slopcc-build/TESTING.md)) |
 | slopauth | SYSTEM-TESTED | [slopuser's repository](https://github.com/Slopinux/slopuser/blob/main/docs/slopauth/STATUS.md) |
 | slopuser | SYSTEM-TESTED | [its own repository](https://github.com/Slopinux/slopuser/blob/main/docs/slopuser/STATUS.md) |
 | getty/login | SYSTEM-TESTED | [its own repository](https://github.com/Slopinux/slopuser/blob/main/docs/slopuser/STATUS.md) |
@@ -109,12 +109,10 @@ Shared build, test, CI and image issues. Component issues are in the component's
 - The kernel, Linux 7.4 (D-283), has run only in QEMU, not on real hardware. The components' own
   repositories still test with the build host's kernel, because the SDK's `toolchain.mk` has it as
   the default. That changes with the next number of the SDK after 4.
-- `scripts/released_inputs.py` refuses the packages made with SDK 2, because it compares with the newest SDK
-  and #565 changed the text of `scripts/toolchain.mk`. The change has no effect on programs. For locks written
-  from `core` on 2026-12-29 only `slopcc` 0.1.2, `slopcc-bootstrap` 0.1.0 and `slopfetch` 0.1.3 are left, which are in
-  no image. It matters only when the locks of the images are committed.
-  Proposed: leave the rule as it is and release these three again with SDK 4; the owners decide.
-  `sloptls` 0.1.0 can stay with SDK 2: its release is only source, and the archive is the same with both.
+- `scripts/released_inputs.py` refuses packages whose SDK has another `scripts/toolchain.mk`, `sloplibc` or `slopcrypto`
+  than the newest one. With the releases of 2026-12-29 it refuses none for locks written from `core`. A new number of the
+  SDK can change that again. `sloptls` 0.1.0 can stay with SDK 2: its release is only source, and the archive is the
+  same with both.
 - Nobody watches yet for the fixes of Linux 7.4 (7.4.1 and later), which the images need.
   The owners still have to decide who does (D-257).
 - The initramfs is uncompressed. The Stage 1/2 test archives contain only `/init`; the
