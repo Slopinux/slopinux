@@ -47,7 +47,8 @@ STATUS.md for a result from before 2026-12-22 mean [STATUS-ARCHIVE.md](../STATUS
   password, upgrades every package, rolls back, and boots after each step. `/bin/passwd` must follow both
   ways. With a network
   and a web server of the test in the place of `spam.piwo.ovh`, the installed system must add the repository by itself, upgrade from it,
-  and not add it again after somebody removed it (D-291). After the
+  and not add it again after somebody removed it (D-291). Three boots with other files for the
+  interface must give the addresses that slopnet plans for them, and a DHCP client only where the plan has one. After the
   confirmation, QMP counts what is read from the disk: at least the size of all programs must come
   back from it when the packages are verified. On a second disk it does the installation and the first setup
   in a computer without a serial port, with the virtual keyboard alone (D-290). A person would read the screen; the test

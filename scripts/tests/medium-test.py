@@ -505,7 +505,38 @@ def life(iso, disk, repository, packages):
         check("core-repository\texited" in console.command("slopctl list")
               and console.command("spam repo list").startswith("no repositories configured"),
               "core came back after somebody had removed it")
-        console.switch_off()
+        change(console, CONFIGURATIONS[0])
+    for number, (label, _, addresses, state) in enumerate(CONFIGURATIONS):
+        with Console(f"network-{label}", disk, nic=network) as console:
+            console.login("root", PASSWORD)
+            for _ in range(20):
+                time.sleep(1)
+                service = next(line.split("\t")[1] for line in console.command("slopctl list").splitlines()
+                               if line.startswith("network\t"))
+                found = [line.split()[2] for line in console.command("slopnet addr").splitlines()
+                         if line.startswith("eth0 inet ")]
+                if (service, found) == (state, addresses):
+                    break
+            client = "slopnet" in console.command("ps")
+            check((service, found, client) == (state, addresses, state == "running"),
+                  f"network-{label}: the service is {service}, the addresses are {found}, a DHCP client: {client}")
+            if number + 1 < len(CONFIGURATIONS):
+                change(console, CONFIGURATIONS[number + 1])
+            else:
+                console.switch_off()
+
+
+# Files for the interface, the addresses that the plan of slopnet has for them, and what the service does then. The
+# service once read the files itself, and its rules were not those of slopnet.
+CONFIGURATIONS = (
+    ("refused", "method = dhcp\\naddress = 10.0.2.19/24", [], "exited"),
+    ("static", "method = dhcp\\nmethod = static\\naddress = 10.0.2.19/24", ["10.0.2.19/24"], "exited"),
+    ("spaces", "method =    dhcp", ["10.0.2.15/24"], "running"))
+
+
+def change(console, configuration):
+    console.command(f"printf '{configuration[1]}\\n' > /etc/slop/slopnet/eth0.conf")
+    console.switch_off()
 
 
 @contextlib.contextmanager

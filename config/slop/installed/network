@@ -1,18 +1,31 @@
 # slopsh-version: 1
-# The interfaces with a file in /etc/slop/slopnet: fixed addresses, and DHCP for the one with `method = dhcp`.
-slopnet up
+# The network at boot (D-291). Only slopnet reads the files in /etc/slop/slopnet: it checks all of them, and what it
+# refuses gets neither an address nor DHCP. Its messages are in the journal: sloplog -u network
+if ! plan=$(slopnet up -n); then
+    echo "Nothing was configured. Correct the file, then: slopctl start network"
+    exit 0  # another try would only say the same
+fi
 interface=
-for file in /etc/slop/slopnet/*.conf; do
-    while read -r key value; do
-        case $key$value in
-            method=dhcp | "method= dhcp") interface=${file##*/} ;;
-        esac
-    done <"$file"
-done
-[ -n "$interface" ] || exit 0
-interface=${interface%.conf}
-# A computer without this card is no error, and slopinit would write each new start on the screen.
+while read -r step name _; do
+    [ "$step" = dhcp ] || continue
+    if [ -n "$interface" ]; then
+        echo "DHCP is possible on one interface only, not on $interface and $name."
+        exit 0
+    fi
+    interface=$name
+done <<END
+$plan
+END
+# A computer without the card is no error. This waits quietly, because slopinit would write each new start on
+# the screen. /run/network has the last error.
+slopnet up && done=yes || done=
+if [ -z "$interface" ]; then
+    until [ -n "$done" ] || slopnet up 2>/run/network; do
+        sleep 10
+    done
+    exit 0
+fi
 until [ -e "/sys/class/net/$interface" ]; do
     sleep 10
 done
-exec slopnet dhcp "$interface"
+exec slopnet dhcp

@@ -4466,8 +4466,9 @@ one and mark the old one `Superseded by D-NNN`.
   1. `/etc/slop/gts-root-r4.pem` is Google's public certificate `GTS Root R4`, from which `spam.piwo.ovh` has its own. It
      is the first file from others beside the kernel. It is data and not a program, and SPAM uses it for this repository
      only. The packages are checked with the keys of `core`, whatever a server or certificate says.
-  2. The service `network` runs `slopnet up` and then DHCP for the interface whose file in `/etc/slop/slopnet` says so,
-     which is `eth0`. Without such a card it waits.
+  2. The service `network` applies the files in `/etc/slop/slopnet`: with `slopnet up`, and with `slopnet dhcp` for the
+     interface that has `method = dhcp`, which is `eth0`. Only slopnet reads the files. The service asks for the plan of
+     `slopnet up -n`, so files that slopnet refuses give no address and no DHCP. Without the card it waits.
   3. The service `core-repository` runs `spam repo add` with the arguments in `/etc/slop/core-repository` until it works,
      with pauses of up to about a minute, and then never again: `/var/lib/slop/core-added` stays. Whoever
      removes `core` does not get it back. SPAM continues from what it trusted during the installation, so a server cannot
