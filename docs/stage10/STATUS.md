@@ -44,11 +44,11 @@ Their two programs: [slopsetup](../slopsetup/STATUS.md) and
 
 What it does: [README.md](README.md) (D-284).
 
-- **State:** SYSTEM-TESTED with programs that are not released yet
+- **State:** SYSTEM-TESTED with the released programs
 - **Implemented:** the medium `slopinux-medium.iso` from a lock, the template of the disk, the renewal of `/bin/passwd` at boot
-- **Missing:** a make target and a real medium, which need releases of `slopinstall` 0.2.0 and `slopbase`; a CI job
+- **Missing:** a make target for a real medium, whose packages must first be in `core`; a CI job
 - **Builds:** `locked_image.py write|build medium`
-- **Tests:** `run-test-medium` 112 checks PASS 2026-12-28 (KVM), with candidates of these programs
+- **Tests:** `run-test-medium` 132 checks PASS 2026-12-29 (KVM), with the released `spam` 0.2.0, `slopdisk` 0.1.0, `slopinstall` 0.2.0, `slopuser` 0.1.1 and `slopbox` 0.1.2
 - **Known problems:** an empty virtio disk `vda` and a private ttyS0 only; no way to update the kernel; no boot entry for the packages before an upgrade
 
 ## Known issues

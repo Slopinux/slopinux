@@ -109,10 +109,11 @@ Shared build, test, CI and image issues. Component issues are in the component's
 - The kernel, Linux 7.4 (D-283), has run only in QEMU, not on real hardware. The components' own
   repositories still test with the build host's kernel, because the SDK's `toolchain.mk` has it as
   the default. That changes with the next number of the SDK after 4.
-- `scripts/released_inputs.py` refuses all packages made with SDK 2, because it compares with SDK 3 by
-  default and #565 changed the text of `scripts/toolchain.mk`. The change has no effect on programs, and
-  with `--sdk 2` the same packages pass. It matters only when the locks of the images are committed.
-  Proposed: leave the rule as it is and make every following release with SDK 3; the owners decide.
+- `scripts/released_inputs.py` refuses the packages made with SDK 2, because it compares with the newest SDK
+  and #565 changed the text of `scripts/toolchain.mk`. The change has no effect on programs. For locks written
+  from `core` on 2026-12-29 only `slopcc` 0.1.2, `slopcc-bootstrap` 0.1.0 and `slopfetch` 0.1.3 are left, which are in
+  no image. It matters only when the locks of the images are committed.
+  Proposed: leave the rule as it is and release these three again with SDK 4; the owners decide.
   `sloptls` 0.1.0 can stay with SDK 2: its release is only source, and the archive is the same with both.
 - Nobody watches yet for the fixes of Linux 7.4 (7.4.1 and later), which the images need.
   The owners still have to decide who does (D-257).
@@ -200,7 +201,7 @@ Shared build, test, CI and image issues. Component issues are in the component's
     from there. `slopsetup`, `slopinstall`, `test-journal-record` and `test-crash-writer` (D-279) have moved on
     2026-12-28 and are released from there too, as 0.1.0. `slopcrypto` (D-263) and
     `slopuser` (D-282) have moved on the same day, so every component has a repository of its own now. `slopcrypto` 0.1.0
-    is released, and the first release of `slopuser` is next. After that come the SDK from a
+    and `slopuser` 0.1.1, the first release from there, are published. Next come the SDK from a
     pinned release and `slopcc`'s package without the library
     ([#523](https://github.com/Slopinux/slopinux/issues/523)). The twelve programs that need `slopcc` 0.1.2 (D-277) no longer wait for it. `slopcc` is changed only in its own
     repository, and `slopcc-build/slopcc.lock` pins its release here (D-278).
