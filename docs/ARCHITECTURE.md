@@ -894,7 +894,7 @@ Targets, created as the stages need them:
 | `make live-iso` | Bootable ISO that runs in RAM | 10 |
 | `make image-locks` / `make locked-images` | For a release: write `packages/IMAGE.lock` for the disk, the installer and Live from a SPAM repository / build them from these locks into `build/locked/`. Either all three are replaced or none (D-250) | 10 |
 | `make run-test-locked-media` | The same two targets with a repository and keys of the test: the same bytes as `make iso live-iso`, and one boot of the disk (D-250) | 10 |
-| `make run-tests-media` | Boot the disk, the installer (`run-test-stage10`) and Live (`run-test-live`) through UEFI and SlopBoot (D-244), and `run-test-locked-media` | 10 |
+| `make run-tests-media` | Boot the disk, the installer (`run-test-stage10`) and Live (`run-test-live`) through UEFI and SlopBoot (D-244), `run-test-locked-media`, and the installer from packages (`run-test-medium`, D-284) | 10 |
 | `make clean` | Remove `build/` | 0 |
 
 Implemented from Stage 1: `sloplibc/` is archived as `build/lib/libsloplibc.a` and linked

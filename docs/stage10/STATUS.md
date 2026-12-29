@@ -46,9 +46,9 @@ What it does: [README.md](README.md) (D-284).
 
 - **State:** SYSTEM-TESTED with the released programs
 - **Implemented:** the medium `slopinux-medium.iso` from a lock, the template of the disk, the renewal of `/bin/passwd` at boot
-- **Missing:** a make target for a real medium, whose packages must first be in `core`; a CI job
+- **Missing:** a make target for a real medium, whose packages must all be in `core` first (`slopinstall` 0.2.0 is not)
 - **Builds:** `locked_image.py write|build medium`
-- **Tests:** `run-test-medium` 132 checks PASS 2026-12-29 (KVM), with the released `spam` 0.2.0, `slopdisk` 0.1.0, `slopinstall` 0.2.0, `slopuser` 0.1.1 and `slopbox` 0.1.2
+- **Tests:** `run-test-medium` 132 checks PASS 2026-12-29 (KVM), with the released programs of `stage10/programs.lock`, and once with the released `slopuser` 0.1.1 and `slopbox` 0.1.2 too
 - **Known problems:** an empty virtio disk `vda` and a private ttyS0 only; no way to update the kernel; no boot entry for the packages before an upgrade
 
 ## Known issues
@@ -60,5 +60,4 @@ None recorded besides *Known problems* above.
 1. SlopBoot: review before release.
 2. Live: physical console compatibility.
 3. Media: release input and redistribution review.
-4. Installer from packages: when `spam`, `slopdisk` and `slopinstall` are released, pin them for
-   `run-test-medium` and add it to `run-tests-media`; then replace `slopinux.iso` and D-228.
+4. Installer from packages: it replaces `slopinux.iso` and D-228's installer.

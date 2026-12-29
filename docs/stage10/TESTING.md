@@ -17,10 +17,10 @@ STATUS.md for a result from before 2026-12-22 mean [STATUS-ARCHIVE.md](../STATUS
   automatic start and USB keyboard selection of verbose mode against
   `/proc/cmdline`. `run-test-stage10` checks SlopBoot output on every
   installer and installed-disk boot.
-- `make run-tests-media` runs `run-test-stage10`, `run-test-live` and
-  `run-test-locked-media`, which can run side by side. It is a CI job of its own and not part of `run-tests`, which must not need the
-  media tools (D-244). The first two write the serial output of every boot to
-  `build/logs/stage10-*.log` and `build/logs/live-*.log`, and `run-test-live` its
+- `make run-tests-media` runs `run-test-stage10`, `run-test-live`, `run-test-locked-media` and
+  `run-test-medium`, which can run side by side. It is a CI job of its own and not part of
+  `run-tests`, which must not need the media tools (D-244). The first two write the serial output of
+  every boot to `build/logs/stage10-*.log` and `build/logs/live-*.log`, and `run-test-live` its
   screenshots to `build/logs/live-*.ppm`; CI keeps them.
 - `make run-test-locked-media` publishes the base packages with keys made for the run and
   uses the owners' targets `make image-locks` and `make locked-images` (D-250). The disk, the
@@ -35,16 +35,18 @@ STATUS.md for a result from before 2026-12-22 mean [STATUS-ARCHIVE.md](../STATUS
   must stop such a build is tested by `make locked-image-test` in `check`. `TIMEOUT` is 180 s
   as in `run-test-stage10`; the boot takes 3 s with KVM and the whole suite about a minute. The console
   is in `build/logs/locked-disk.log`.
-- `make run-test-medium MEDIUM_PROGRAMS=DIR` tests the installer from packages (D-284). DIR has `spam`,
-  `slopdisk` and `slopinstall` from their own repositories, all released. It may have any other program of the
-  images too; the rest comes from this tree. Nothing here fetches them yet, so no other target and no CI
-  job runs it. It signs all packages with keys made for the run, writes a lock, builds the medium twice with
-  the same bytes, and compares its reports. Metadata that is missing, incomplete, repeated or not that of the lock must be
+- `make run-test-medium` tests the installer from packages (D-284), with the released `spam`, `slopdisk` and
+  `slopinstall` that `stage10/programs.lock` names (D-286). `MEDIUM_PROGRAMS=DIR` takes these three from DIR
+  instead, and any other program of the images that is there; the rest comes from this tree. It signs all
+  packages with keys made for the run, writes a lock, builds the medium twice with the same bytes, and
+  compares its reports. Metadata that is missing, incomplete, repeated or not that of the lock must be
   refused. So must signed packages that could not be installed or started: a program of the disk that is no
-  program or not executable, and a `slopbase` that does not name one of its packages. Then it boots the medium: a used disk, a small one, a wrong answer, Ctrl-C and a medium whose metadata has
-  expired must leave the disk as it was. On a blank 512 MiB disk it installs, sets up the accounts, lets a user change
-  the password, upgrades every package, rolls back, and boots after each step. `/bin/passwd` must follow both ways.
-  132 checks, three minutes with KVM; `TIMEOUT` is 180 s per boot. The consoles are in `build/logs/medium-*.log`.
+  program or not executable, and a `slopbase` that does not name one of its packages. Then it boots the
+  medium: a used disk, a small one, a wrong answer, Ctrl-C and a medium whose metadata has expired must leave
+  the disk as it was. On a blank 512 MiB disk it installs, sets up the accounts, lets a user change the
+  password, upgrades every package, rolls back, and boots after each step. `/bin/passwd` must follow both
+  ways. It makes 132 checks in three minutes with KVM; `TIMEOUT` is 180 s per boot. The consoles are in
+  `build/logs/medium-*.log`.
 - The first two suites first check that the files in their ISO belong to user and group 0, so that
   the ISO does not depend on who builds it (#491).
 - `make run-test-live` boots the Live ISO six times through OVMF. Optical

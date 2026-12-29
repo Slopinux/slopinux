@@ -181,6 +181,12 @@ the file of the component it tests.
   two locks: a changed lock or a damaged tree must count also with an old time, and without a change
   nothing may be built again. `make run-test-images-test` checks that every rule that uses the kernel
   has it as a prerequisite, that nothing in `make check` has it, and that `KERNEL=FILE` fetches nothing.
+- `make released-programs-test` (part of `make check`) — `scripts/released-programs.py`, which fetches the released
+  programs that `run-test-medium` uses (D-286), with small archives and a curl that has no network. It must write
+  exactly the programs of the lock, repair a changed one, and use the kept download again. It must refuse a
+  release without its program, one of an unknown package, one that is no archive, the same program twice, a wrong
+  SHA-256, a wrong lock, and a directory with anything else; what was there before then stays. The real lock must
+  name versions in `packages/released.txt`.
 - `make run-qemu-test` (part of `make check`, no boot) — the QEMU runner refuses a
   missing or unset `KERNEL` with a message naming `KERNEL=`, the bzImage version reader
   is unit-tested (D-010), the runner works from another repository's `sdk/` with only its
@@ -947,13 +953,13 @@ A manual TCG run keeps
 |---|---|---|---|
 | `make check` | `make -j all`, then `make check` | ordinary user `slop` (with the supplementary group `slopextra`, D-083) | `check-reports` |
 | `make run-tests` | `make -j all`, then `make run-tests` with `QEMU_ACCEL=kvm` | ordinary user `slop` (with `slopextra`) | `run-tests-reports` |
-| `make run-tests-media` | `make -j iso live-iso`, then `make run-tests-media` with `QEMU_ACCEL=kvm`: `run-test-stage10`, `run-test-live` and `run-test-locked-media` side by side ([stage10](stage10/TESTING.md)). Only this job installs the media tools and checks out SlopBoot (D-244) | ordinary user `slop` (with `slopextra`) | `run-tests-media-reports` |
+| `make run-tests-media` | `make -j iso live-iso`, then `make run-tests-media` with `QEMU_ACCEL=kvm`: `run-test-stage10`, `run-test-live`, `run-test-locked-media` and `run-test-medium` side by side ([stage10](stage10/TESTING.md)). Only this job installs the media tools and checks out SlopBoot (D-244) | ordinary user `slop` (with `slopextra`) | `run-tests-media-reports` |
 | `make slopcc-components-test` | `make -j all`, then `make slopcc-components-test`: the slopcc build, then every component's host suite on it and slopsh's on the `-O1` build (D-151 choice 28), each with a `suite-time:` line (D-149 choice 1); six suites have longer time limits than on GCC's build (D-149 question C) | ordinary user `slop` (with `slopextra`) | `slopcc-components-test-reports` (with `reports/` and `logs/` of `build/slop-run`, `slop-ubsan`, `slop-O1-run` and `slop-O1-ubsan`) |
 | `make check (root)` | the same | root, Docker's default capabilities | `check-root-reports` |
 
 `make check-parts-test` fails if a suite is in `make check` twice, if one that depends on timing does
 not run after the others, or if `make check` has no job for one of the users. It also fails if
-`make run-tests-media` leaves out one of its three suites, has no job, or may run without KVM,
+`make run-tests-media` leaves out one of its four suites, has no job, or may run without KVM,
 and if a Makefile uses a variable before its definition, because a target added to a list that
 way is never made (#495). A recipe that names `$(MAKE)` without calling it is an error too, because
 `make -n` would run it (#537).

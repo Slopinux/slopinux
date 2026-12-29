@@ -131,7 +131,7 @@ not on `main`.
 | rustup toolchain | 1.96.0, profile `minimal`, `clippy` | Rust in CI (D-065) | yes 2026-12-05 (`check-env` in run 47577471456) |
 | `actions/checkout`, `actions/cache`, `actions/upload-artifact` | v7, v6, v7 | Checkout, package and toolchain cache, report upload | yes 2026-12-05 |
 | `gh` | the runner image's | `sdk-release.yml` publishes the SDK archive that CI tested (D-242) | no: it runs with the first `sdk-N` tag |
-| `curl` | the snapshot's in CI; the host's elsewhere | Fetches the pinned release of `slopcc` that `slopcc-build/` uses, once per change of `slopcc-build/slopcc.lock` (D-278), and the pinned kernel, once per change of `scripts/kernel.lock` (D-283); in `component.yml` a component's Makefile fetches its pinned SDK (D-242) | yes 2026-12-27 (`make slopcc-packages`, curl 8.24.0 on the host) |
+| `curl` | the snapshot's in CI; the host's elsewhere | Fetches the pinned release of `slopcc` that `slopcc-build/` uses, once per change of `slopcc-build/slopcc.lock` (D-278), the pinned kernel, once per change of `scripts/kernel.lock` (D-283), and the released programs of `stage10/programs.lock` for `run-test-medium` (D-286); in `component.yml` a component's Makefile fetches its pinned SDK (D-242) | yes 2026-12-27 (`make slopcc-packages`, curl 8.24.0 on the host) |
 
 CI builds/tests a copy of the repository under `/home/slop/slopinux` (D-088),
 using the existing `cp`/`chown` tools. The shared `/__w` ancestors belong to uid
