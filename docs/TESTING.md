@@ -50,6 +50,16 @@ Tests of one component are described in its own file (D-234): [sloplibc](sloplib
 This section keeps the tests of shared tools and of whole images. Describe a new test in
 the file of the component it tests.
 
+The tests run in two trees (D-287, [ARCHITECTURE.md §8](ARCHITECTURE.md#8-build-system)). In this repository are
+those of images, which contain the components' released programs. Those that need sources run in
+`build/source`, and so do `make check` and `make run-tests` after the ones here, by themselves. Their
+reports are in `build/source/build/reports/`. A component's own suites run in its repository, and here with
+`make check-components`.
+
+- `make source-tree-test` (part of `check`) — `source-tree.py` in a small repository with two components: files,
+  links and modes, changes here that are not committed, another commit, a file that is in two places, and what
+  must be refused. A second run may fetch and write nothing. The commits in `releases/sources.lock` must be
+  those of the releases in `releases/programs.lock`, or differ from them only in tests, documents and `scripts/`.
 - `make check` — audit + unit + error-path tests that are safe on the host. It also runs
   GCC `-fanalyzer` over every C source (`scripts/analyze.sh`), runs the libc test suite a
   second time against the debug allocator (`libc-test-debug`), and runs the allocator
@@ -73,7 +83,7 @@ the file of the component it tests.
   `/dev/console`), `mkcpio-test` (the newc writer) and `initramfs-deps-test` (a `make -n`
   against an empty build directory proves every `$(BIN)` initramfs rule builds each
   binary `make-slopinit-initramfs.sh` packs; `gfx-initramfs` once missed `getty`,
-  `login` and `passwd`. The rule for the package of `sloplibc` must name every file in it, D-261),
+  `login` and `passwd`),
   and `object-deps-test` (make's database and a dry run prove the
   Makefile reads the `.d` file of every C and assembly object, so a header change
   rebuilds it; 11 objects were once missing). Stage 6 #5b extends
@@ -182,11 +192,13 @@ the file of the component it tests.
   nothing may be built again. `make run-test-images-test` checks that every rule that uses the kernel
   has it as a prerequisite, that nothing in `make check` has it, and that `KERNEL=FILE` fetches nothing.
 - `make released-programs-test` (part of `make check`) — `scripts/released-programs.py`, which fetches the released
-  programs that `run-test-medium` uses (D-286), with small archives and a curl that has no network. It must write
-  exactly the programs of the lock, repair a changed one, and use the kept download again. It must refuse a
-  release without its program, one of an unknown package, one that is no archive, the same program twice, a wrong
-  SHA-256, a wrong lock, and a directory with anything else; what was there before then stays. The real lock must
-  name versions in `packages/released.txt`.
+  programs of the images (D-286, D-287), with small archives and a curl that has no network. It must write
+  the programs of the lock, repair a changed one, use the kept download again, and leave other files in the
+  directory alone. It must refuse a release without its program, one of an unknown package, one that is no
+  archive, the same program twice, a wrong SHA-256, a wrong lock, and a lock that has not exactly the programs
+  that are asked for, also if an old one is still there; what was there before then stays. Then
+  `make stage6-root-image` with a lock that lacks a release must stop without an image, with the old programs in
+  its `bin/` and in a new directory. The real lock must name versions in `packages/released.txt`.
 - `make run-qemu-test` (part of `make check`, no boot) — the QEMU runner refuses a
   missing or unset `KERNEL` with a message naming `KERNEL=`, the bzImage version reader
   is unit-tested (D-010), the runner works from another repository's `sdk/` with only its
@@ -404,10 +416,9 @@ the file of the component it tests.
   written. Every program of the Stage 6 image, the disk, the installer and Live must be in
   exactly one package of `packages/base.toml`, every packaged program in an image, and the
   `test-only` packages in Stage 6 alone (D-245). `slopbase` must depend on exactly the packages of the
-  disk (D-284); no test here installs it, because the `spam` of this tree cannot sign it. `stage10.py` builds the last three for this from
+  disk (D-284). `stage10.py` builds the last three for this from
   files that contain only their own name, without the tools that make filesystems. What `make
-  packages` wrote must be the programs of `build/bin` byte for byte, with the right modes and
-  `SHA256SUMS`, and pass the ELF audit.
+  packages` wrote must be exactly `slopbase` with these dependencies and `SHA256SUMS`.
 - `make sdk-test` (part of `check`) — builds `sloplibc`, `slopcrypto`, `slophello`, `slopbox`,
   `slopsh`, `slopgfx`, `sloptls`, `spam`,
   `slopsetup`, `test-journal-record` and `test-crash-writer` one at a
@@ -436,25 +447,29 @@ the file of the component it tests.
   nothing (D-280). The good one must make exactly the files of the package. Refused are a file too many, a
   missing one, a link, a pipe, an empty directory, another mode, a failure, a source that is not released, a package
   that `package.toml` does not name, and a place outside `build/` or behind a link; what is there must stay.
-- `make split-test` (part of `check`) — writes the own repository of each component that has a
-  `repository/split.toml` with `scripts/split-component.py`
-  from the files as they are, committed or not, and works in it (D-246, D-249).
-  `make split-test-NAME` does it for one. The history must have the commits, authors, dates,
-  messages and files it has here, and writing it again must give the same commit IDs. In the
-  new repository, with a stand-in for `curl` that serves the archive of `make sdk-archive`, the
-  programs must equal the ordinary build's, and `make release` must make and try a release. The
-  suites that `suites` in `split.toml` names must pass; `spam` builds only what these need.
-  `slopcrypto`'s package is also made with a recipe and `RELEASE_RECIPE` (D-280), again after a source was
-  removed. For `slopuser`, whose recipe asks for that package, it is made first, with the same recipe (D-282).
+- `make repository-tests` (part of `check`) — works in the repository of each component in
+  `releases/sources.lock`, at its pinned commit, with the SDK made here, the `Makefile` from
+  `scripts/component-repository/` and the libraries and headers of this tree in the place of the
+  pinned ones (D-249, D-287). So a change of a shared file is tried with every component before it is
+  published. `make repository-test-NAME` does it for one. A stand-in for `curl` serves what the locks there
+  name. The programs must equal the ordinary build's, `make release` must make and try a release, and
+  the suites that `SETTINGS` in `component-repository-test.py` names must pass; `spam` builds only what these need.
+  A recipe must ask for exactly the packages that it uses. If it takes the C library from `slopcc`'s package, step 3
+  of D-261 must name it, and it must ask for the versions of `slopcc` that D-277 gives; `recipe-compiler-test`
+  ([slopcc-build](slopcc-build/TESTING.md)) tries that.
   The recipe's commands, run on this host with `slopsh` and the pinned `slopcc`, must install the files of
   the package with their modes and no others, so that a recipe cannot hide a command of the
   system either (D-243), and its programs must pass the suite `recipe-suite` there, also with a
   source file more. That suite must fail with a broken program in the place of the recipe's, or it
-  tests something else. The two programs of Stage 10 and `slopinit` may not run on the host,
+  tests something else. `slopsetup` and `slopinit` may not run on the host,
   `test-journal-record` needs `sloplogd` and `slopctl` needs PID 1, so they have no such suite
-  (D-264, D-265, D-274): there the recipe's program is only built. A release must have the file `TEST-ONLY` exactly if `packages/base.toml` says `test-only`.
-  A library has no recipe; its `make release` builds it from the released archive (D-254).
-  `spam` has none either, and gets the source of `sloptls` as such an archive, made here. That
+  (D-264, D-265, D-274): there the recipe's program is only built. For `slopuser`, whose recipe asks for
+  `slopcrypto`'s package, that is made first (D-282). A release must have the file `TEST-ONLY` exactly if `packages/base.toml` says `test-only`.
+  The `make release` of a library builds it from the released archive (D-254). The packages of `sloplibc` and
+  `slopcrypto` must have exactly their headers and libraries, which `slopcc` compiled and not GCC (D-280);
+  `slopcrypto`'s is made again after a change of the recipe and after a source was removed, and refused with a wrong
+  pin of the compiler or a file too many.
+  `spam` gets the source of `sloptls` as such an archive, made here. That
   archive must be refused when it is changed, and the unpacked source when its lock is newer or
   changed, or when a file in it was edited or added.
   `test-journal-record` pins the header of `sloplogd` (D-272): one that was edited, whose pin
@@ -467,32 +482,25 @@ the file of the component it tests.
   library and its tests. `slopbox` with a `sloplibc.lock` must not pass `sdk-parts-check` with a test part, must equal the ordinary one with the same source,
   differ with a changed one, and fail for a header that only the SDK has, for a `sloplibc/` without
   its lock, without the lock when the SDK is spoiled as above, and when `build/` was made with the
-  other one of the two libraries. `slopas` is built with such a lock too, from exactly the files of
-  its archive, and so is a release of `sloptls`. `sloplogd` makes all three fuzz builds with the
+  other one of the two libraries. A release of `sloptls` is built with such a lock too. `sloplogd` makes all three fuzz builds with the
   SDK's `sloplibc`; with such a lock and an empty `build/` it must leave out the one that needs the
   debug allocator, and the other two must link only that library (D-273).
   `slopcrypto` gets the same tests (D-263): its three test programs have the ordinary bytes although
   the SDK's own `slopcrypto` is spoiled, and `sloptls-trace` with a `slopcrypto.lock` must link that
   library and RSA test entry, differ with a changed source, and fail for a declaration that only the
   SDK's crate has, for a `slopcrypto/` without its lock and for a `build/` made with the other one.
-  What is the same for every component is tested with `slopbox` only: all of `make check`, a
-  made-up history with merges and renames, one whose files had other paths before (`former`), one with the same change on two branches, a repository
-  written again with `--published` after a copied file left the list (#531: both branches must
-  contain the published ones and keep changes made only there; a change in the published `main` and
-  a conflict must be refused), and what
-  must fail: each path left out of the list or in two, a UBSan program that `settings.mk` does not
-  name, a release with the SDK's test or source part or with another `BUILD`, a shallow clone, a
-  broken download, a changed archive, and a wrong SDK, version, commit or output directory. As root it
-  runs make as user 65534, because `spam package` refuses root. CI checks out one commit, so
-  there only the made-up history has more than one. A component takes about 4 s
-  to 12 s, `sloplibc` 30 s and `spam` 45 s, side by side with `make -j`. `slopsh` takes 40 s, mostly pauses of `slopsh-test`, and
-  `make check` runs it alone after that suite, because it also builds. The whole `make check` of a new repository, with the static
+  What is the same for every component is tested with `slopbox` only: all of `make check` and what
+  must fail: a UBSan program that `settings.mk` does not
+  name, a release with the SDK's test or source part or with another `BUILD`, a missing file, a
+  broken download, a changed archive, and a wrong SDK or version. As root it
+  runs make as user 65534, because `spam package` refuses root. `slopsh`'s runs `slopsh-test`, so
+  `make check` runs it alone at the end. The whole `make check` of each repository, with the static
   analysis, a second build and every UBSan suite, runs there and not here.
 - `make run-test-sdk` (part of `run-tests`) — boots components without this repository, in
   `build/test/sdk-boot/` (D-240). `make run-tests` must pass in the own repository of each
-  component that has a `split.toml` and a `tests/NAME/boot.sl`, and run that script in the
+  component in `releases/sources.lock` that has a `tests/NAME/boot.sl`, and run that script in the
   SDK's test image; for `spam` it is only `make boot-test-spam`, because its other QEMU suites
-  take minutes and run here anyway. A boot has the time limit of the component's repository, unless
+  take minutes and run in its CI. A boot has the time limit of the component's repository, unless
   `TIMEOUT` is given here: 60 s, for `slopuser` 300 s. `sloplibc` has no such script and boots `libc-test`
   with `make run-test-libc`. The two programs of Stage 10 boot twice: alone as PID 1, where they must
   give up and power off, and with their `boot.sl`. `slophello` must boot as PID 1 from its own directory and
@@ -537,10 +545,7 @@ the file of the component it tests.
   `component.mk`, with and without `RELEASE_PACKAGE`, and refuses another `BUILD` whose library
   differs from that in `build/`. About 40 s. As root it runs `release.py` as user 65534, because `spam package` refuses root. It does not build the recipe:
   `run-test-slopcc-package` builds `slophello` with `slopcc` in the sandbox, from the recipe in
-  `spam/recipes/`. The recipes of the components here must ask for exactly the packages they use,
-  and step 3 of D-261 must name each one that takes the C library from `slopcc`'s package. The twelve that D-277 names must
-  ask for the versions of `slopcc` given there; `recipe-compiler-test`
-  ([slopcc-build](slopcc-build/TESTING.md)) tries that.
+  `spam/recipes/`, which must ask for exactly the packages that it uses.
 - `make stage6-journal-test` (part of `check`) replays a delayed logger and
   a failed write with stale console echo. Both Stage 6 suites retry missing
   or refused connections for up to 30 seconds within the boot deadline.
@@ -937,15 +942,15 @@ job reports each offending commit by ID and reason. See AGENTS.md §6 for accept
 The regression suite builds disposable Git histories under `BUILD` and also
 runs in `make check`. The job does not edit history or verify signatures.
 
-`.github/workflows/ci.yml` (D-085, D-087, D-149) runs five parallel jobs on every pull
+`.github/workflows/ci.yml` (D-085, D-087, D-149, D-287) runs six parallel jobs on every pull
 request and every push to `main`, on GitHub's x86_64 Linux runners, in an Arch Linux
 container pinned to one Arch Linux Archive snapshot (the versions in DEPENDENCIES.md).
 Within each job the suites run side by side, `make -j$(nproc) -k -Otarget` (D-189): every
 failing suite is reported, and a suite's output appears in one piece when it ends. The
 same options work locally. A suite must therefore use its own scratch directory and
-port 0, and one that depends on timing belongs after the first `.WAIT` in `check`, where
-the slopsh suites, and then `split-test-slopsh`, `spam-http-run` and `spam-https-run` one after the
-other, run on a quiet machine.
+port 0, and one that depends on timing belongs after a `.WAIT`, where it runs on a quiet machine:
+`repository-test-slopsh` at the end of `check`, and in `check-components` the slopsh suites and then
+`spam-http-run` and `spam-https-run` one after the other.
 A manual TCG run keeps
 `make run-tests` serial, because its times are measurements:
 
@@ -954,26 +959,27 @@ A manual TCG run keeps
 | `make check` | `make -j all`, then `make check` | ordinary user `slop` (with the supplementary group `slopextra`, D-083) | `check-reports` |
 | `make run-tests` | `make -j all`, then `make run-tests` with `QEMU_ACCEL=kvm` | ordinary user `slop` (with `slopextra`) | `run-tests-reports` |
 | `make run-tests-media` | `make -j image live-iso`, then `make run-tests-media` with `QEMU_ACCEL=kvm`: `run-test-stage10`, `run-test-live`, `run-test-locked-media` and `run-test-medium` side by side ([stage10](stage10/TESTING.md)). Only this job installs the media tools and checks out SlopBoot (D-244) | ordinary user `slop` (with `slopextra`) | `run-tests-media-reports` |
-| `make slopcc-components-test` | `make -j all`, then `make slopcc-components-test`: the slopcc build, then every component's host suite on it and slopsh's on the `-O1` build (D-151 choice 28), each with a `suite-time:` line (D-149 choice 1); six suites have longer time limits than on GCC's build (D-149 question C) | ordinary user `slop` (with `slopextra`) | `slopcc-components-test-reports` (with `reports/` and `logs/` of `build/slop-run`, `slop-ubsan`, `slop-O1-run` and `slop-O1-ubsan`) |
+| `make slopcc-components-test` | `make -j all`, then `make slopcc-components-test`: the slopcc build, then every component's host suite on it and slopsh's on the `-O1` build (D-151 choice 28), each with a `suite-time:` line (D-149 choice 1); six suites have longer time limits than on GCC's build (D-149 question C) | ordinary user `slop` (with `slopextra`) | `slopcc-components-test-reports` (with `reports/` and `logs/` of `slop-run`, `slop-ubsan`, `slop-O1-run` and `slop-O1-ubsan` in `build/source/build`) |
 | `make check (root)` | the same | root, Docker's default capabilities | `check-root-reports` |
+| `make check-components (root)` | `make -j all`, then `make check-components`: the components' own suites on their pinned sources (D-287) | root, Docker's default capabilities | `check-components-root-reports` |
 
-`make check-parts-test` fails if a suite is in `make check` twice, if one that depends on timing does
-not run after the others, or if `make check` has no job for one of the users. It also fails if
+`make check-parts-test` fails in either tree if a suite is in one of these targets twice, if one that depends on timing does
+not run after the others, if `make check` or `make run-tests` leaves out the other tree, or if a target has no job for one of its users. It also fails if
 `make run-tests-media` leaves out one of its four suites, has no job, or may run without KVM,
 and if a Makefile uses a variable before its definition, because a target added to a list that
 way is never made (#495). A recipe that names `$(MAKE)` without calling it is an error too, because
 `make -n` would run it (#537).
 A pull request that changes documentation only (`scripts/docs-only.py`: Markdown in `docs/`,
-at the top of the repository or a component's `README.md`) skips all five jobs. The attribution job decides
+at the top of the repository or a component's `README.md`) skips all six jobs. The attribution job decides
 this and also runs `scripts/check-decisions.py`, the only check that reads documentation.
 A push to `main` always runs everything.
 
 The ordinary-user jobs run as on a developer host: root-only checks report SKIP. The
-root job runs those root-only branches (D-087) and in turn reports SKIP for the checks
+root jobs run those root-only branches (D-087) and in turn report SKIP for the checks
 that only hold for an ordinary user (a mode-0 file is readable by root; the cases that
 expect the kernel to refuse a network or module change are never tried as root,
-`scripts/hostcaps.py`). It is safe only because the container is thrown away:
-do not run `make check` as root on a developer host (AGENTS.md §7). `make run-tests`
+`scripts/hostcaps.py`). They are safe only because the container is thrown away:
+do not run them as root on a developer host (AGENTS.md §7). `make run-tests`
 is not repeated as root because the QEMU suites already run as root inside the guest.
 In `make run-tests` and `make run-tests-media`, a boot fails instead of falling back to
 TCG when KVM does not start, and each suite keeps its own deadline (D-081); `grep qemu-timing:` over the job
@@ -988,7 +994,7 @@ tests there, so SPAM's state and signing keys have trusted directory ancestors (
 runner's `/__w` workspace belongs to another uid). A real-CLI empty-state probe checks
 this before the longer suites; numeric ownership and modes of the original workspace
 ancestors and of the copy's ancestors remain in the setup log. Each job uploads that
-copy's `build/reports/` and `build/logs/` as its artifact.
+copy's `build/reports/` and `build/logs/`, and those in `build/source/build/`, as its artifact.
 
 - A green run is evidence for the commit it ran on, like a local run, and STATUS.md may
   cite it by its run URL. Read the reports for SKIP lines before claiming a test ran;

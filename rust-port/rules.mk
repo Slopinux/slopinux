@@ -3,7 +3,7 @@
 .PHONY: rust-std-guest run-test-rust-std rust-native-package rust-native-guest \
     run-test-rust-native rust-linker-test
 
-CHECK_TARGETS += rust-linker-test
+SOURCE_CHECKS += rust-linker-test
 
 # D-167: upstream Rust is opt-in. Never add this to all, check or a base image.
 rust-std-guest: $(SLOPLIBC_START) $(SLOPLIBC_LIB)

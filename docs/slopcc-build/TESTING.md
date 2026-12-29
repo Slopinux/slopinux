@@ -77,7 +77,8 @@ make fetches nothing when that file has the right sum.
   refused beside the old `slopcc`, a recipe builds with `cc` in the sandbox, and after an upgrade
   and after the rollback `cc` gives the same program. A recipe
   that asks for `slopcc@>=0.1.2,<0.2.0` still builds with the older one (D-277). The same follows
-  with the package that `sloplibc`'s own repository prepares, whose library GCC compiled: a recipe with `cc` and one
+  with the package of `sloplibc`'s release, in which GCC's build takes the place of the library, because the released
+  one is the same as that in `slopcc`'s package: a recipe with `cc` and one
   with the paths of D-261's step 3 must give the `slophello` that the same compiler and library
   give outside, after the upgrade `cc` must link the new library, and after the rollback the old
   one. All of these programs run. 105 checks. It has no default-build twin (`NO_TWIN` in

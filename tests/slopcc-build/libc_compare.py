@@ -153,8 +153,6 @@ DROPPED_REFS = {
     ("slopsh/tilde.o", "sh_options"): 1,
     ("slopsh/trace.o", "sh_options"): 1,
     ("slopsh/utilities.o", "sh_options"): 1,
-    ("passwd-test/slopauth/db.o", "chown"): 1,
-    ("slopuser-test/slopauth/db.o", "chown"): 1,
 }
 # File-scope statics only in slopcc's object, with their (section kind, size) there:
 # `static const char *program` of the account tools (never written; GCC folds the pointer

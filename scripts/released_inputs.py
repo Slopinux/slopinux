@@ -43,8 +43,10 @@ package if
     no reason to release a package again.
 
 It also reports an SDK whose sloplibc/ or slopcrypto/ is not that of the wanted release of this
-library: as long as slopinux has a copy, the SDK and the packages made here contain the copy and not
-the release. A library without a release is left out.
+library. A library without a release is left out.
+
+What slopinux has of a library at a commit is what releases/sources.lock pins there (D-287). Older
+commits have no such file, but a copy of the library.
 
 The commit of a wanted release of a library and of an SDK must be in the history of the main branch
 of its repository too. Otherwise the check stops, or for the SDK of a package names that package.
@@ -73,6 +75,7 @@ SITE = "https://github.com/Slopinux"
 RECORD = re.compile(r"([a-z0-9][a-z0-9-]*) ([0-9]+\.[0-9]+\.[0-9]+) ([0-9a-f]{64}) "
                     r"([a-z0-9][a-z0-9-]*) ([0-9a-f]{40})")
 HERE = "slopinux"
+SOURCES = "releases/sources.lock"
 # The starting package of slopcc is made in the release of slopcc, with a version of its own.
 BOOTSTRAP = "slopcc-bootstrap"
 # The SDK is made from these, so they are older than the SDK that has them.
@@ -211,6 +214,12 @@ class Sources:
         Two things in them get into no program: PATH/repository/, which a repository of its own
         does not have (D-246), and the kernel that QEMU boots. Nor does a comment on a line of its
         own in the build options."""
+        pinned = re.search(rf"(?m)^([0-9a-f]{{40}}) https://\S+/{re.escape(path)}\.git$",
+                           self.show(commit, SOURCES) or "")
+        if pinned:
+            commit = self.fetch(path, pinned[1])
+            if commit is None:
+                return None
         if path == TOOLCHAIN:
             lines = (self.show(commit, path) or "").splitlines()
             return [line for line in lines if not line.startswith(("KERNEL", "#"))] or None

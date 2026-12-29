@@ -304,6 +304,7 @@ one and mark the old one `Superseded by D-NNN`.
 | D-284 | A disk is installed from packages, and Slopinux is a rolling release (replaces D-228's installer) | project (this file) |
 | D-285 | A component may consist of `slopsh` scripts (completes D-240, D-265) | project (this file) |
 | D-286 | The tests here take released programs from GitHub release pages, pinned by SHA-256 (completes D-278, D-284) | project (this file) |
+| D-287 | Two trees: images take the components' released programs, and what needs sources is built from their pinned commits (completes D-258, D-286) | project (this file) |
 
 ---
 
@@ -3461,7 +3462,7 @@ one and mark the old one `Superseded by D-NNN`.
     build with a candidate. After a change of an interface they show nothing about it.
   - `slopcc` compiles a candidate as well, but `slopcc`'s package then has its files (D-255).
   - The files cannot be removed here yet
-    ([what needs them](DECENTRALIZATION.md#what-still-ties-sloplibc)).
+    ([what needs them](DECENTRALIZATION.md#what-this-repository-takes-from-the-components)).
   - The SPAM package of the library is part of D-261.
 
 ## D-261 — A library's package, and how slopcc and sloplibc share the C library (amends D-219, D-241, D-254)
@@ -3624,7 +3625,7 @@ one and mark the old one `Superseded by D-NNN`.
   - No test compares the signatures of the functions with the header, as before. The suites of
     `sloptls` and `spam` call them.
   - The files cannot be removed here yet
-    ([what needs them](DECENTRALIZATION.md#what-still-ties-slopcrypto)). `released_inputs.py` compares
+    ([what needs them](DECENTRALIZATION.md#what-this-repository-takes-from-the-components)). `released_inputs.py` compares
     them with a release since 2026-12-28.
   - The library in the package is compiled by GCC. The owners' question in D-261, whether that one
     or `slopcc`'s is published, is the same here. The constant-time checks were read for each
@@ -4354,7 +4355,44 @@ one and mark the old one `Superseded by D-NNN`.
   2. `scripts/released-programs.py` fetches each file once and writes the programs to `build/released/`. Which
      programs a package has says `packages/base.toml`.
   3. `run-test-medium` uses them and is part of `run-tests-media`. `MEDIUM_PROGRAMS=DIR` tests others before a release.
+     (Since D-287 the lock is `releases/programs.lock`, all images use it, the programs are in `build/bin/`, and a
+     lock with a candidate takes the place of `MEDIUM_PROGRAMS`.)
   4. A test requires that every line names a version in `packages/released.txt`.
 - **Alternatives:** the signed packages from `spam.piwo.ovh`: they are what users get, but then no pull request could
   pass while that server is down. The published packages are tested by the owners' image build from `core`.
 - **Limits:** the programs in `release.tar` are not signed. The SHA-256 in the reviewed lock decides.
+
+## D-287 — Two trees: images take the components' released programs, and what needs sources is built from their pinned commits (completes D-258, D-286)
+
+- **Date:** 2026-12-29 · **Status:** the owner (ZBager) asked for the removal of the copies in one stack; how it is done
+  is proposed for review.
+- **Problem:** every component has its own repository, but this one still builds the images, the SDK, the UBSan
+  images and the programs as compiled by `slopcc` from copies of their sources. Nobody may edit a copy (D-258), so
+  they get old: `slopbox`, `slopuser` and `spam` differ from their releases already, and the tests here test
+  programs that no user gets. An image needs only programs, but the other builds need the sources, also of the
+  tests.
+- **Choice:**
+  1. The images here take their programs from the `release.tar` of each component, as D-286 did for the installer:
+     `releases/programs.lock`. Nothing is compiled for them. `packages/base.toml` says which programs a package
+     has, and `slopbase` is the only package that is made here.
+  2. `make source-tree` writes `build/source`: the files of this repository, also those that are not committed, and
+     beside them the sources and tests of the components at the commits in `releases/sources.lock`. Git
+     fetches them, and the commit's ID fixes the content. A test requires that they are the commits of the
+     same releases, or differ from these only in tests, documents and `scripts/`, so a corrected test needs no
+     release.
+  3. What needs sources is built and tested there with the same Makefile, which sees the file `SOURCES`: the SDK, the
+     UBSan builds, `slopcc-build/`, `rust-port/`, the test programs of the images, the static analysis and the
+     reproducibility check. `make check`, `make run-tests` and every such target start that build by themselves.
+  4. `make check-components` runs the components' own suites there. CI does it as root, because the CI of their
+     repositories runs them as an ordinary user, who skips the parts that need root. Their QEMU suites run
+     only in their repositories, which have KVM.
+  5. `scripts/split-component.py` goes, because nothing is left to move. Its test tried each repository with
+     the SDK made here. That stays, as `component-repository-test.py`, with the real repositories at the pinned commits.
+- **Alternatives:** Git submodules, which D-258 refuses, and which also put a second Makefile and other files of each
+  repository here. A pinned checkout for each component, with rules that look for sources in 16 places: the rules, the
+  linker maps and the reproducible paths all name `sloplibc/src/...`. Taking the UBSan programs and the test
+  programs from releases too: then every repository has to publish files that no user needs.
+- **Consequences:** a change of a component reaches this repository only with a release: new lines in both locks. The
+  first build here needs the network, once for each release and commit. An SDK is made from pinned commits, and
+  `released_inputs.py` compares these.
+- **Limits:** a pinned commit is not signed, just as `release.tar`; the reviewed locks decide.

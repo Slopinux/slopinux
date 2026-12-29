@@ -1,20 +1,21 @@
 #!/usr/bin/env python3
 """The recipes that take the C library from slopcc's package get one that has what they use (D-277).
 
-Every NAME/repository/recipe that names /deps/slopcc is prepared by release.py from the files here.
+The recipes are those of the releases that releases/programs.lock pins, if they name /deps/slopcc.
 In a local repository that has only the slopcc of before that, 0.1.0 and 0.1.1, `spam build` must
 refuse each before anything is fetched or run. With the package that slopcc-build/slopcc.lock pins
 beside them, and a 0.2.0 without the library as D-261 plans it, SPAM must take that package, and the
 recipe must build with the files that SPAM unpacked. A recipe that asks for slopcrypto gets a package
-made here from slopcrypto's recipe in split-test.py. The build command is spam-build-fixture, SPAM
-with a stand-in for the sandbox that runs no script; slopsh runs the script then, as in split-test.py.
+made here from slopcrypto's recipe. The build command is spam-build-fixture, SPAM
+with a stand-in for the sandbox that runs no script; slopsh runs the script then, as in component-repository-test.py.
 The packages 0.1.0, 0.1.1 and 0.2.0 are made here and have only a text in them.
 
 As root only the last part runs, with the prepared package: `spam build` refuses root (D-112).
 
-Environment: BUILD, MAKE, and ARCHIVE for split-test.py, which is not read.
+Environment: BUILD, MAKE, SLOPCC_DOWNLOADS, and ARCHIVE for component-repository-test.py.
 """
 import importlib.util
+import io
 import json
 import os
 from pathlib import Path
@@ -22,13 +23,16 @@ import re
 import shutil
 import subprocess
 import sys
+import tarfile
 import time
+import tomllib
 
 ROOT = Path(__file__).resolve().parents[2]
-spec = importlib.util.spec_from_file_location("split_test", ROOT / "scripts/tests/split-test.py")
-split_test = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(split_test)
-BUILD = split_test.BUILD
+spec = importlib.util.spec_from_file_location(
+    "repositories", ROOT / "scripts/tests/component-repository-test.py")
+repositories = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(repositories)
+BUILD = repositories.BUILD
 WORK = BUILD / "test/slopcc/recipe-compiler"
 PREPARED = BUILD / "slopcc-packages/packages/slopcc"
 ROLES = ("root", "targets", "snapshot", "timestamp")
@@ -55,27 +59,25 @@ def spam(*command):
     return json.loads(output)
 
 
-def prepare(name):
-    """The recipe of the component as its repository's `make release` prepares it. The package's
-    program is a stand-in: only the recipe is used."""
-    names = ("RELEASE_PROGRAMS", "RELEASE_DIRECTORY", "RELEASE_LIBEXEC", "RELEASE_TEST_ONLY",
-             "RELEASE_SOURCES")
-    rules = f"include {name}/repository/settings.mk\nlist:\n" \
-        + "".join(f"\t@echo $({variable})\n" for variable in names)
-    result = subprocess.run([os.environ["MAKE"], "--no-print-directory", "-f", "-", "list"],
-                            cwd=ROOT, input=rules, text=True, capture_output=True, check=True,
-                            env=split_test.sdk_test.environment())
-    programs, directory, libexec, test_only, sources = result.stdout.split("\n")[:5]
-    places = [f"{'libexec' if program in libexec.split() else directory or 'bin'}/{program}"
-              for program in programs.split()]
-    out = WORK / name / "release"
-    status, output, errors = run(
-        sys.executable, "-B", ROOT / "scripts/release.py", "prepare", f"{name}/repository/recipe",
-        "0.1.0", out, "--sources", *sorted(sources.split()), "--programs",
-        *(f"{place}=LICENSE" for place in places), *(["--test-only"] if test_only else []),
-        cwd=ROOT)
-    check(status == 0 and places, f"{name}: {output}{errors}")
-    return out / "recipe", places
+def released():
+    """{name: (the directory of its recipe, the places of its programs)} of the releases that
+    releases/programs.lock pins and that are built with slopcc."""
+    found = {}
+    for line in (ROOT / "releases/programs.lock").read_text().splitlines():
+        sha256, url = line.split()
+        content = repositories.slopcc_pin.fetch(sha256, url, repositories.DOWNLOADS)
+        with tarfile.open(fileobj=io.BytesIO(content)) as archive:
+            text = archive.extractfile("release/tree/package.toml").read().decode()
+            name = tomllib.loads(text)["package"]["name"]
+            files = [member for member in archive if member.name.startswith("release/recipe/")]
+            script = [member for member in files if member.name == "release/recipe/build.sh"]
+            if not script or b"/deps/slopcc/" not in archive.extractfile(script[0]).read():
+                continue
+            archive.extractall(WORK / name, files, filter="data")
+            places = [member.name.removeprefix("release/tree/payload/") for member in archive
+                      if member.isfile() and member.name.startswith("release/tree/payload/")]
+        found[name] = WORK / name / "release/recipe", places
+    return found
 
 
 def package(version):
@@ -98,9 +100,9 @@ def crypto(files):
     """A signed package slopcrypto 0.1.0 with these files."""
     tree, out = WORK / "packages/slopcrypto", WORK / "signed/slopcrypto"
     shutil.copytree(files, tree / "payload")
-    (tree / "package.toml").write_text(
-        (ROOT / "slopcrypto/repository/recipe/package.toml.in").read_text()
-        .replace("@VERSION@", "0.1.0"))
+    manifest = repositories.checkout("slopcrypto", WORK / "slopcrypto-repository") / \
+        "recipe/package.toml.in"
+    (tree / "package.toml").write_text(manifest.read_text().replace("@VERSION@", "0.1.0"))
     out.mkdir(parents=True)
     return Path(spam("package", tree, "--sign-key", WORK / "keys/package", "--output", out)["package"])
 
@@ -146,12 +148,11 @@ def main():
         shutil.rmtree(WORK)
     os.umask(0o022)
     (WORK / "keys").mkdir(parents=True, mode=0o700)
-    names = sorted(script.parts[-4] for script in ROOT.glob("*/repository/recipe/build.sh.in")
-                   if "/deps/slopcc/" in script.read_text())
-    check(names, "no recipe builds with slopcc")
-    recipes = {name: prepare(name) for name in names}
+    recipes = released()
+    names = sorted(recipes)
+    check(len(names) >= 13, f"only {names} are built with slopcc")
     root = os.geteuid() == 0
-    library = split_test.crypto_package(WORK)
+    library = repositories.crypto_package(WORK)
     if not root:
         for key in ("package", *ROLES):
             spam("key", "generate", WORK / "keys" / key)
@@ -159,8 +160,8 @@ def main():
         current, signed = package(None), crypto(library)
         before = client("before", [*old, signed])
         after = client("after", [*old, current, package(WITHOUT_LIBRARY), signed])
-        store = after / "store" / split_test.digest(current) / "root"
-        library = after / "store" / split_test.digest(signed) / "root"
+        store = after / "store" / repositories.digest(current) / "root"
+        library = after / "store" / repositories.digest(signed) / "root"
 
     for name, (recipe, places) in recipes.items():
         compiler = PREPARED / "payload"
@@ -177,8 +178,8 @@ def main():
         (WORK / name / "recipe/deps/slopcc").symlink_to(compiler)
         if "/deps/slopcrypto/" in (recipe / "build.sh").read_text():
             (WORK / name / "recipe/deps/slopcrypto").symlink_to(library)
-        split_test.run_recipe(WORK / name, recipe)
-        built = split_test.modes(WORK / name / "recipe/build")
+        repositories.run_recipe(WORK / name, recipe)
+        built = repositories.modes(WORK / name / "recipe/build")
         check(built == dict.fromkeys(places, "0755"), f"the recipe of {name} installs {built}")
 
     if not root:  # Without the requirement the old one is taken, and this test would notice it.
@@ -188,7 +189,7 @@ def main():
         check(count == 1, f"{names[0]} asks for {count} versions of slopcc")
         manifest.write_text(text)
         output, shown = build(plain, before)
-        check(shown == [before / "store" / split_test.digest(old[-1]) / "root"],
+        check(shown == [before / "store" / repositories.digest(old[-1]) / "root"],
               f"a recipe that asks for any slopcc does not get {OLD[-1]}: {output}")
     print(f"recipe-compiler-test: PASS ({len(names)} recipes, {checks} checks"
           + ("; as root without SPAM)" if root else ")"))

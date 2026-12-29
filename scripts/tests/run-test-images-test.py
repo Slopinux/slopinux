@@ -31,6 +31,9 @@ check that only one of them asks for (run-test-slopinit-slopcc had no UNEXPECTED
 so a failed umount passed there) goes unnoticed. TWIN_DEADLINES gives both suites' values,
 so a deadline of either build that changes alone fails here.
 
+scripts/make-spam-build-initramfs.py makes two images, chosen by its argument; any other
+argument must be refused before anything is written (Stage 8 #14n).
+
 Every rule that builds a Stage 6 root image must have each configuration file of the
 image as a prerequisite, or make keeps an old image after a change (#492).
 
@@ -38,6 +41,9 @@ Last, every rule that uses $(KERNEL), also through a variable, must have the pin
 prerequisite, because the rule that fetches it may not have run (D-283). With KERNEL=FILE no rule
 may have it, and nothing that `make check` builds may ever have it. The two suites that build
 everything twice look for it themselves, because make does not see what their own makes do.
+
+`make check` runs this in this repository and in the tree with the sources (D-287). The suites of the
+slopcc build and that script are only there, and each tree has images of its own.
 
 Usage: run-test-images-test.py MAKE
 """
@@ -53,6 +59,10 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts"))
 import stage10
 
+SOURCES = (ROOT / "SOURCES").exists()  # the tree that `make source-tree` writes
+# How many there are in this tree: images in run-* rules and rules that use the kernel, at least, and
+# rules that build a Stage 6 root image, exactly.
+IMAGES, KERNEL_RULES, STAGE6_RULES = (40, 50, 4) if SOURCES else (15, 30, 1)
 IMAGE_RE = re.compile(r'\b(?:INITRAMFS|IMAGE)="\$\(([A-Za-z0-9_]+)\)"')
 PROBE = ".run-test-images-probe"
 # What a slopcc suite and its twin may set differently: the image, the report's label and
@@ -64,8 +74,9 @@ TWIN_OF = {"run-test-libc-slopcc-debug": "run-test-libc"}
 # A suite of the compiler itself, not of a component built by it: there is no default-build
 # suite it could be compared with (14n, D-219).
 NO_TWIN = {"run-test-slopcc-package"}
-# It looks at the default kernel only if that is there: `make check` does not need one.
-NO_KERNEL = {"run-qemu-test"}
+# run-qemu-test looks at the default kernel only if that is there: `make check` does not need one.
+# source-goals needs it for some goals, which kernel_problems() checks.
+NO_KERNEL = {"run-qemu-test", "source-goals"}
 # The two suites of tests/spam/spam-build-selftest.rs, which picks its suite from its
 # fixtures and prints a final banner of its own (#403): target -> (banner, image variable).
 # Each host target must require its own suite's banner and boot its own image.
@@ -313,6 +324,21 @@ def suite_swap_problems(settings):
     return problems
 
 
+def argument_problems():
+    """The script of these two images refuses other arguments and then writes nothing."""
+    problems = []
+    script = ROOT / "scripts/make-spam-build-initramfs.py"
+    build = ROOT / "build/test/no-image-here"
+    for args in (["no-such-image"], ["slopcc-package", "more"]):
+        result = subprocess.run([sys.executable, str(script), *args], capture_output=True, text=True,
+                                env={**os.environ, "BUILD": str(build)}, check=False)
+        if (result.returncode == 0 or args[-1] not in result.stderr or "usage:" not in result.stderr
+                or build.exists()):
+            problems.append(f"{script.name} {' '.join(args)} is not refused (exit {result.returncode}): "
+                            f"{result.stderr.strip()}")
+    return problems
+
+
 def stage6_problems(prereqs, recipes):
     """The rules of the Stage 6 root images that miss a configuration file of the image."""
     # In the checkout, as they are with a TMPDIR there: they must not count as configuration.
@@ -332,9 +358,9 @@ def stage6_problems(prereqs, recipes):
                 for target in rules for name in sorted(needed - set(have.get(target, [])))]
 
     problems = stale(prereqs)
-    if len(rules) != 4 or not needed:
+    if len(rules) != STAGE6_RULES or not needed:
         problems.append(f"{len(rules)} rules build a Stage 6 root image from {len(needed)} "
-                        "configuration files; expected 4 rules")
+                        f"configuration files; expected {STAGE6_RULES}")
     # A rule that loses one of its files is noticed.
     lost = "config/slop/sloplog.conf"
     without = {target: [name for name in prereqs.get(target, []) if name != lost]
@@ -382,15 +408,20 @@ def kernel_problems(make):
     variables, prereqs, recipes, _ = read_database(make, f"BUILD={build}", env=env)
     pinned = f"{build}/kernel/vmlinuz"
     users = kernel_users(variables, recipes)
-    if len(users) < 60 or variables.get("PINNED_KERNEL") != pinned or not recipes.get(pinned):
+    if len(users) < KERNEL_RULES or variables.get("PINNED_KERNEL") != pinned or not recipes.get(pinned):
         return len(users), [f"{len(users)} rules use the kernel {variables.get('PINNED_KERNEL')}; "
-                            f"expected 60 or more, and a rule that makes {pinned}"]
+                            f"expected {KERNEL_RULES} or more, and a rule that makes {pinned}"]
     problems = [f"{target} uses the kernel, but is not in KERNEL_USERS"
                 for target in sorted(users) if pinned not in prereqs.get(target, [])]
     if not way("run-tests", pinned, prereqs):
         problems.append("run-tests does not need the pinned kernel; then the next check says nothing")
     if found := way("check", pinned, prereqs):
         problems.append(f"make check would fetch the pinned kernel: {' -> '.join(found)}")
+    for goal, needed in () if SOURCES else (("run-tests", True), ("run-test", True), ("check", False)):
+        _, there, *_ = read_database(make, f"BUILD={build}", f"MAKECMDGOALS={goal}", env=env)
+        if (pinned in there.get("source-goals", [])) != needed:
+            problems.append(f"make {goal} {'does not fetch' if needed else 'fetches'} the pinned kernel "
+                            "for the tree with the sources")
     variables, prereqs, *_ = read_database(make, f"BUILD={build}", "KERNEL=/another/vmlinuz",
                                            env=env)
     if variables.get("PINNED_KERNEL") or pinned in " ".join(sum(prereqs.values(), [])):
@@ -421,7 +452,7 @@ def main():
                 print(f"run-test-images-test: FAIL: {target} boots $({var}) = {image}, "
                       f"but no prerequisite makes it (prerequisites: "
                       f"{' '.join(prereqs.get(target, [])) or 'none'})")
-    twins, differences = twin_problems(recipes)
+    twins, differences = twin_problems(recipes) if SOURCES else (0, [])
     for problem in differences:
         print(f"run-test-images-test: FAIL: {problem}")
     failures += len(differences)
@@ -434,11 +465,12 @@ def main():
         print(f"run-test-images-test: FAIL: {problem}")
     failures += len(unpinned)
     settings = suite_settings(recipes)
-    suite_diff = suite_problems(settings) + suite_swap_problems(settings)
+    suite_diff = [*suite_problems(settings), *suite_swap_problems(settings),
+                  *argument_problems()] if SOURCES else []
     for problem in suite_diff:
         print(f"run-test-images-test: FAIL: {problem}")
     failures += len(suite_diff)
-    if checks < 40:
+    if checks < IMAGES:
         print(f"run-test-images-test: FAIL: only {checks} images found in run-* rules")
         return 1
     if failures:
@@ -447,10 +479,12 @@ def main():
               f"{failures - len(problems) - len(differences)} in the rest)")
         return 1
     deadlines = sum(len(names) for names in TWIN_DEADLINES.values())
+    compared = (f"{twins} slopcc suites boot as their twins do, {deadlines} deadlines of "
+                f"{len(TWIN_DEADLINES)} of them set apart by D-081; the two spam-build suites "
+                f"require their own banners and images, and their script refuses other arguments; "
+                ) if SOURCES else ""
     print(f"run-test-images-test: PASS ({checks} run-* images, each made by a prerequisite; "
-          f"{twins} slopcc suites boot as their twins do, {deadlines} deadlines of "
-          f"{len(TWIN_DEADLINES)} of them set apart by D-081; the two spam-build suites "
-          f"require their own banners and images; the Stage 6 images are rebuilt when their "
+          f"{compared}the Stage 6 images are rebuilt when their "
           f"configuration changes; {users} rules that use the kernel have the pinned one as a "
           f"prerequisite, and make check needs none; no make warning, no audit stamp with %)")
     return 0

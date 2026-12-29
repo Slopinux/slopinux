@@ -3,8 +3,8 @@
 .PHONY: audit-slophello slophello-test initramfs run-slophello run-test
 
 ALL_TARGETS += $(SLOPHELLO) $(SLOPHELLO_AUDIT)
-CHECK_TARGETS += slophello-test
-QEMU_SUITES += run-test
+SOURCE_CHECKS += slophello-test
+SOURCE_SUITES += run-test
 
 $(SLOPHELLO_OBJ): slophello/slophello.c
 	@mkdir -p $(dir $@)

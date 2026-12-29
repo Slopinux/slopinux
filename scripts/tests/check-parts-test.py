@@ -1,11 +1,14 @@
 #!/usr/bin/env python3
-"""Check that CI leaves no suite of `make check` and no boot medium out (D-236, D-244).
+"""Check that CI leaves no suite of `make check` and no boot medium out (D-236, D-244, D-287).
 
-From make's database: the suites that need a quiet machine are in `make check` after a .WAIT,
-without a split test, which builds, beside them, and none is there twice. From
-.github/workflows/ci.yml: `make check` has a job as the ordinary user and one as root. `make
-run-tests-media` runs every suite that boots a medium through UEFI and has a job as the
-ordinary user, which requires KVM. The Makefiles may not use a variable before it is defined:
+`make check` runs it twice, in this repository and in the tree with the sources, and it checks what
+the tree has. From make's database: no target of CI has a suite twice. In this repository, `make
+check` and `make run-tests` run what is in the other tree after everything else. There, `make check` ends
+with the one suite that needs a quiet machine, and `make check-components` has such suites after a
+.WAIT and nothing else beside them. From
+.github/workflows/ci.yml: `make check` has a job as the ordinary user and one as root, and `make
+check-components` one as root. `make run-tests-media` runs every suite that boots a medium through UEFI
+and has a job as the ordinary user, which requires KVM. The Makefiles may not use a variable before it is defined:
 a target added to a list that way is nothing, and is silently never made (#495). No variable may
 be set in two of them, because the later file changes the rules of the other one without a word. A
 recipe names $(MAKE) only to call it: make also runs such a line under `make -n`, so a test that only
@@ -21,9 +24,14 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-CHECK, MEDIA = "check", "run-tests-media"
-JOBS = ((CHECK, "slop"), (CHECK, "root"), (MEDIA, "slop"))
-QUIET = {"slopsh-test", "slopsh-test-ubsan", "split-test-slopsh", "spam-http-run", "spam-https-run"}
+SOURCES = (ROOT / "SOURCES").exists()  # the tree that `make source-tree` writes
+CHECK, COMPONENTS, TESTS, MEDIA = "check", "check-components", "run-tests", "run-tests-media"
+JOBS = ((CHECK, "slop"), (CHECK, "root"), (COMPONENTS, "root"), (TESTS, "slop"), (MEDIA, "slop"))
+# The targets of this tree, and how many suites each has at least.
+SUITES = {CHECK: 30, COMPONENTS: 60, TESTS: 12} if SOURCES else {CHECK: 30, TESTS: 9}
+IN_SOURCES = "source-goals"  # what runs the same target there
+LAST = "repository-test-slopsh"
+QUIET = {"slopsh-test", "slopsh-test-ubsan", "spam-http-run", "spam-https-run"}
 MEDIA_SUITES = {"run-test-stage10", "run-test-live", "run-test-locked-media", "run-test-medium"}
 # Variables that only the user sets.
 OPTIONAL = ("ALLOW_UNPINNED_SLOPBOOT",)
@@ -55,12 +63,12 @@ def database(make, *options):
     return rules, undefined
 
 
-def read_together():
-    """{name: text} of the files that one make here reads. scripts/sdk.mk and scripts/component.mk
-    are for the components' own repositories."""
-    names = ["Makefile", "scripts/toolchain.mk", *(str(path.relative_to(ROOT)) for path in
-             sorted((*ROOT.glob("*/vars.mk"), *ROOT.glob("*/rules.mk"), *ROOT.glob("*/library.mk"))))]
-    return {name: (ROOT / name).read_text() for name in names}
+def read_together(make):
+    """{name: text} of the files that one make here reads."""
+    listed = subprocess.run([make, "--no-print-directory", "-s", "-f", "Makefile",
+                             "--eval=.check-parts-files:;@echo $(MAKEFILE_LIST)", ".check-parts-files"],
+                            cwd=ROOT, capture_output=True, text=True, check=True).stdout.split()
+    return {name: (ROOT / name).read_text() for name in listed}
 
 
 def set_twice(files):
@@ -79,17 +87,24 @@ def last(prereqs):
 
 
 def check(rules, workflow):
-    suites = rules.get(CHECK, [])
     problems = []
-    if len(suites) < 100:
-        problems.append(f"only {len(suites)} suites in {CHECK}")
-    for p in sorted({p for p in suites if p != ".WAIT" and suites.count(p) > 1}):
-        problems.append(f"{p} is in {CHECK} more than once")
-    for p in sorted(QUIET - set(last(suites))):
-        problems.append(f"{CHECK} does not run {p} after .WAIT")
-    for group in " ".join(last(suites)).split(".WAIT"):
-        if "split-test-" in group and len(group.split()) > 1:
-            problems.append(f"in {CHECK} these run at the same time: {group.strip()}")
+    for target, least in SUITES.items():
+        suites = [p for p in rules.get(target, []) if p != ".WAIT"]
+        if len(suites) < least:
+            problems.append(f"only {len(suites)} suites in {target}")
+        for p in sorted({p for p in suites if suites.count(p) > 1}):
+            problems.append(f"{p} is in {target} more than once")
+        if not SOURCES and rules.get(target, [])[-2:] != [".WAIT", IN_SOURCES]:
+            problems.append(f"{target} does not run the suites that need sources, after the others")
+    if SOURCES:
+        if rules.get(CHECK, [])[-2:] != [".WAIT", LAST]:
+            problems.append(f"{CHECK} does not run {LAST} after the others")
+        quiet = set(last(rules.get(COMPONENTS, []))) - {".WAIT"}
+        for p in sorted(QUIET - quiet):
+            problems.append(f"{COMPONENTS} does not run {p} after .WAIT")
+        for p in sorted(quiet - QUIET):
+            problems.append(f"{COMPONENTS} runs {p} beside suites that need a quiet machine")
+        return problems
     if not MEDIA_SUITES <= set(rules.get(MEDIA, [])):
         problems.append(f"{MEDIA} does not run {' and '.join(sorted(MEDIA_SUITES))}")
     for part in ACCEL:
@@ -112,22 +127,30 @@ def names_make(path, text):
 
 
 def self_test(rules, workflow):
-    suites = rules[CHECK]
-    broken = {
-        "a suite twice": {CHECK: suites[:1] + suites},
-        "no suites": {CHECK: last(suites)},
-        "a suite that needs a quiet machine left out":
-            {CHECK: [p for p in suites if p != "slopsh-test"]},
-        "a missing .WAIT": {CHECK: [p for p in suites if p != ".WAIT"]},
-        "a split test beside the suites that need a quiet machine":
-            {CHECK: re.sub(r"\.WAIT (split-test-)", r"\1", " ".join(suites)).split()},
-    } | {f"no {suite}": {MEDIA: sorted(MEDIA_SUITES - {suite})} for suite in sorted(MEDIA_SUITES)}
+    broken = {}
+    for target in SUITES:
+        broken |= {f"a suite twice in {target}": {target: rules[target][:1] + rules[target]},
+                   f"no suites in {target}": {target: rules[target][-3:]}}
+    if SOURCES:
+        suites = rules[COMPONENTS]
+        broken |= {
+            "a suite that needs a quiet machine left out":
+                {COMPONENTS: [p for p in suites if p != "slopsh-test"]},
+            "a missing .WAIT": {COMPONENTS: [p for p in suites if p != ".WAIT"]},
+            "a suite beside those that need a quiet machine": {COMPONENTS: suites + ["another-test"]},
+            f"{LAST} beside others": {CHECK: [p for p in rules[CHECK] if p != ".WAIT"]}}
+    else:
+        broken |= {f"{target} without {IN_SOURCES}":
+                       {target: [p for p in rules[target] if p != IN_SOURCES]} for target in SUITES}
+        broken |= {f"{target} with {IN_SOURCES} beside others":
+                       {target: [p for p in rules[target] if p != ".WAIT"]} for target in SUITES}
+        broken |= {f"no {suite}": {MEDIA: sorted(MEDIA_SUITES - {suite})} for suite in MEDIA_SUITES}
     missed = [name for name, change in broken.items() if not check({**rules, **change}, workflow)]
-    for target, user in JOBS:
+    for target, user in () if SOURCES else JOBS:
         text = re.sub(rf"- target: {target}\n( *user: {user}\n)", r"- target: x\n\1", workflow)
         if not check(rules, text):
             missed.append(f"no job for {target} as {user}")
-    for old, new in (('accel=("QEMU_ACCEL=$REQUESTED_ACCEL")', "accel=()"),
+    for old, new in () if SOURCES else (('accel=("QEMU_ACCEL=$REQUESTED_ACCEL")', "accel=()"),
                      ("inputs.qemu_accel || 'kvm'", "inputs.qemu_accel || 'tcg'"),
                      ('"${{ matrix.target }}" = run-tests* ]]; then\n              case',
                       '"${{ matrix.target }}" = run-tests ]]; then\n              case'),
@@ -150,7 +173,7 @@ def main():
                  ROOT / "scripts/component-repository/Makefile"]
     named = [problem for path in makefiles
              for problem in names_make(path.relative_to(ROOT), path.read_text())]
-    problems = undefined + named + set_twice(read_together()) + check(rules, workflow) or \
+    problems = undefined + named + set_twice(read_together(sys.argv[1])) + check(rules, workflow) or \
         self_test(rules, workflow)
     if set_twice({"a/vars.mk": "X := 1\nY = 1\n", "b/vars.mk": "Y ?= 2\nX += 2\n",
                   "c/rules.mk": "export X = 3\n"}) != ["X is set in a/vars.mk and in c/rules.mk"]:
@@ -161,8 +184,8 @@ def main():
         print("check-parts-test: FAIL: " + p)
     if problems:
         return 1
-    print("check-parts-test: PASS (%d suites in %s)"
-          % (sum(p != ".WAIT" for p in rules[CHECK]), CHECK))
+    print("check-parts-test: PASS (" + ", ".join(
+        f"{sum(p != '.WAIT' for p in rules[target])} suites in {target}" for target in SUITES) + ")")
     return 0
 
 

@@ -1,12 +1,18 @@
 # Slopinux build system. See docs/ARCHITECTURE.md §8.
 #
-# This file holds what belongs to no single component: the whole-image rules and the
-# tests of the build itself. The tools, the flags and the rule for Rust programs are in
-# scripts/toolchain.mk, which builds with the SDK share (D-238). Each component keeps
-# its variables in <component>/vars.mk and its rules in <component>/rules.mk. Make expands
-# a rule's prerequisites when it reads the rule, so every vars.mk is read before the first
-# rules.mk; the order within COMPONENTS matters only to variables defined with := from
-# those of another component.
+# It works in two trees (D-287), and the file SOURCES tells them apart:
+#   this repository    has no SOURCES. The images take the programs of the components' releases
+#                      (releases/programs.lock), and nothing is compiled.
+#   build/source       is written by `make source-tree`: this repository with the sources of the same
+#                      releases beside it (releases/sources.lock). There everything is built from
+#                      source. The targets in SOURCE_TARGETS (releases/vars.mk) run there by themselves,
+#                      `check` and `run-tests` too, and any other one with `make -C build/source TARGET`.
+#
+# This file holds the whole-image rules and the tests of the build itself, which work in both. The
+# tools, the flags and the rule for Rust programs are in scripts/toolchain.mk, which builds with the SDK
+# share (D-238). Each directory keeps its variables in vars.mk and its rules in rules.mk. Make expands a
+# rule's prerequisites when it reads the rule, so every vars.mk is read before the first rules.mk; the
+# order within COMPONENTS matters only to variables defined with := from those of another one.
 
 CURDIR := $(abspath .)
 
@@ -31,30 +37,39 @@ ROOTFS  := $(BUILD)/rootfs
 # The default goal is all, whichever rule is read first.
 .DEFAULT_GOAL := all
 
-COMPONENTS := sloplibc slopcrypto slopauth slopuser login-images slophello slopinit \
-              slopinit-selftest slopctl sloplogd sloplog slopbox slopgfx slopnet slopsh sloptls spam slopcc-build \
-              test-crash-writer test-journal-record slopsetup stage10 \
-              rust-port
-# Every file the build rules are read from; the slopcc builds depend on it.
-BUILD_FILES := Makefile scripts/toolchain.mk $(COMPONENTS:%=%/vars.mk) $(COMPONENTS:%=%/rules.mk) \
-               sloplibc/objects.mk sloplibc/library.mk slopcrypto/library.mk \
-               sloptls/library.mk
+ifeq ($(wildcard SOURCES),)
+COMPONENTS := releases login-images slopinit-selftest stage10
+else
+# The directories that come from the components' repositories, then those of this one.
+SOURCE_COMPONENTS := sloplibc slopcrypto slopauth slopuser slopinit slopctl sloplogd sloplog slopbox \
+                     slopgfx slopnet slopsh sloptls spam test-crash-writer test-journal-record slopsetup
+COMPONENTS := sources $(SOURCE_COMPONENTS) slophello login-images slopinit-selftest slopcc-build rust-port
+endif
 
-# What the main targets run. Each rules.mk adds its component's own: ALL_TARGETS for
-# all, CHECK_TARGETS for check, QEMU_SUITES and SLOPCC_QEMU_SUITES (the suites of the
-# slopcc build) for run-tests.
+# What the main targets run, `all`, `check` and `run-tests`. The directories of this repository add to:
+#   ALL_TARGETS                   for all
+#   IMAGE_CHECKS, IMAGE_SUITES    what tests images and tools, for the repository
+#   SOURCE_CHECKS, SOURCE_SUITES  what needs sources, for the tree that has them. The suites of the
+#                                 slopcc build are in SLOPCC_QEMU_SUITES
+#   KERNEL_USERS                  what needs the pinned kernel and is in none of these lists
+# The components add their own suites to CHECK_TARGETS and QEMU_SUITES, as in their repositories, where
+# CI runs them. Here `make check-components` does.
 ALL_TARGETS        :=
+IMAGE_CHECKS       :=
+IMAGE_SUITES       :=
+SOURCE_CHECKS      :=
+SOURCE_SUITES      :=
+SLOPCC_QEMU_SUITES :=
 CHECK_TARGETS      :=
 QEMU_SUITES        :=
-SLOPCC_QEMU_SUITES :=
+KERNEL_USERS       :=
 
-PROBE      := $(BIN)/toolchain-probe
-PROBE_RUST := $(BIN)/toolchain-probe-rust
-PROBE_OBJS := $(OBJ)/toolchain-probe/start.o $(OBJ)/toolchain-probe/probe.o
+# Where the locked releases, sources and the kernel are kept. A make that a test starts with a BUILD of
+# its own uses the same directory, and so does the one in the tree with the sources.
+export SLOPCC_DOWNLOADS ?= $(if $(wildcard SOURCES),$(abspath ..),$(BUILD))/downloads
 
 # Stage 6 #1: proves that an ext4 root on a virtio disk survives a restart.
 STAGE6_DISK_TEST := $(BIN)/stage6-disk-test
-STAGE6_DISK_TEST_OBJ := $(OBJ)/tests/stage6/disk-test.o
 STAGE6_DISK_TEST_AUDIT := $(BUILD)/.audit-stage6-disk-test
 STAGE6_DISK_IMAGE := $(BUILD)/stage6-disk.img
 STAGE6_DISK_ROOTFS := $(BUILD)/rootfs-stage6-disk
@@ -70,13 +85,6 @@ STAGE6_ROOT_SOURCES := scripts/stage10.py scripts/mkcpio.py scripts/make-disk-im
     $(shell find $(STAGE6_OVERLAY) -type f 2>/dev/null | LC_ALL=C sort)
 STAGE6_ROOT_IMAGE := $(BUILD)/stage6-root.img
 STAGE6_ROOT_TREE := $(BUILD)/rootfs-stage6
-STAGE6_ROOT_IMAGE_UBSAN := $(BUILD)/stage6-root-ubsan.img
-STAGE6_ROOT_TREE_UBSAN := $(BUILD)/rootfs-stage6-ubsan
-
-# A bin/ directory of symlinks with the names the image scripts expect, pointing at the
-# UBSan builds (and at the normal builds for components outside criterion 8).
-UBSAN_BIN := $(BUILD)/bin-ubsan
-UBSAN_BIN_STAMP := $(UBSAN_BIN)/.stamp
 
 # Network-enabled development image; the plain shell archive remains kernel-independent.
 RUN_INITRAMFS       := $(BUILD)/run-initramfs.cpio
@@ -103,90 +111,33 @@ GFX_OVERLAY          := config/slop/gfx
 
 # slopsh's two scripts in every slopinit image, for slopinit's self-test, and the plain image
 # with an interactive slopsh, which `make run` extends.
-SLOPSH_SMOKE := tests/slopsh/smoke.sl tests/slopsh/posix.sl
+SLOPSH_SMOKE := $(addprefix $(if $(wildcard SOURCES),,build/source/)tests/slopsh/,smoke.sl posix.sl)
 SLOPSH_INITRAMFS     := $(BUILD)/slopsh-initramfs.cpio
 ROOTFS_SLOPSH        := $(BUILD)/rootfs-slopsh
 SLOPSH_CONFIG        := config/slop/services-shell
 
-# The SDK (D-238, D-240), its test image and its archive.
-SDK_IMAGE          := $(BUILD)/sdk-image.cpio
-SDK_IMAGE_PROGRAMS := slopinit slopctl sloplogd slopsh slopbox slopnet
-# Its test part (D-248): recursive, because the components' vars.mk are read below.
-SDK_TEST_FILES      = $(SLOPLIBC_UBSAN_LIB) $(SLOPLIBC_DEBUG_LIB) $(SLOPCRYPTO_UBSAN_LIB) \
-    $(SLOPCRYPTO_RSA_TEST_ENTRY)
-# The test programs that sdk-test.py compares.
-SDK_TEST_PROGRAMS  := slopbox-ubsan slopbox-guard-test slopbox-ps-race-test \
-    slopbox-find-race-test slopsh-ubsan slopsh-fault-test-ubsan slopsh-fault-test \
-    slopnet-parser-test \
-    slopgfx-ubsan slopgfx-test-ubsan slopgfx-test \
-    slopcrypto-test slopcrypto-test-ubsan slopcrypto-rust-test sloptls-test-ubsan \
-    sloptls-trace-ubsan sloptls-trace spam-https-test-ubsan \
-    sandbox-probe test-journal-record-at-path slopsetup-steps \
-    sloplogd-ubsan journal-test ratelimit-test ratelimit-test-ubsan journal-fuzz journal-fuzz-ubsan \
-    journal-fuzz-debug \
-    slopinit-ubsan slopinit-test logfwd-test slopinit-control-test \
-    slopctl-ubsan slopctl-at-path slopctl-at-path-ubsan \
-    slopuser-ubsan login-ubsan login-verify-ubsan passwd-ubsan slopuser-test \
-    slopuser-test-ubsan passwd-test passwd-test-ubsan slopuser-auth-test
-# The spam in it, which tries the components' releases. When spam has moved to its own
-# repository, this is the program of its pinned package (D-254).
-SDK_SPAM           := $(BIN)/spam
-SDK_SPAM_AUDIT     := $(BUILD)/.audit-spam
-SDK_ARCHIVE        := $(BUILD)/slopinux-sdk-$(shell cat scripts/sdk-version).tar.gz
-
-# The tests of the components' future repositories (D-249). slopsh's also runs slopsh-test, so
-# it needs a quiet machine; it also builds, so nothing runs beside it (CHECK_LAST).
-SPLIT_TESTS := $(patsubst %/repository/split.toml,split-test-%,$(wildcard */repository/split.toml))
-SPLIT_TESTS_LAST := split-test-slopsh
-
 include $(COMPONENTS:%=%/vars.mk)
 
-# Stage 6 criterion 8: UBSan trap builds of the remaining runtime components. Each
-# component object is compiled with UBSAN_FLAGS and linked against the UBSan sloplibc and
-# the original _start. The production binaries are exercised by the host suites where
-# their success path works unprivileged, and by the UBSan QEMU images where it
-# needs root. The test builds are instrumented too so the full passwd/slopuser code runs
-# on the host.
-UBSAN_COMPONENT_AUDITS := $(SLOPINIT_UBSAN_AUDIT) $(SLOPCTL_UBSAN_AUDIT) \
-                          $(SLOPLOGD_UBSAN_AUDIT) $(SLOPBOX_UBSAN_AUDIT) \
-                          $(SLOPUSER_UBSAN_AUDITS) $(SLOPGFX_UBSAN_AUDIT) \
-                          $(SLOPGFX_TEST_UBSAN_AUDIT)
-
-.PHONY: all check check-env toolchain-check analyze analyze-test mkcpio-test \
-    initramfs-deps-test object-deps-test run-test-images-test run-tests-order-test \
-    checkout-path-test \
-    component-limits-test component-selectors-test hostcaps-test decisions-check \
-    decisions-check-test ubsan-components initramfs-test repro-check run run-slopsh \
-    slopsh-initramfs run-test-slopsh \
-    console-image-test run-tests run-test-stage6-system-ubsan run-qemu-test stage6-disk-test \
-    stage6-disk-image run-test-stage6-disk \
-    run-test-stage6-crash stage6-root-image stage6-root-image-ubsan run-test-stage6-system \
-    run-test-userdb-recovery clean elf-audit-test clippy-toolchain-probe-rust clippy \
+.PHONY: all check mkcpio-test \
+    initramfs-deps-test run-test-images-test checkout-path-test hostcaps-test decisions-check \
+    decisions-check-test run run-slopsh slopsh-initramfs run-test-slopsh run-tests run-qemu-test \
+    stage6-disk-image run-test-stage6-disk run-test-stage6-crash stage6-root-image \
+    run-test-stage6-system run-test-userdb-recovery clean check-env \
     kernel-module-test kernel-pin-test rust-version-test run-network-test attribution-test stage6-journal-test \
-    journal-chain-test journal-chain-test-ubsan \
-    check-parts-test docs-only-test stage6-packages-test \
-    locked-image-test image-report-test run-test-stage6-packages packages base-commands-test sdk sdk-archive \
-    sdk-test run-test-sdk run-recipe-test component-ci-test release-test split-test released-inputs-test \
-    released-records-check \
+    check-parts-test docs-only-test image-report-test run-test-stage6-packages component-ci-test \
     vga-initramfs vga-login-initramfs vga-login-initramfs-test gfx-initramfs run-vga \
     run-vga-login run-gfx run-test-vga run-test-vga-shell run-test-gfx \
     gpu-kernel-selection-force
 
-ALL_TARGETS += $(STAGE6_DISK_TEST_AUDIT) $(UBSAN_COMPONENT_AUDITS)
-CHECK_TARGETS += stage6-journal-test journal-chain-test journal-chain-test-ubsan check-env rust-version-test kernel-module-test \
-    kernel-pin-test all \
-    toolchain-check ubsan-components analyze analyze-test mkcpio-test initramfs-deps-test \
-    checkout-path-test \
-    object-deps-test run-test-images-test run-tests-order-test component-limits-test \
-    component-selectors-test hostcaps-test initramfs-test run-qemu-test run-network-test \
-    console-image-test vga-login-initramfs-test repro-check elf-audit-test decisions-check \
-    decisions-check-test attribution-test check-parts-test docs-only-test stage6-packages-test \
-    base-commands-test locked-image-test image-report-test sdk-test run-recipe-test component-ci-test \
-    release-test released-inputs-test released-records-check \
-    $(filter-out $(SPLIT_TESTS_LAST),$(SPLIT_TESTS))
-QEMU_SUITES += run-test-stage6-disk run-test-stage6-system run-test-stage6-packages \
-    run-test-stage6-crash run-test-slopsh \
-    run-test-userdb-recovery run-test-stage6-system-ubsan run-test-sdk \
+ALL_TARGETS += $(STAGE6_DISK_TEST_AUDIT)
+IMAGE_CHECKS += stage6-journal-test check-env rust-version-test kernel-module-test \
+    kernel-pin-test all mkcpio-test initramfs-deps-test checkout-path-test \
+    run-test-images-test hostcaps-test run-qemu-test run-network-test \
+    vga-login-initramfs-test decisions-check \
+    decisions-check-test attribution-test check-parts-test docs-only-test image-report-test \
+    component-ci-test
+IMAGE_SUITES += run-test-stage6-disk run-test-stage6-system run-test-stage6-packages \
+    run-test-stage6-crash run-test-slopsh run-test-userdb-recovery \
     run-test-vga run-test-vga-shell run-test-gfx
 
 include $(COMPONENTS:%=%/rules.mk)
@@ -196,7 +147,8 @@ include $(COMPONENTS:%=%/rules.mk)
 
 # What uses the kernel, so that it is fetched before. run-test-images-test finds what is missing here,
 # and that nothing of `make check` is here: its images get a stand-in, tests/kernelfixture.py.
-KERNEL_USERS := $(QEMU_SUITES) $(SLOPCC_QEMU_SUITES) run run-vga run-vga-login run-gfx \
+KERNEL_USERS += $(IMAGE_SUITES) $(SOURCE_SUITES) $(SLOPCC_QEMU_SUITES) $(QEMU_SUITES) \
+    run run-vga run-vga-login run-gfx \
     run-login run-login-ubsan run-login-survivor run-login-slopcc run-login-ubsan-slopcc \
     run-slophello run-test-rust-std run-test-rust-native \
     $(GPU_KMODS)/selected-kernel $(GPU_KMODS)/load-order \
@@ -222,73 +174,32 @@ $(KERNEL_USERS): $(PINNED_KERNEL)
 
 all: $(ALL_TARGETS)
 
-# Every suite may run beside the others (make -j4 check, D-189), except those after the
-# first .WAIT, which depend on timing and need a quiet machine: each test of the slopsh
-# suites has a time limit for what it waits for, and the HTTP suites bound wall-clock times
-# tightly (for example 1.4 to 2.0 s). Add new suites before the first .WAIT.
-CHECK_LAST := .WAIT slopsh-test slopsh-test-ubsan .WAIT $(SPLIT_TESTS_LAST) \
-    .WAIT spam-http-run .WAIT spam-https-run
-# spam/rules.mk, a copy that is changed only in SPAM's repository, also has four targets there that
-# need the kernel (D-283). run-tests has the two suites, and repro-check builds the two images.
-CHECK_WITH_KERNEL := run-test-spam-repo run-test-spam-publish spam-http-initramfs \
-    spam-https-initramfs
-check: $(filter-out $(CHECK_WITH_KERNEL),$(CHECK_TARGETS)) $(CHECK_LAST)
+# Every suite may run beside the others (make -j4 check, D-189), except the last one, which needs a quiet
+# machine.
+check: $(if $(wildcard SOURCES),$(SOURCE_CHECKS) .WAIT $(SOURCE_CHECKS_LAST),$(IMAGE_CHECKS) .WAIT source-goals)
 	@echo "check: PASS"
 
-# Every QEMU suite. Fails if any suite fails; a new suite goes into its component's
-# QEMU_SUITES. The suites are prerequisites, so `make -j4 run-tests` boots several guests
-# at a time (D-189). The slopcc build's suites wait for the default build's (D-149).
-run-tests: $(QEMU_SUITES) .WAIT $(SLOPCC_QEMU_SUITES)
+# Every QEMU suite. Fails if any suite fails. The suites are prerequisites, so `make -j4 run-tests`
+# boots several guests at a time (D-189). The suites that need sources wait for the others, and
+# those of the slopcc build for the other builds' (D-149).
+ifeq ($(wildcard SOURCES),)
+run-tests: $(IMAGE_SUITES) .WAIT source-goals
+else
+run-tests: $(SOURCE_SUITES) .WAIT $(SLOPCC_QEMU_SUITES)
 
-clippy-toolchain-probe-rust:
-	@mkdir -p $(BUILD)/test/clippy/toolchain-probe-rust
-	@$(BUILD_STEP) $(LOGS)/clippy-toolchain-probe-rust.log \
-	    $(CLIPPY) $(CLIPPYFLAGS) --crate-type bin \
-	    --out-dir $(BUILD)/test/clippy/toolchain-probe-rust --emit=metadata \
-	    tests/toolchain/probe-rust.rs
-CLIPPY_TARGETS += clippy-toolchain-probe-rust
-CLIPPY_ROOTS += tests/toolchain/probe-rust.rs
-
-clippy: $(CLIPPY_TARGETS)
-	@echo "clippy: PASS ($(words $(CLIPPY_TARGETS)) crates)"
-
-# ---------------------------------------------------------------------------
-# Stage 6 criterion 8: UBSan trap builds of slopinit, slopctl, sloplogd, slopbox,
-# slopuser, login, login-verify and passwd (plus the passwd/slopuser test builds so the full code runs
-# on the host). The probes in ubsan-trap-test.sh check every *-ubsan binary for traps and
-# for a UBSan library in its linker map.
-
-# slopuser/rules.mk has the rule for its own, which must also have no test hook (D-083).
-$(filter-out $(SLOPUSER_UBSAN_AUDITS),$(UBSAN_COMPONENT_AUDITS)): \
-    $(BUILD)/.audit-%-ubsan: $(BIN)/%-ubsan scripts/elf-audit.py
-	@$(BUILD_STEP) $(LOGS)/audit-$*-ubsan.log \
-	    $(PYTHON) scripts/elf-audit.py --map $<.map $<
-	@touch $@
-	@echo "$*-ubsan: audited"
-
-ubsan-components: $(UBSAN_COMPONENT_AUDITS)
+# The components' own suites, all as root in CI: the CI of their repositories is no root, and there the
+# parts that need it are skipped. After the first .WAIT are the suites that depend on timing and need a
+# quiet machine: each test of the slopsh suites has a time limit for what it waits for, and the HTTP
+# suites bound wall-clock times tightly (for example 1.4 to 2.0 s). What boots a guest runs only in the
+# components' own CI, which has KVM too. Some targets that SPAM adds to CHECK_TARGETS are for that.
+CHECK_WITH_KERNEL := run-test-spam-repo run-test-spam-publish spam-http-initramfs spam-https-initramfs
+check-components: $(filter-out $(CHECK_WITH_KERNEL),$(CHECK_TARGETS)) \
+    .WAIT slopsh-test slopsh-test-ubsan .WAIT spam-http-run .WAIT spam-https-run
+	@echo "check-components: PASS"
+endif
 
 # ---------------------------------------------------------------------------
 # Stage 6 #1: ext4 persistence probe (test binary and disk image)
-
-$(OBJ)/tests/stage6/%.o: tests/stage6/%.c
-	@mkdir -p $(dir $@)
-	@$(BUILD_STEP) $(LOGS)/compile-stage6-$(notdir $@).log \
-	    $(CC) $(CFLAGS) -c -o $@ $<
-
-$(STAGE6_DISK_TEST): $(STAGE6_DISK_TEST_OBJ) $(SLOPLIBC_START) $(SLOPLIBC_LIB)
-	@mkdir -p $(dir $@)
-	@$(BUILD_STEP) $(LOGS)/link-stage6-disk-test.log \
-	    $(CC) $(LDFLAGS) -Wl,-Map=$@.map -o $@ \
-	    $(STAGE6_DISK_TEST_OBJ) $(SLOPLIBC_START) $(SLOPLIBC_LIB)
-
-$(STAGE6_DISK_TEST_AUDIT): $(STAGE6_DISK_TEST)
-	@$(BUILD_STEP) $(LOGS)/audit-stage6-disk-test.log \
-	    $(PYTHON) scripts/elf-audit.py --map $(STAGE6_DISK_TEST).map $(STAGE6_DISK_TEST)
-	@touch $@
-	@echo "stage6-disk-test: audited"
-
-stage6-disk-test: $(STAGE6_DISK_TEST_AUDIT)
 
 stage6-disk-image: $(STAGE6_DISK_TEST_AUDIT) scripts/make-disk-image.sh
 	@$(BUILD_STEP) $(LOGS)/stage6-disk-image.log \
@@ -308,67 +219,10 @@ stage6-root-image: $(SLOPINIT_AUDIT) $(SLOPCTL_AUDIT) $(SLOPLOGD_AUDIT) \
 	    $(PYTHON) scripts/stage10.py stage6 $(BIN) \
 	    $(STAGE6_ROOT_IMAGE) $(STAGE6_ROOT_TREE)
 
-# The packages of the base system, ready to be signed (D-245).
-BASE_PACKAGES := $(BUILD)/packages
-BASE_PACKAGES_AUDITS := $(SLOPINIT_AUDIT) $(SLOPCTL_AUDIT) $(SLOPLOGD_AUDIT) $(SLOPLOG_AUDIT) \
-    $(SLOPBOX_AUDIT) $(SLOPSH_AUDIT) $(GETTY_AUDIT) $(LOGIN_AUDIT) $(LOGIN_VERIFY_AUDIT) \
-    $(PASSWD_AUDIT) $(SLOPUSER_AUDIT) $(SLOPNET_AUDIT) \
-    $(BUILD)/.audit-spam $(SLOPGFX_AUDIT) $(SLOPSETUP_AUDIT)
-
-packages: $(BASE_PACKAGES_AUDITS)
-	@$(PYTHON) scripts/base_packages.py $(BIN) $(BASE_PACKAGES)
-
-# The same image from the same programs, packed, published, installed and taken from the
-# installed profile (D-237): byte for byte the normal one.
-stage6-packages-test: stage6-root-image $(BASE_PACKAGES_AUDITS) $(SLOPHELLO_AUDIT)
-	@BUILD="$(BUILD)" IMAGE="$(STAGE6_ROOT_IMAGE)" \
-	    $(PYTHON) scripts/tests/stage6-packages-test.py
-
-# The same image from the packages and tools that a lock file names, and what must stop that
-# build (D-250).
-locked-image-test: stage6-root-image $(BASE_PACKAGES_AUDITS) $(SLOPHELLO_AUDIT) $(MEDIUM_NEEDS)
-	@BUILD="$(BUILD)" IMAGE="$(STAGE6_ROOT_IMAGE)" PROGRAMS="$(MEDIUM_PROGRAMS)" \
-	    $(PYTHON) scripts/tests/locked-image-test.py
-
 # The report of the Stage 6 image is what the image holds, and notices changes (D-251).
 image-report-test: stage6-root-image $(SLOPHELLO_AUDIT)
 	@BUILD="$(BUILD)" IMAGE="$(STAGE6_ROOT_IMAGE)" \
 	    $(PYTHON) scripts/tests/image-report-test.py
-
-# No package has a command of the images' /bin in its bin/, except its own (D-243), and
-# every program of an image is in one package (D-245).
-base-commands-test: stage6-root-image packages
-	@BUILD="$(BUILD)" TREE="$(STAGE6_ROOT_TREE)" PACKAGES="$(BASE_PACKAGES)" \
-	    RUST_SYSROOT="$(RUST_SYSROOT)" $(PYTHON) scripts/tests/base-commands-test.py
-
-$(UBSAN_BIN_STAMP): $(UBSAN_COMPONENT_AUDITS) $(SLOPSH_UBSAN_AUDITS) \
-                    $(SLOPLOG_AUDIT) $(GETTY_AUDIT) $(SLOPINIT_SELFTEST_AUDIT) \
-                    $(SLOPINIT_SERVICE_AUDIT) $(TEST_JOURNAL_RECORD_AUDIT) \
-                    $(TEST_CRASH_WRITER_AUDIT)
-	@rm -rf $(UBSAN_BIN)
-	@mkdir -p $(UBSAN_BIN)
-	@ln -s $(SLOPINIT_UBSAN) $(UBSAN_BIN)/slopinit
-	@ln -s $(SLOPCTL_UBSAN) $(UBSAN_BIN)/slopctl
-	@ln -s $(SLOPLOGD_UBSAN) $(UBSAN_BIN)/sloplogd
-	@ln -s $(SLOPLOG) $(UBSAN_BIN)/sloplog
-	@ln -s $(SLOPBOX_UBSAN) $(UBSAN_BIN)/slopbox
-	@ln -s $(SLOPSH_UBSAN) $(UBSAN_BIN)/slopsh
-	@ln -s $(GETTY) $(UBSAN_BIN)/getty
-	@ln -s $(LOGIN_UBSAN) $(UBSAN_BIN)/login
-	@ln -s $(LOGIN_VERIFY_UBSAN) $(UBSAN_BIN)/login-verify
-	@ln -s $(PASSWD_UBSAN) $(UBSAN_BIN)/passwd
-	@ln -s $(SLOPUSER_UBSAN) $(UBSAN_BIN)/slopuser
-	@ln -s $(SLOPINIT_SELFTEST) $(UBSAN_BIN)/slopinit-selftest
-	@ln -s $(SLOPINIT_SERVICE) $(UBSAN_BIN)/slopinit-test-service
-	@ln -s $(TEST_JOURNAL_RECORD) $(UBSAN_BIN)/test-journal-record
-	@ln -s $(TEST_CRASH_WRITER) $(UBSAN_BIN)/test-crash-writer
-	@touch $@
-
-stage6-root-image-ubsan: $(UBSAN_BIN_STAMP) $(STAGE6_ROOT_SOURCES)
-	@$(BUILD_STEP) $(LOGS)/stage6-root-image-ubsan.log \
-	    env SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) \
-	    $(PYTHON) scripts/stage10.py stage6 $(UBSAN_BIN) \
-	    $(STAGE6_ROOT_IMAGE_UBSAN) $(STAGE6_ROOT_TREE_UBSAN)
 
 run-test-stage6-disk: stage6-disk-image
 	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" PYTHON="$(PYTHON)" IMAGE="$(STAGE6_DISK_IMAGE)" \
@@ -406,17 +260,6 @@ run-test-userdb-recovery: stage6-root-image
 	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" IMAGE="$(STAGE6_ROOT_IMAGE)" \
 	    TIMEOUT="$(call qemu_timeout,210)" $(PYTHON) scripts/tests/userdb-recovery-test.py
 
-run-test-stage6-system-ubsan: stage6-root-image-ubsan
-	@if [ -z "$(KERNEL)" ]; then \
-	    echo "run-test-stage6-system-ubsan: KERNEL is not set (make run-test-stage6-system-ubsan KERNEL=...)" >&2; \
-	    exit 1; \
-	fi
-	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" IMAGE="$(STAGE6_ROOT_IMAGE_UBSAN)" \
-	    TIMEOUT="$(call qemu_timeout,270)" LOGIN_TIMEOUT="$(or $(LOGIN_TIMEOUT),70)" \
-	    FAILED_LOGIN_TIMEOUT="$(or $(FAILED_LOGIN_TIMEOUT),70)" \
-	    LABEL="Stage 6 #9 two-boot system integration (UBSan binaries)" \
-	    $(PYTHON) scripts/tests/stage6-system-test.py
-
 # Kill the VM mid-write on the journaled root, three times, and boot again (D-080).
 run-test-stage6-crash: stage6-root-image
 	@if [ -z "$(KERNEL)" ]; then \
@@ -425,111 +268,6 @@ run-test-stage6-crash: stage6-root-image
 	fi
 	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" IMAGE="$(STAGE6_ROOT_IMAGE)" \
 	    TIMEOUT="$(call qemu_timeout,480)" $(PYTHON) scripts/tests/stage6-crash-test.py
-
-# ---------------------------------------------------------------------------
-# Stage 0 toolchain probe (kept as a regression check for the flags)
-
-$(OBJ)/toolchain-probe/%.o: tests/toolchain/%.c
-	@mkdir -p $(dir $@)
-	@$(BUILD_STEP) $(LOGS)/compile-probe-$(notdir $@).log \
-	    $(CC) $(CFLAGS) -c -o $@ $<
-
-$(OBJ)/toolchain-probe/start.o: tests/toolchain/start.S
-	@mkdir -p $(dir $@)
-	@$(BUILD_STEP) $(LOGS)/compile-probe-start.o.log \
-	    $(CC) $(CFLAGS) -c -o $@ $<
-
-$(PROBE): $(PROBE_OBJS)
-	@mkdir -p $(dir $@)
-	@$(BUILD_STEP) $(LOGS)/link-$(notdir $@).log \
-	    $(CC) $(LDFLAGS) -Wl,-Map=$@.map -o $@ $(PROBE_OBJS)
-
-# The Rust probe uses nothing but core (no sloplibc): it checks the production
-# rustc and linker flags on their own, and the audit's self-test builds variants of it.
-$(PROBE_RUST): tests/toolchain/probe-rust.rs
-	@mkdir -p $(dir $@) $(OBJ)/toolchain-probe-rust
-	@$(BUILD_STEP) $(LOGS)/rustc-toolchain-probe-rust.log \
-	    $(RUSTC) $(RUSTFLAGS) $(RUSTLINK) --out-dir $(OBJ)/toolchain-probe-rust \
-	    -C link-arg=-Map=$@.map --emit=link=$@ $<
-
-toolchain-check: $(PROBE) $(PROBE_RUST)
-	@$(BUILD_STEP) $(LOGS)/audit-$(notdir $(PROBE)).log \
-	    $(PYTHON) scripts/elf-audit.py --map $(PROBE).map $(PROBE)
-	@$(BUILD_STEP) $(LOGS)/run-$(notdir $(PROBE)).log $(PROBE)
-	@$(BUILD_STEP) $(LOGS)/audit-$(notdir $(PROBE_RUST)).log \
-	    $(RUST_AUDIT) --map $(PROBE_RUST).map $(PROBE_RUST)
-	@$(BUILD_STEP) $(LOGS)/run-$(notdir $(PROBE_RUST)).log $(PROBE_RUST)
-	@echo "toolchain-check: PASS (clean, audited, runs on host)"
-
-# ---------------------------------------------------------------------------
-# The SDK (D-238): what a component needs to build and test without this repository. Always
-# written again, so that a header removed here does not stay in it.
-
-sdk: $(SLOPLIBC_START) $(SLOPLIBC_LIB) $(SLOPCRYPTO_LIB) $(SDK_SPAM_AUDIT) $(SDK_IMAGE) \
-     $(SDK_TEST_FILES)
-	@$(PYTHON) scripts/make-sdk.py $(BUILD)/sdk $(SLOPLIBC_START) $(SLOPLIBC_LIB) \
-	    $(SLOPCRYPTO_LIB) $(SDK_SPAM) $(SDK_IMAGE) $(SDK_TEST_FILES)
-
-# The SDK as one versioned archive, which the components' repositories pin (D-240).
-sdk-archive: sdk
-	@$(PYTHON) scripts/make-sdk-archive.py $(BUILD)/sdk $(SDK_ARCHIVE)
-
-# The system in which a component's boot test runs (D-240).
-$(SDK_IMAGE): $(SDK_IMAGE_PROGRAMS:%=$(BUILD)/.audit-%) scripts/make-sdk-image.py \
-              scripts/mkcpio.py Makefile $(shell find config/slop/sdk-image | LC_ALL=C sort)
-	@$(BUILD_STEP) $(LOGS)/sdk-image.log \
-	    env SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) \
-	    $(PYTHON) scripts/make-sdk-image.py $(BIN) $@ $(SDK_IMAGE_PROGRAMS)
-
-# The ordinary build of the components that build with the SDK.
-SDK_TEST_COMPONENTS := $(LIBDIR)/start.o $(SLOPLIBC_LIB) $(SLOPLIBC_UBSAN_LIB) $(SLOPLIBC_RLIB) \
-    $(SLOPHELLO_AUDIT) $(SLOPBOX_AUDIT) $(SLOPSH_AUDIT) \
-    $(SLOPNET_AUDIT) $(SLOPGFX_AUDIT) $(SLOPCRYPTO_LIB) $(SLOPCRYPTO_UBSAN_LIB) \
-    $(SLOPCRYPTO_RLIB) $(SLOPTLS_RLIB) $(BUILD)/.audit-spam \
-    $(SLOPINIT_AUDIT) $(SLOPCTL_AUDIT) $(SLOPLOGD_AUDIT) $(SLOPLOG_AUDIT) \
-    $(TEST_JOURNAL_RECORD_AUDIT) $(TEST_CRASH_WRITER_AUDIT) \
-    $(SLOPSETUP_AUDIT) \
-    $(GETTY_AUDIT) $(LOGIN_AUDIT) $(LOGIN_VERIFY_AUDIT) $(PASSWD_AUDIT) $(SLOPUSER_AUDIT)
-
-# One component at a time built from its own directory and the SDK: the same bytes.
-sdk-test: sdk-archive $(SDK_TEST_COMPONENTS) \
-          $(SDK_TEST_PROGRAMS:%=$(BUILD)/.audit-%)
-	@BUILD="$(BUILD)" SDK_SPAM="$(SDK_SPAM)" ARCHIVE="$(SDK_ARCHIVE)" MAKE="$(MAKE_COMMAND)" \
-	    CC="$(CC)" LD="$(LD)" PYTHON="$(PYTHON)" RUSTC="$(RUSTC)" $(PYTHON) scripts/tests/sdk-test.py
-
-# The script in the SDK that runs a library's recipe (D-280).
-run-recipe-test: sdk
-	@BUILD="$(BUILD)" $(PYTHON) -B scripts/tests/run-recipe-test.py
-
-# Boot tests as a component's repository runs them, and what must make them fail (D-240). Without a
-# TIMEOUT here, each has the one of its repository.
-run-test-sdk: sdk-archive
-	@BUILD="$(BUILD)" ARCHIVE="$(SDK_ARCHIVE)" MAKE="$(MAKE_COMMAND)" CC="$(CC)" LD="$(LD)" \
-	    PYTHON="$(PYTHON)" RUSTC="$(RUSTC)" KERNEL="$(KERNEL)" \
-	    TIMEOUT="$(call qemu_timeout,)" $(PYTHON) scripts/tests/sdk-boot-test.py
-
-# A trial release of slophello with scripts/release.py, in copies of a repository of its own
-# (D-241).
-release-test: $(SLOPHELLO_AUDIT) $(BUILD)/.audit-spam $(SLOPLIBC_START) $(SLOPLIBC_LIB)
-	@BUILD="$(BUILD)" SLOPLIBC_START="$(SLOPLIBC_START)" SLOPLIBC_LIB="$(SLOPLIBC_LIB)" \
-	    $(PYTHON) -B scripts/tests/release-test.py
-
-# The future repository of each component that has a split.toml, written by
-# scripts/split-component.py and tested and released there (D-246, D-249). slopsh and the
-# pinned slopcc build the release's recipe.
-.PHONY: $(SPLIT_TESTS)
-$(SPLIT_TESTS): split-test-%: sdk-archive $(SDK_TEST_COMPONENTS) $(SLOPCC_PACKAGES)/SHA256SUMS
-	@BUILD="$(BUILD)" ARCHIVE="$(SDK_ARCHIVE)" MAKE="$(MAKE_COMMAND)" CC="$(CC)" LD="$(LD)" \
-	    PYTHON="$(PYTHON)" RUSTC="$(RUSTC)" \
-	    $(PYTHON) -B scripts/tests/split-test.py $*
-
-# Their test programs are compared too, linked with the library that is built there (D-260).
-split-test-sloplibc: $(LIBC_TEST_AUDIT) $(LIBC_TEST_UBSAN_AUDIT) $(RUST_TEST_AUDIT)
-split-test-slopcrypto: slopcrypto-test $(BUILD)/.audit-slopcrypto-rust-test \
-    $(BUILD)/.audit-sloptls-trace
-
-split-test: $(filter-out $(SPLIT_TESTS_LAST),$(SPLIT_TESTS)) .WAIT $(SPLIT_TESTS_LAST)
-	@echo "split-test: PASS ($(words $(SPLIT_TESTS)) components)"
 
 # ---------------------------------------------------------------------------
 # Interactive boot
@@ -708,19 +446,6 @@ run-test-vga-shell: $(VGA_INITRAMFS)
 # ---------------------------------------------------------------------------
 # Tests of the build system and of shared tools
 
-# The other components' UBSan builds, which ubsan-trap-run checks beside sloplibc's own: every
-# *-ubsan program in build/bin, and these files.
-ubsan-trap-run: $(SLOPCRYPTO_TEST_UBSAN_AUDIT) $(SLOPSH_UBSAN_AUDITS) $(UBSAN_COMPONENT_AUDITS) \
-                $(BUILD)/.audit-sloptls-test-ubsan $(BUILD)/.audit-sloptls-trace-ubsan \
-                $(BUILD)/.audit-spam-https-test-ubsan $(SLOPNET_PARSER_TEST_AUDIT)
-UBSAN_TRAP_FILES := $(SLOPNET_PARSER_TEST) $(SLOPCRYPTO_UBSAN_LIB) $(SLOPAUTH_UBSAN_LIB)
-
-# The programs of other components that slopsh's host suites run.
-slopsh-test-tools: $(SLOPBOX_AUDIT) $(BUILD)/.audit-spam
-
-initramfs-test: $(INITRAMFS) $(LIBC_TEST_INITRAMFS) $(LIBC_TEST_UBSAN_INITRAMFS)
-	@BUILD="$(BUILD)" scripts/tests/initramfs-test.sh
-
 run-qemu-test:
 	@BUILD="$(BUILD)" PYTHON="$(PYTHON)" KERNEL_DEFAULT="$(KERNEL)" \
 	    scripts/tests/run-qemu-test.sh
@@ -741,22 +466,6 @@ rust-version-test:
 run-network-test:
 	@BUILD="$(BUILD)" MAKE="$(MAKE_COMMAND)" $(PYTHON) scripts/tests/run-network-test.py
 
-# The console suites through their real make targets, using a fake QEMU (#101).
-console-image-test: $(LOGIN_INITRAMFS) $(LOGIN_UBSAN_INITRAMFS) $(LOGIN_SURVIVOR_INITRAMFS) \
-                    $(SLOPSH_INITRAMFS) $(VGA_LOGIN_INITRAMFS) $(VGA_INITRAMFS)
-	@BUILD="$(BUILD)" MAKE="$(MAKE_COMMAND)" scripts/tests/console-image-test.sh
-
-repro-check:
-	@BUILD="$(BUILD)" scripts/tests/repro-test.sh
-
-analyze: clippy
-	@BUILD="$(BUILD)" CC="$(CC)" CFLAGS="$(CFLAGS)" CLIPPY_ROOTS="$(CLIPPY_ROOTS)" \
-	    scripts/analyze.sh
-
-analyze-test:
-	@BUILD="$(BUILD)" CC="$(CC)" CFLAGS="$(CFLAGS)" \
-	    scripts/tests/analyze-test.sh
-
 mkcpio-test:
 	@BUILD="$(BUILD)" $(PYTHON) scripts/tests/mkcpio-test.py
 
@@ -769,26 +478,9 @@ initramfs-deps-test:
 run-test-images-test:
 	@$(PYTHON) scripts/tests/run-test-images-test.py "$(MAKE_COMMAND)"
 
-# The limits of the component suites, for GCC's build and slopcc's (Stage 8 #14j, D-149).
-component-limits-test:
-	@BUILD="$(BUILD)" $(PYTHON) scripts/tests/component-limits-test.py "$(MAKE_COMMAND)"
-
-# Whitespace-only build/archive selectors of the component suites must fail (#392).
-component-selectors-test:
-	@BUILD="$(BUILD)" $(PYTHON) scripts/tests/component-selectors-test.py
-
-# run-tests runs the slopcc build's QEMU suites after the default build's (Stage 8 #14j).
-run-tests-order-test:
-	@$(PYTHON) scripts/tests/run-tests-order-test.py "$(MAKE_COMMAND)"
-
 # make refuses a checkout whose path the shell would split or expand, before it deletes anything.
 checkout-path-test:
 	@BUILD="$(BUILD)" $(PYTHON) scripts/tests/checkout-path-test.py "$(MAKE_COMMAND)"
-
-# Every C and assembly object's dependency file must be read, or a header change
-# leaves the object stale (make's own database and a dry run; builds nothing).
-object-deps-test:
-	@$(PYTHON) scripts/tests/object-deps-test.py "$(MAKE_COMMAND)"
 
 # The guard that keeps "refused without privilege" cases off a privileged host (#84).
 hostcaps-test:
@@ -811,32 +503,11 @@ component-ci-test:
 check-parts-test:
 	@$(PYTHON) -B scripts/tests/check-parts-test.py "$(MAKE_COMMAND)"
 
-# Every package in a committed image lock has a record of what it was made from (D-259). What
-# the packages contain is checked by the same program without the option, from the network.
-released-records-check:
-	@$(PYTHON) -B scripts/released_inputs.py --records-only
-
-released-inputs-test:
-	@BUILD="$(BUILD)" $(PYTHON) -B scripts/tests/released-inputs-test.py
-
 decisions-check-test:
 	@$(PYTHON) scripts/tests/decisions-check-test.py
 
 stage6-journal-test:
 	@$(PYTHON) -B scripts/tests/stage6-journal-test.py
-
-# The programs of three repositories on this host: slopinit's side of the journal in logfwd-test,
-# sloplogd and sloplog (D-273).
-journal-chain-test: $(LOGFWD_TEST_AUDIT) $(SLOPLOGD_AUDIT) $(SLOPLOG_AUDIT)
-	@BUILD="$(BUILD)" $(PYTHON) scripts/tests/journal-chain-test.py
-
-journal-chain-test-ubsan: $(LOGFWD_TEST_AUDIT) $(SLOPLOGD_UBSAN_AUDIT) $(SLOPLOG_AUDIT)
-	@BUILD="$(BUILD)" SLOPLOG_LOGD="$(SLOPLOGD_UBSAN)" $(PYTHON) scripts/tests/journal-chain-test.py
-
-elf-audit-test: all toolchain-check
-	@BUILD="$(BUILD)" CC="$(CC)" PYTHON="$(PYTHON)" RUSTC="$(RUSTC)" \
-	    RUST_SYSROOT="$(RUST_SYSROOT)" PROBE_RUSTFLAGS="$(RUSTFLAGS) $(RUSTLINK)" \
-	    scripts/tests/elf-audit-test.sh
 
 check-env:
 	@CC="$(CC)" PYTHON="$(PYTHON)" RUSTC="$(RUSTC)" CLIPPY="$(CLIPPY)" LD="$(LD)" \
@@ -851,7 +522,3 @@ clean:
 	    ! -perm -u=rwx -exec chmod u+rwx {} \;)
 	rm -rf $(BUILD)
 	find scripts -type d -name __pycache__ -prune -exec rm -rf {} +
-
-# Header dependencies generated by -MMD. make object-deps-test fails for a C or assembly
-# object whose .d file is not read here or in a rules.mk.
--include $(PROBE_OBJS:.o=.d) $(STAGE6_DISK_TEST_OBJ:.o=.d)

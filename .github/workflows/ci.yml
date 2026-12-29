@@ -1,10 +1,10 @@
-# Continuous integration (D-085, D-087, D-149, D-244): `make check`, `make run-tests`, `make
-# run-tests-media` and `make slopcc-components-test` on every pull request and every push to
-# main, on GitHub's x86_64 Linux runners.
+# Continuous integration (D-085, D-087, D-149, D-244, D-287): `make check`, `make run-tests`, `make
+# run-tests-media`, `make slopcc-components-test` and `make check-components` on every pull request and
+# every push to main, on GitHub's x86_64 Linux runners.
 #
 # The build host is the one docs/DEPENDENCIES.md describes: an Arch Linux container
 # whose packages come from one fixed Arch Linux Archive snapshot, so a CI result names
-# exact tool versions and does not change when Arch updates. Five jobs run in parallel:
+# exact tool versions and does not change when Arch updates. Six jobs run in parallel:
 # `make check` and `make run-tests` as an ordinary user (`slop`), as on a developer host,
 # where suites that need root or extra capabilities report SKIP exactly as they do
 # locally; and `make check` again as root (D-087), with Docker's default capability
@@ -14,9 +14,10 @@
 # because the QEMU suites already run their checks as root inside the guest. `make
 # slopcc-components-test` runs the components' host suites once more, on the programs
 # built by the pinned slopcc (D-149 choice 1, D-278), which make downloads from its release page.
-# slopcc's own suites run in its repository. `make run-tests-media` boots the disk, the installer
-# and Live through UEFI firmware and SlopBoot (D-244). Only that job installs the tools for it and
-# checks out SlopBoot, and it builds nothing else.
+# slopcc's own suites run in its repository. `make check-components` runs the components' suites as
+# root, because the CI of their own repositories runs them as an ordinary user only (D-287).
+# `make run-tests-media` boots the disk, the installer and Live through UEFI firmware and SlopBoot
+# (D-244). Only that job installs the tools for it and checks out SlopBoot, and it builds nothing else.
 #
 # A pull request that changes documentation only runs none of these jobs, only the short one
 # that also checks the commit credits (D-236).
@@ -95,7 +96,7 @@ jobs:
     needs: attribution
     if: ${{ !cancelled() && needs.attribution.outputs.docs_only != 'true' }}
     # The ordinary-user jobs are named after their target ("make check", "make
-    # run-tests", "make run-tests-media", "make slopcc-components-test").
+    # run-tests", "make run-tests-media", "make slopcc-components-test"), and those of root get "(root)".
     name: make ${{ matrix.target }}${{ matrix.user == 'root' && ' (root)' || '' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 120
@@ -124,6 +125,9 @@ jobs:
             user: slop
             dir: /home/slop/slopinux
           - target: check
+            user: root
+            dir: /root/slopinux
+          - target: check-components
             user: root
             dir: /root/slopinux
     container:
@@ -293,13 +297,14 @@ jobs:
           fi
           "${as_user[@]}" env "${accel[@]}" make "${parallel[@]}" ${{ matrix.target }}
 
-      # sdk-test made and tested it. The tag sdk-N publishes this file (sdk-release.yml).
+      # sdk-test made and tested it, in the tree with the sources (D-287). The tag sdk-N publishes
+      # this file (sdk-release.yml).
       - name: Keep the SDK archive
         if: github.event_name == 'push' && matrix.target == 'check' && matrix.user != 'root'
         uses: actions/upload-artifact@v7
         with:
           name: sdk
-          path: ${{ matrix.dir }}/build/slopinux-sdk-*.tar.gz
+          path: ${{ matrix.dir }}/build/source/build/slopinux-sdk-*.tar.gz
           if-no-files-found: error
 
       - name: Upload reports and logs
@@ -312,13 +317,15 @@ jobs:
           path: |
             ${{ matrix.dir }}/build/reports/
             ${{ matrix.dir }}/build/logs/
-            ${{ matrix.dir }}/build/slop-run/reports/
-            ${{ matrix.dir }}/build/slop-run/logs/
-            ${{ matrix.dir }}/build/slop-ubsan/reports/
-            ${{ matrix.dir }}/build/slop-ubsan/logs/
-            ${{ matrix.dir }}/build/slop-O1-run/reports/
-            ${{ matrix.dir }}/build/slop-O1-run/logs/
-            ${{ matrix.dir }}/build/slop-O1-ubsan/reports/
-            ${{ matrix.dir }}/build/slop-O1-ubsan/logs/
+            ${{ matrix.dir }}/build/source/build/reports/
+            ${{ matrix.dir }}/build/source/build/logs/
+            ${{ matrix.dir }}/build/source/build/slop-run/reports/
+            ${{ matrix.dir }}/build/source/build/slop-run/logs/
+            ${{ matrix.dir }}/build/source/build/slop-ubsan/reports/
+            ${{ matrix.dir }}/build/source/build/slop-ubsan/logs/
+            ${{ matrix.dir }}/build/source/build/slop-O1-run/reports/
+            ${{ matrix.dir }}/build/source/build/slop-O1-run/logs/
+            ${{ matrix.dir }}/build/source/build/slop-O1-ubsan/reports/
+            ${{ matrix.dir }}/build/source/build/slop-O1-ubsan/logs/
           if-no-files-found: ignore
           retention-days: 14

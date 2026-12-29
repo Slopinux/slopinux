@@ -8,19 +8,17 @@ name, so that a file shows which program it is.
 
 Every program of the images must be in exactly one package of packages/base.toml, every
 program of a package in an image, and a test-only package in none but Stage 6. slopbase must
-install exactly the packages of the disk (D-284). What
-`make packages` wrote must be the audited programs. The list BASE_COMMANDS, with which
+install exactly the packages of the disk (D-284). `make packages` must have written the packages that
+are made here, with exactly what packages/base.toml says. The list BASE_COMMANDS, with which
 release.py refuses to write a package that hides a command, must be /bin of the images without the
 installer, where nobody installs a package for himself, and packages with a command in the wrong place must be refused.
 
-Environment: BUILD, TREE (of the Stage 6 image), PACKAGES (written by `make packages`),
-RUST_SYSROOT (for the audit).
+Environment: BUILD, TREE (of the Stage 6 image) and PACKAGES (written by `make packages`).
 """
 import os
 from pathlib import Path
 import re
 import stat
-import subprocess
 import sys
 import tempfile
 import tomllib
@@ -97,7 +95,8 @@ def media(names):
 
 
 def check_images(tree):
-    """Compare the packages with the programs of the images; return {image: names in /bin}."""
+    """Compare the packages with the programs of the images. Returns {image: names in /bin} and the
+    programs that only the installer has."""
     packages, test_only = {}, set()
     for package, definition in base_packages.EVERY.items():
         for name in (Path(place).name for place in definition["programs"]):
@@ -107,8 +106,7 @@ def check_images(tree):
             if definition.get("test-only"):
                 test_only.add(name)
     images = media(packages)
-    here = [name for name, package in packages.items() if package in base_packages.PACKAGES]
-    images["Stage 6"] = (programs(tree, {(BIN / name).read_bytes(): name for name in here}),
+    images["Stage 6"] = (programs(tree, {(BIN / name).read_bytes(): name for name in packages}),
                          {path.name for path in (tree / "bin").iterdir()} - test_only)
     for image, (found, _) in images.items():
         if not found:
@@ -122,15 +120,15 @@ def check_images(tree):
     unused = packages.keys() - set.union(*(found for found, _ in images.values()))
     if unused:
         fail(f"{sorted(unused)}: in a package, but in no image")
-    return {image: names for image, (_, names) in images.items() if image != "the installer"}
+    installer, _ = images.pop("the installer")
+    return ({image: names for image, (_, names) in images.items()},
+            installer - set.union(*(found for found, _ in images.values())))
 
 
 def check_written(out):
-    """`make packages` wrote each package that is not test-only from the audited programs."""
-    expected, programs = {}, 0
+    """`make packages` wrote exactly the packages that are made here, which have no programs."""
+    expected = {}
     for package, definition in base_packages.PACKAGES.items():
-        if definition.get("test-only"):
-            continue
         manifest = out / package / "package.toml"
         data = tomllib.loads(manifest.read_text())
         about = data["package"]
@@ -138,31 +136,17 @@ def check_written(out):
                            ("description", definition["description"])):
             if about[key] != value:
                 fail(f"{manifest}: {key} is {about[key]!r}, not {value!r}")
-        runtime = data["dependencies"]["runtime"]
-        if runtime != definition.get("runtime", []) or bool(runtime) == bool(definition["programs"]):
-            fail(f"{manifest}: a package has either programs or packages that it installs, as in "
-                 "packages/base.toml")
+        if not definition["runtime"] or data["dependencies"]["runtime"] != definition["runtime"]:
+            fail(f"{manifest} does not install the packages that packages/base.toml names")
+        if definition["programs"]:
+            fail(f"{package}: every program is in the package of its component's repository")
         expected[f"{package}/package.toml"] = (0o644, manifest.read_bytes())
         expected[package] = (0o755, None)
-        for place in definition["programs"]:
-            program = BIN / Path(place).name
-            path = Path(package, "payload", place)
-            expected[str(path)] = (0o755, program.read_bytes())
-            for parent in path.parents[:-1]:
-                expected[str(parent)] = (0o755, None)
-            audit = subprocess.run([sys.executable, ROOT / "scripts/elf-audit.py", "--map",
-                                    f"{program}.map", "--rust-sysroot",
-                                    os.environ["RUST_SYSROOT"], out / path],
-                                   capture_output=True, text=True)
-            if audit.returncode != 0:
-                fail(f"{path} does not pass the ELF audit:\n{audit.stdout}{audit.stderr}")
-            programs += 1
     expected["SHA256SUMS"] = (0o644, release.sums(out).encode())
     written = release.entries(out)
     for path in sorted(expected.keys() | written.keys()):
         if expected.get(path) != written.get(path):
             fail(f"{out / path} is missing, unexpected, or has the wrong contents or mode")
-    return programs
 
 
 def refused(package, *places):
@@ -182,8 +166,8 @@ def main():
     commands = release.BASE_COMMANDS
     tree = Path(os.environ["TREE"])
     stage6 = tree / "bin"
-    images = check_images(tree)
-    count = check_written(Path(os.environ["PACKAGES"]))
+    images, installer = check_images(tree)
+    check_written(Path(os.environ["PACKAGES"]))
     for image, names in images.items():
         if names - commands.keys():
             fail(f"/bin of {image} has {sorted(names - commands.keys())}, BASE_COMMANDS has not")
@@ -193,9 +177,9 @@ def main():
     links = {path.name for path in stage6.iterdir() if path.is_symlink()}
     if any(commands[name] != "slopbox" for name in links):
         fail("a link to slopbox belongs to another package")
-    owners = {Path(place).name: package for package, definition in base_packages.PACKAGES.items()
-              if not definition.get("test-only")
-              for place in definition["programs"] if place.startswith("bin/")}
+    owners = {Path(place).name: package for package, definition in base_packages.EVERY.items()
+              if not definition.get("test-only") for place in definition["programs"]
+              if place.startswith("bin/") and Path(place).name not in installer}
     if owners != {name: commands[name] for name in commands.keys() - links if commands[name]}:
         fail("BASE_COMMANDS and packages/base.toml give a command to different packages")
     for path in stage6.iterdir():
@@ -212,7 +196,7 @@ def main():
         if refused(package, *places):
             fail(f"{places} in {package}: {refused(package, *places)}")
     print(f"base-commands-test: PASS ({len(commands)} commands in /bin of the images, "
-          f"{count} programs in packages)")
+          f"{len(base_packages.EVERY)} packages)")
 
 
 if __name__ == "__main__":

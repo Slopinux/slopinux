@@ -36,9 +36,8 @@ STATUS.md for a result from before 2026-12-22 mean [STATUS-ARCHIVE.md](../STATUS
   must stop such a build is tested by `make locked-image-test` in `check`. `TIMEOUT` is 180 s
   as in `run-test-stage10`; the boot takes 3 s with KVM and the whole suite about a minute. The console
   is in `build/logs/locked-disk.log`.
-- `make run-test-medium` tests the installer (D-284), with the released `spam`, `slopdisk` and
-  `slopinstall` that `stage10/programs.lock` names (D-286). `MEDIUM_PROGRAMS=DIR` takes these three from DIR
-  instead, and any other program of the images that is there; the rest comes from this tree. It signs all
+- `make run-test-medium` tests the installer (D-284), with the released programs that
+  `releases/programs.lock` names (D-286, D-287). It signs all
   packages with keys made for the run, writes a lock, builds the medium twice with the same bytes, and
   compares its reports. Metadata that is missing, incomplete, repeated or not that of the lock must be
   refused. So must signed packages that could not be installed or started: a program of the disk that is no

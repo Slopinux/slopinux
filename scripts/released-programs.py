@@ -1,15 +1,20 @@
 #!/usr/bin/env python3
 """Fetch the programs of released packages that a lock names (D-286).
 
-usage: released-programs.py LOCK DOWNLOADS OUT
+usage: released-programs.py LOCK DOWNLOADS OUT PROGRAM...
+       released-programs.py --tree LOCK DOWNLOADS OUT
 
 Each line of LOCK is like the one of the other locks: the SHA-256 and the https address of the
 release.tar that a component's CI made and an owner put on the release page. The files are kept in
 DOWNLOADS, and curl runs only for one that is not there with its sum.
 
 OUT then has the programs of these packages, without directories: those that packages/base.toml names.
-Anything else in OUT stops the program, because a test that is given OUT would use it. OUT is written
-again each time, but a file that is right already stays.
+They must be exactly the PROGRAMs, or nothing is written. Make has other programs in OUT too, so an old file
+there must not pass for one that LOCK no longer has. A file that is right already stays as it is, so make
+builds only what a change affects.
+
+--tree is for a library: LOCK has one line, and OUT, which must not exist, gets package.toml and payload/
+of that release.
 """
 import importlib.util
 import io
@@ -56,6 +61,22 @@ def programs(content, url):
         refuse(f"{url} is not the release of a package: {error}")
 
 
+def tree(content, url, out):
+    """Write the package of a release.tar to out."""
+    try:
+        with tarfile.open(fileobj=io.BytesIO(content), mode="r:") as archive:
+            found = {member.name.removeprefix("release/tree/"): archive.extractfile(member).read()
+                     for member in archive if member.isfile() and member.name.startswith("release/tree/")}
+    except tarfile.TarError as error:
+        refuse(f"{url} is not the release of a package: {error}")
+    if "package.toml" not in found:
+        refuse(f"{url} has no file package.toml")
+    if os.path.lexists(out):
+        refuse(f"{out} is there already")
+    for name, content in found.items():
+        release.write(out / release.plain(name), content, 0o755 if name.startswith("payload/bin/") else 0o644)
+
+
 def write(path, content):
     """Several runs may write the same file at a time, so each has a part of its own."""
     if path.is_file() and not path.is_symlink() and path.read_bytes() == content \
@@ -69,9 +90,12 @@ def write(path, content):
 
 
 def main():
-    if len(sys.argv) != 4:
+    arguments = sys.argv[1:]
+    whole = arguments[:1] == ["--tree"]
+    if len(arguments) != 4 if whole else len(arguments) < 4:
         sys.exit(__doc__.split("\n\n")[1])
-    path, downloads, out = map(Path, sys.argv[1:])
+    path, downloads, out = map(Path, arguments[whole:whole + 3])
+    wanted = set(arguments[3:])
     os.umask(0o022)
     try:
         lines = path.read_bytes().splitlines()
@@ -80,6 +104,12 @@ def main():
     pins = [release.PIN.fullmatch(line) for line in lines]
     if not pins or None in pins:
         refuse(f"{path} must have one line with a SHA-256 and an https address for each release")
+    if whole:
+        if len(pins) != 1:
+            refuse(f"{path} has more than one release")
+        digest, url = (part.decode() for part in pins[0].groups())
+        tree(slopcc_pin.fetch(digest, url, downloads), url, out)
+        return
     found = {}
     for pin in pins:
         digest, url = (part.decode() for part in pin.groups())
@@ -87,10 +117,11 @@ def main():
             if name in found:
                 refuse(f"{path} has two releases with the program {name}")
             found[name] = content
+    for names, what in ((wanted - set(found), "has no release with"),
+                        (set(found) - wanted, "has a release that is not asked for, with")):
+        if names:
+            refuse(f"{path} {what} {', '.join(sorted(names))}")
     out.mkdir(parents=True, exist_ok=True)
-    other = sorted(set(os.listdir(out)) - found.keys())
-    if other:
-        refuse(f"{out / other[0]} is not from {path}: delete {out} and run make again")
     for name, content in found.items():
         write(out / name, content)
 
