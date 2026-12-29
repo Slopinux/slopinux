@@ -23,8 +23,8 @@ MIB = 1024 * 1024
 FAT_EPOCH = 315532800  # 1980-01-01 UTC
 
 
-def run(*args):
-    subprocess.run(args, check=True, env=dict(os.environ, TZ="UTC", SOURCE_DATE_EPOCH="0"))
+def run(*args, epoch=0):
+    subprocess.run(args, check=True, env=dict(os.environ, TZ="UTC", SOURCE_DATE_EPOCH=str(epoch)))
 
 
 def copy_file(source, destination, mode):
@@ -359,7 +359,13 @@ def esp(work, kernel, loader, report, initrd=None, *, live=False):
     with fat.open("xb") as f:
         f.truncate(64 * MIB)
     run("mkfs.fat", "--invariant", "-F", "32", fat)
-    run("mcopy", "-sm", "-i", fat, *sorted(files.iterdir()), "::/")
+    # One by one, because `mcopy -s` takes the order in which this computer's file system lists a folder.
+    for path in sorted(files.rglob("*")):
+        name = "::/" + path.relative_to(files).as_posix()
+        if path.is_dir():
+            run("mmd", "-i", fat, name, epoch=FAT_EPOCH)
+        else:
+            run("mcopy", "-m", "-i", fat, path, name)
     return fat
 
 

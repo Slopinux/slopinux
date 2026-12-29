@@ -17,7 +17,7 @@ import release
 import stage10
 
 
-def without_tools(*command):
+def without_tools(*command, **_):
     """In place of stage10.run: only makes the file that the command would write."""
     if command[0] in ("env", "xorriso"):
         Path(command[-1 if "-extract" in command else -2]).touch()
@@ -82,9 +82,17 @@ class Layout(unittest.TestCase):
             (work / "loader").touch()
             made = work / "made"
             made.mkdir()
-            with patch.object(stage10, "run"), patch.object(image_report, "audit", return_value="-"):
+            with patch.object(stage10, "run") as run, patch.object(image_report, "audit", return_value="-"):
                 report = stage10.Report(work)
                 stage10.esp(made, str(kernel), work / "loader", report)
+            # With a whole folder mcopy takes the order in which this computer's file system lists it, and the
+            # image is another one on another computer. So each file and folder is written by itself.
+            written = [(call.args[0], call.args[-1]) for call in run.call_args_list if call.args[0] != "mkfs.fat"]
+            self.assertEqual(written, [
+                ("mmd", "::/EFI"), ("mmd", "::/EFI/BOOT"), ("mcopy", "::/EFI/BOOT/BOOTX64.EFI"),
+                ("mmd", "::/licenses"), ("mmd", "::/licenses/linux"), ("mcopy", "::/licenses/linux/COPYING"),
+                ("mcopy", "::/licenses/linux/GPL-2.0"), ("mcopy", "::/licenses/linux/SOURCE.txt"),
+                ("mcopy", "::/slopboot.conf"), ("mcopy", "::/vmlinuz")])
             place = made / "fat/licenses/linux"
             self.assertEqual({path.name for path in place.iterdir()}, {"COPYING", "GPL-2.0", "SOURCE.txt"})
             self.assertEqual((place / "GPL-2.0").read_text(), "gpl\n")

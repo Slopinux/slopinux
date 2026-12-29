@@ -4422,6 +4422,9 @@ one and mark the old one `Superseded by D-NNN`.
      `scripts/stage10.py` makes that text from what `kernel-pin.py` unpacked, so it cannot name another kernel.
   4. The locks name these files. `locked-image-test` refuses a committed lock with a kernel but without them. A
      kernel of the build host, for tests, has none, and then the image has no such directory.
+  5. `stage10.py` writes each file and folder of the boot partition by itself, in sorted order. `mcopy -s` takes the order
+     in which the file system of the build computer lists a folder. That did not matter while no folder had two
+     files, but with the three licence files the ISOs came out different on GitHub's computers.
 - **Alternatives:** files on a GitHub release page: an owner would upload each by hand, and nothing would show that they are
   the tested ones. Images that the website's CI builds from the newest packages: nobody would have tested them.
 - **Limits:** the ISOs have no signature, only the SHA-256 in the website's repository. GitHub gives a website 100 GB of
