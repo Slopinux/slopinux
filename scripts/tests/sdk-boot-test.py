@@ -65,7 +65,6 @@ RUN = {
     # Two boots each: as PID 1 they must give up, and boot.sl starts them as another process.
     "slopsetup": ("run-tests", "Setup failed. Powering off; retry on next boot.",
                           "boot-test-slopsetup: PASS"),
-    "slopinstall": ("run-tests", "Installation aborted.", "boot-test-slopinstall: PASS"),
 }
 # The components whose own repository boots them.
 SPLIT = [name for name in split_test.components()

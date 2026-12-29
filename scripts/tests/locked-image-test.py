@@ -23,6 +23,7 @@ package than the disk image beside it, and must have a report of the disk that i
 Environment: BUILD, IMAGE, PROGRAMS (a directory with the released `spam`, `slopdisk` and `slopinstall`,
 D-286), and for the media MAKE, KERNEL and optionally QEMU_ACCEL and TIMEOUT. Everything is written below BUILD/test/locked-image*.
 """
+import contextlib
 import hashlib
 import os
 from pathlib import Path
@@ -251,14 +252,26 @@ def two_at_once(locks, place, loader):
     fault("")
 
 
+@contextlib.contextmanager
+def empty_filesystems(checkout):
+    """For what does not depend on the content of the images: it saves most of the time."""
+    ext4, stage10 = checkout / "scripts/make-disk-image.sh", checkout / "scripts/stage10.py"
+    before = {file: file.read_text() for file in (ext4, stage10)}
+    size = "f.truncate(64 * MIB)"  # of the FAT, which the stand-ins leave empty
+    check(before[stage10].count(size) == 1, f"stage10.py has not one {size}")
+    ext4.write_text('#!/bin/sh\n: >"$3"\n')
+    stage10.write_text(before[stage10].replace(size, "f.truncate(512)"))
+    try:
+        yield
+    finally:
+        for file, content in before.items():
+            file.write_text(content)
+
+
 def host_sets(locks, checkout):
     """In a copy of the checkout, so that packages/ and build/ are those of the test."""
     build = checkout / "build"
     marker = scratch / "hangs"
-    # What is in the images does not matter here, so their filesystems stay empty to save time.
-    filesystem = checkout / "scripts/make-disk-image.sh"
-    original = filesystem.read_text()
-    filesystem.write_text('#!/bin/sh\n: >"$3"\n')
 
     def failed(command, place, expected, value=""):
         fault(value)
@@ -390,18 +403,15 @@ def host_sets(locks, checkout):
     loader.write_bytes(b"a second loader")
     two_at_once(locks, checkout / "packages", loader)
     check(not list(build.glob("locked-*")), f"two runs left files in {build}")
-    filesystem.write_text(original)
 
 
 # ---------------------------------------------------------------------------
 # The host suite
 
-def one_image(locks):
+def one_image(locks, *images):
     """locked_image.py alone replaces an image and its reports as one set too."""
     build = locks.out.parent
-    for image, names in (("stage6", ["stage6-root.img", "stage6-root.img.report"]),
-                         ("installer", ["slopinux.iso", "slopinux.iso.report",
-                                        "slopinux.iso.disk.report"])):
+    for image, *names in images:
         place = build / f"one-{image}"
         place.mkdir()
 
@@ -726,8 +736,15 @@ def host():
         refused(name, f"file scripts/{path}: locked - ")
         file.write_text(content)
     during_the_build(locks, checkout, tools, refused)
-    one_image(locks)
-    host_sets(locks, checkout)
+    one_image(locks, ("stage6", "stage6-root.img", "stage6-root.img.report"))
+    file = scratch / "installer.lock"
+    content = file.read_text()
+    with empty_filesystems(checkout):
+        locks.write("installer")
+        one_image(locks, ("installer", "slopinux.iso", "slopinux.iso.report",
+                          "slopinux.iso.disk.report"))
+        host_sets(locks, checkout)
+    file.write_text(content)
 
     # The newest packages are valid, but another one than packages/base.toml says has passwd. That
     # gives no lock, and no image from a lock that names them. The media get as far with the
