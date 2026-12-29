@@ -2,9 +2,9 @@
 
 .PHONY: image iso stage10-test slopboot slopboot-pin-test live-iso run-test-live \
     run-test-stage10 run-tests-media image-locks locked-images run-test-locked-media \
-    run-test-medium
+    run-test-medium released-programs released-programs-test
 
-CHECK_TARGETS += stage10-test
+CHECK_TARGETS += stage10-test released-programs-test
 
 stage10-test: $(SLOPSETUP_AUDIT) $(SLOPINSTALL_AUDIT) slopboot-pin-test
 	$(PYTHON) scripts/tests/stage10-layout.py
@@ -63,16 +63,19 @@ run-test-locked-media: iso live-iso
 	@BUILD="$(BUILD)" MAKE="$(MAKE_COMMAND)" KERNEL="$(KERNEL)" \
 	    $(PYTHON) scripts/tests/locked-image-test.py "$(OVMF)"
 
-# The installer from packages (D-284). MEDIUM_PROGRAMS is a directory with spam, slopdisk and
-# slopinstall from their own repositories. When they are released, a pin takes its place, and this
-# joins run-tests-media.
-run-test-medium: slopboot packages
-	@test -n "$(MEDIUM_PROGRAMS)" || { \
-	    echo "$@: set MEDIUM_PROGRAMS to a directory with spam, slopdisk and slopinstall" >&2; \
-	    exit 1; }
+# The programs of the releases that stage10/programs.lock names, in $(RELEASED_PROGRAMS) (D-286).
+released-programs:
+	@$(PYTHON) -B scripts/released-programs.py stage10/programs.lock "$(SLOPCC_DOWNLOADS)" \
+	    "$(RELEASED_PROGRAMS)"
+
+released-programs-test:
+	@BUILD="$(BUILD)" $(PYTHON) -B scripts/tests/released-programs-test.py
+
+# The installer from packages (D-284).
+run-test-medium: slopboot packages $(if $(filter $(RELEASED_PROGRAMS),$(MEDIUM_PROGRAMS)),released-programs)
 	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" PROGRAMS="$(MEDIUM_PROGRAMS)" \
 	    $(PYTHON) -B scripts/tests/medium-test.py "$(OVMF)"
 
 # Every suite that boots a medium through UEFI: one CI job (D-244). They are not in
 # run-tests, which must not need SlopBoot and the media tools.
-run-tests-media: run-test-stage10 run-test-live run-test-locked-media
+run-tests-media: run-test-stage10 run-test-live run-test-locked-media run-test-medium

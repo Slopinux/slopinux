@@ -24,7 +24,7 @@ ROOT = Path(__file__).resolve().parents[2]
 CHECK, MEDIA = "check", "run-tests-media"
 JOBS = ((CHECK, "slop"), (CHECK, "root"), (MEDIA, "slop"))
 QUIET = {"slopsh-test", "slopsh-test-ubsan", "split-test-slopsh", "spam-http-run", "spam-https-run"}
-MEDIA_SUITES = {"run-test-stage10", "run-test-live", "run-test-locked-media"}
+MEDIA_SUITES = {"run-test-stage10", "run-test-live", "run-test-locked-media", "run-test-medium"}
 # Variables that only the user sets.
 OPTIONAL = ("ALLOW_UNPINNED_SLOPBOOT",)
 # How the step that runs a target makes KVM a must for the QEMU suites: the accelerator, for
@@ -121,10 +121,7 @@ def self_test(rules, workflow):
         "a missing .WAIT": {CHECK: [p for p in suites if p != ".WAIT"]},
         "a split test beside the suites that need a quiet machine":
             {CHECK: re.sub(r"\.WAIT (split-test-)", r"\1", " ".join(suites)).split()},
-        "no Live boot": {MEDIA: ["run-test-stage10", "run-test-locked-media"]},
-        "no installer boot": {MEDIA: ["run-test-live", "run-test-locked-media"]},
-        "no media from locks": {MEDIA: ["run-test-stage10", "run-test-live"]},
-    }
+    } | {f"no {suite}": {MEDIA: sorted(MEDIA_SUITES - {suite})} for suite in sorted(MEDIA_SUITES)}
     missed = [name for name, change in broken.items() if not check({**rules, **change}, workflow)]
     for target, user in JOBS:
         text = re.sub(rf"- target: {target}\n( *user: {user}\n)", r"- target: x\n\1", workflow)

@@ -303,6 +303,7 @@ one and mark the old one `Superseded by D-NNN`.
 | D-283 | The builds here take the pinned release of our kernel (completes D-257, replaces D-010 here) | project (this file) |
 | D-284 | A disk is installed from packages, and Slopinux is a rolling release (will replace D-228's installer) | project (this file) |
 | D-285 | A component may consist of `slopsh` scripts (completes D-240, D-265) | project (this file) |
+| D-286 | The tests here take released programs from GitHub release pages, pinned by SHA-256 (completes D-278, D-284) | project (this file) |
 
 ---
 
@@ -4339,3 +4340,22 @@ one and mark the old one `Superseded by D-NNN`.
   as nothing at all. A separate `component.mk` for scripts: the same release rules in two places (D-266).
 - **Limits:** a script has no `analyze` of its own. `slopsh -n` finds only wrong syntax, so a component with scripts
   needs tests that run them.
+
+---
+
+## D-286 — The tests here take released programs from GitHub release pages, pinned by SHA-256 (completes D-278, D-284)
+
+- **Date:** 2026-12-29 · **Status:** the owner (ZBager) chose the release pages; the rest is proposed for review.
+- **Problem:** the installer from packages needs `spam` 0.2.0, `slopdisk` and the script `slopinstall`. This tree has
+  older copies of two of them and none of `slopdisk`, and a copy is never changed here (D-258). So
+  `run-test-medium` could not run in CI.
+- **Choice:**
+  1. `stage10/programs.lock` has one line for each release, like the other locks: the SHA-256 and the address of
+     the `release.tar` that the component's CI made for the tag and an owner put on its release page.
+  2. `scripts/released-programs.py` fetches each file once and writes the programs to `build/released/`. Which
+     programs a package has says `packages/base.toml`.
+  3. `run-test-medium` uses them and is part of `run-tests-media`. `MEDIUM_PROGRAMS=DIR` tests others before a release.
+  4. A test requires that every line names a version in `packages/released.txt`.
+- **Alternatives:** the signed packages from `spam.piwo.ovh`: they are what users get, but then no pull request could
+  pass while that server is down. The published packages are tested by the owners' image build from `core`.
+- **Limits:** the programs in `release.tar` are not signed. The SHA-256 in the reviewed lock decides.
