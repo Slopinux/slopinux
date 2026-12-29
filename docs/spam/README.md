@@ -3312,7 +3312,7 @@ complete a generation ID after `rollback` or a setting name after `config set`
 (D-137, the agent's choices awaiting the owners). An empty answer means SPAM has nothing to offer there (a
 file, directory, URL or new name); the shell then completes file names. In slopsh,
 Tab on an argument of `spam` asks it when `spam` is the first command on the line
-(see [the slopsh reference](../slopsh/README.md#interactive-editing-and-history)).
+(see [the slopsh reference](https://github.com/Slopinux/slopsh/blob/main/docs/slopsh/README.md#interactive-editing-and-history)).
 
 To add a command to completion, add its line to `COMMANDS` in
 `spam/src/completion.rs` (and an option with a value to `VALUE_OPTIONS`) and a

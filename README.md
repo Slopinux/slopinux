@@ -66,7 +66,7 @@ that a user and a journal record created in boot 1 survive into boot 2.
 (`ls cat echo printf cp mv rm mkdir rmdir pwd touch chmod chown ln readlink stat head tail wc
 uname date env id whoami find grep sort ps kill df mount umount dmesg insmod sleep
 strings xxd hexdump base64 tee cut seq uniq`) in one audited multi-call binary.
-[slopsh](docs/slopsh/README.md) runs scripts, text pipelines and ordered
+[slopsh](https://github.com/Slopinux/slopsh/blob/main/docs/slopsh/README.md) runs scripts, text pipelines and ordered
 redirections, with job control and an editor with history and completion.
 [slopnet](https://github.com/Slopinux/slopnet/blob/main/docs/slopnet/README.md) configures interfaces, addresses and routes over netlink,
 resolves names through `/etc/hosts` and DNS, keeps a DHCPv4 lease, and offers `ping`,

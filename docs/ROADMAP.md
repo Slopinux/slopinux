@@ -197,7 +197,7 @@ Acceptance criteria for this stage:
 ## Stage 5 — slopsh  *(complete 2026-12-04, evidence in STATUS.md)*
 
 The native shell grows in reviewable phases; each phase includes tests and an
-implementation report before the next phase. See [the language and phase report](slopsh/README.md).
+implementation report before the next phase. See [the language and phase report](https://github.com/Slopinux/slopsh/blob/main/docs/slopsh/README.md).
 On 2026-12-03 the owner set the scope of this stage to Phases 1, 2 and 5 below: a
 complete Unix shell with interactive editing. Phases 3, 4 and 6 (typed scripting and
 structured pipelines) move to [Stage 11](#stage-11--structured-slopsh) (D-026; Stage 10
