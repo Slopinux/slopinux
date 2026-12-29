@@ -589,8 +589,9 @@ one and mark the old one `Superseded by D-NNN`.
   version exists would find forgotten updates, but `make image-locks` and `git diff` show
   them too.
 - **Limits:**
-  - There is no lock in the repository yet, because no base package is published. The tests
-    use a repository and keys of their own.
+  - The tests use a repository and keys of their own, never the committed locks. Those name the scripts that
+    write an image, so after a change of one of these an image can only be built from the commit of the locks
+    or with new ones.
   - The Stage 6 image contains test programs and public passwords and is never released. Its
     lock is made in a test only, and names no kernel because the image contains none.
   - Tools are compared by version, not by content, and only those that write the image. Other

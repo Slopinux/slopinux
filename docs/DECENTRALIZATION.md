@@ -200,8 +200,8 @@ Stage 6 image, of the disk image and of Live (D-247), and `template` and `iso` t
 the disk that the installer installs and of the installer, from the packages (D-284). The build of
 item 3 exists and is tested with keys made by the test (D-250). Item 4 is done: every build
 writes `IMAGE.report` beside the image, and that of the installer also a report of the disk
-that it installs, `slopinux.iso.disk.report` (D-251). Still open for phase 2: the first real locks. The next
-section has the steps.
+that it installs, `slopinux.iso.disk.report` (D-251). The first real locks are in
+`packages/` since 2026-12-29. Still open for phase 2: publishing the images. The next section has the steps.
 
 Done when: every program in a released image comes from a verified package, all four images
 pass their QEMU suites, and a missing package stops the build.
@@ -214,9 +214,10 @@ as a trial with Arch's kernel. On 2026-12-28 `core` also got `slopsetup` and `sl
 nine packages 0.1.1 from the components' own repositories, and on 2026-12-29 five more, among them
 `slopuser` 0.1.1; the same suites passed both times. Step 1 is done too: the kernel is Linux 7.4 (D-283).
 `core` has had all that the installation from packages needs since that day, and the check of step 4 refuses none of the
-packages any more. There is no lock in this repository yet, because the installer also needs the metadata of `core`
-that `admin.py medium` signs on the server (D-284). Until then every image is a development image, built from
-the released programs in `build/bin/`. Only an owner signs, publishes and merges:
+packages any more. The same day the server signed the metadata for the installer (D-284), and `packages/` got the
+three locks and that file, `packages/medium.tar`. They were written in a container with the package snapshot of CI.
+An installer from them installs until 2027-01-29. Nothing is published yet, and `make image`, `iso` and `live-iso`
+still make development images from the released programs in `build/bin/`. Only an owner signs, publishes and merges:
 
 1. **Owner:** publish a release of [Slopinux/kernel](https://github.com/Slopinux/kernel) (D-257).
    **Agent:** then a pull request here that writes its SHA-256 and address into `scripts/kernel.lock`
@@ -238,6 +239,9 @@ the released programs in `build/bin/`. Only an owner signs, publishes and merges
        SPAM_ROOT_SHA256=HEX SPAM_CA=FILE SPAM_METADATA=MEDIUM.tar
    git add -N packages/*.lock && git diff packages/
    ```
+
+   Commit `MEDIUM.tar` with them as `packages/medium.tar`. It has only public metadata, which the medium
+   contains too.
 
 4. **Agent:** add a line to `packages/released.txt` for each new archive, with the commit that it
    was made from, which is that of its tag and is on `main` of its repository; for
@@ -263,7 +267,7 @@ the released programs in `build/bin/`. Only an owner signs, publishes and merges
    `build/locked/` stay as they were.
 
    ```sh
-   make locked-images SPAM_REPO=https://spam.piwo.ovh/core SPAM_CA=FILE SPAM_METADATA=MEDIUM.tar
+   make locked-images SPAM_REPO=https://spam.piwo.ovh/core SPAM_CA=FILE SPAM_METADATA=packages/medium.tar
    ```
 
 6. **Agent:** compare the reports with the images, for the installer also the report of the

@@ -194,7 +194,7 @@ Shared build, test, CI and image issues. Component issues are in the component's
 10. Stage 10 media: [stage10](stage10/STATUS.md#next-tasks).
 11. A repository for every program and library (D-258): every component has moved and is released from its
     own repository. This one uses the released programs and the pinned sources (D-287). Next come
-    `slopcc`'s package without the library ([#523](https://github.com/Slopinux/slopinux/issues/523)) and the
-    first images from locks ([steps](DECENTRALIZATION.md#the-first-released-images)).
+    `slopcc`'s package without the library ([#523](https://github.com/Slopinux/slopinux/issues/523)) and
+    publishing the first images, whose locks are in `packages/` ([steps](DECENTRALIZATION.md#the-first-released-images)).
 
 Separate track, owner request 2026-12-14: [Rust host](rust-port/STATUS.md#next-tasks).

@@ -8,7 +8,7 @@ How a disk is installed from packages (D-284).
 `make image-locks` and `make locked-images` do it for all of them
 ([steps](../DECENTRALIZATION.md#the-first-released-images)). It needs the repository `core` and
 `SPAM_METADATA=FILE.tar`, the metadata of `core` that `admin.py medium core FILE.tar` signs on the server for 31 days.
-Keep that file with the lock, because without it nobody can build the same medium again.
+That file is `packages/medium.tar`, beside the locks, because without it nobody can build the same medium again.
 
 `make iso` makes a medium for a virtual machine, with the packages of this tree in version 0.0.0 and keys that
 are thrown away. A system from it never gets an update from the official `core`.
