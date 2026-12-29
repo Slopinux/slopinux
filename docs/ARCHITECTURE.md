@@ -744,18 +744,42 @@ GNU make drives the build; Python 3 is used for helper scripts (ELF audit, newc 
 kernel-version reader, several test drivers) and POSIX sh for wrappers and the QEMU
 runner (`scripts/run-qemu.sh`).
 
-The rules are split by component (D-235). `<component>/vars.mk` holds a component's
-variables and `<component>/rules.mk` its rules, `.PHONY` names, `-include` lines for `.d`
-files, and what it adds to the main targets: `ALL_TARGETS` (`all`), `CHECK_TARGETS`
-(`check`), `QEMU_SUITES` and `SLOPCC_QEMU_SUITES` (`run-tests`). The tools, flags
+The components are not here: each has a repository of its own (D-258). So the Makefile works in two
+trees (D-287), and the file `SOURCES` tells them apart:
+
+- **This repository** builds images. `releases/programs.lock` has the SHA-256 and the address of the
+  `release.tar` of each component, and `scripts/released-programs.py` puts the programs into `build/bin/`.
+  Nothing is compiled.
+- **`build/source`** is for what needs sources: the SDK, the UBSan builds and their images, the
+  components as compiled by `slopcc`, the Rust package, the test programs of the images, the static
+  analysis and the reproducibility check. `make source-tree` writes it: the files of this repository as they are,
+  changes that are not committed included, and beside them those of the components at the commits in
+  `releases/sources.lock`. Never edit anything there: the next `make` writes it again. Git keeps the
+  commits in `build/downloads/sources.git`.
+
+`make check`, `make run-tests` and the targets that `SOURCE_TARGETS` in `releases/vars.mk` names run there
+by themselves; for any other one use `make source-tree && make -C build/source TARGET`. All downloads stay in
+`build/downloads/`, so only a new pin needs the network.
+
+To try a component in the images before its release, copy its `build/release/release.tar` or CI's file to
+`build/downloads/slopcc-SHA256.tar` and write that SHA-256 into `releases/programs.lock`. The line in
+`releases/sources.lock` can name any commit that the repository on GitHub has. `make check` refuses to
+merge a version without a record in `packages/released.txt`.
+
+The rules are split by directory (D-235). `NAME/vars.mk` holds the variables of one
+and `NAME/rules.mk` its rules, `.PHONY` names, `-include` lines for `.d`
+files, and what it adds to the main targets: `ALL_TARGETS` (`all`), `IMAGE_CHECKS` and `SOURCE_CHECKS`
+(`check` in this repository and in the other tree), `IMAGE_SUITES`, `SOURCE_SUITES` and
+`SLOPCC_QEMU_SUITES` (`run-tests`). A component's own suites are in `CHECK_TARGETS` and `QEMU_SUITES`, as
+in its repository; `make check-components` runs the first of these here. `releases/` has the rules for the
+released programs and the other tree, and `sources/` those that need sources of several components. The tools, flags
 and shared macros are in `scripts/toolchain.mk`. The top `Makefile` holds the whole-image
 rules (Stage 6, `make run`) and the build's own tests. It reads every `vars.mk` before any `rules.mk`, because make expands a rule's
-prerequisites when it reads the rule. So a variable that another component's rules use
-belongs in `vars.mk`. A new component is added to `COMPONENTS` in the top `Makefile`.
-`slopcc-build/` is in that list too, but is no component: it holds the rules for the
-components as compiled by `slopcc` (D-253). `slopcc` has its own repository, and
-`slopcc-build/slopcc.lock` pins its release, which make fetches, checks and unpacks to
-`build/slopcc-packages/` (D-278). `SLOPB_TOOLS` names the compiler's directory, that package's `bin`
+prerequisites when it reads the rule. So a variable that another directory's rules use
+belongs in `vars.mk`. `COMPONENTS` in the top `Makefile` lists the directories of each tree.
+`slopcc-build/` holds the rules for the
+components as compiled by `slopcc` (D-253). `slopcc-build/slopcc.lock` pins the release of `slopcc`, which make fetches, checks and unpacks to
+`slopcc-packages/` (D-278). `SLOPB_TOOLS` names the compiler's directory, that package's `bin`
 by default.
 
 A component can also be built and tested without this repository (D-238, D-240). `make
@@ -771,7 +795,7 @@ may link: the UBSan builds of `sloplibc` and `slopcrypto` and one test object of
 Its `source/` holds the source of `sloplibc`, which `slopcc` compiles itself (D-248), with the
 list of its objects, `sloplibc/objects.mk`. The driver of such builds is in the SDK too (D-255).
 `scripts/make-sdk.py` lists the SDK's contents,
-and [DECENTRALIZATION.md](DECENTRALIZATION.md#what-still-ties-the-components-to-this-repository)
+and [DECENTRALIZATION.md](DECENTRALIZATION.md#what-this-repository-takes-from-the-components)
 what the SDK does not cover.
 
 A component's own repository pins the archive in `sdk.lock` and calls the reusable workflow
@@ -782,11 +806,10 @@ These targets are the same for all components, in the SDK's
 `component.mk`; the repository's `settings.mk` has what differs (D-249), and for `slopcc` a
 `release` of its own and the suites that need a checkout of this repository (D-255).
 
-`scripts/split-component.py` writes such a repository from this one, with the history of the
-component's files (D-246). `<component>/repository/` has what only that repository needs, and
-`split.toml` in it lists the component's files and the paths they had before (D-264). Files that
-every component's repository gets are in `scripts/component-repository/`. A rule that works in
-both places names a shared script as `$(SCRIPTS)/NAME`: `scripts` here, `sdk` there.
+Files that every component's repository has are in `scripts/component-repository/`. `make
+repository-tests` tries them and the SDK made here with each component's repository at its pinned
+commit. A rule that works in both places names a shared script as `$(SCRIPTS)/NAME`: `scripts` here, `sdk`
+there.
 
 `scripts/release.py` makes a component's release inputs, in this repository for `slophello` and
 in any other from a copy of the file, and tries the release with keys it makes and removes
@@ -799,11 +822,11 @@ It refuses a package that would hide a command of the system (D-243). Its first
 lines describe the arguments. Real releases are signed by an owner
 ([LIVE-REPO.md](spam/LIVE-REPO.md#publishing)).
 
-`packages/base.toml` defines the packages of the programs in the images: version,
-description and programs (D-245). A program added to an image needs a place there, or `make
-check` fails. `slopbase` there has no programs: it depends on every package of an installed disk (D-284),
-and signing it needs a `spam` with
-[spam-004](https://github.com/Slopinux/spam/blob/main/docs/spam/DECISIONS.md). `scripts/base_packages.py` writes the packages. `packages/released.txt` says which
+`packages/base.toml` lists the packages of the images and their programs (D-245). A program added to an
+image needs a place there, or `make check` fails. All come from the components' repositories except
+`slopbase`, which `scripts/base_packages.py` writes here. It has no programs: it depends on every package
+of an installed disk (D-284), and signing it needs a `spam` with
+[spam-004](https://github.com/Slopinux/spam/blob/main/docs/spam/DECISIONS.md). `packages/released.txt` says which
 commit each published archive was made from, and `scripts/released_inputs.py` checks with it
 which SDK and libraries the packages of an image contain (D-259). For a package made here that is
 the commit of its tag `NAME-vX.Y.Z` (D-267).
@@ -813,7 +836,9 @@ Targets, created as the stages need them:
 | Target | Does | Stage |
 |---|---|---|
 | `make check-env` | Verify required tools, name missing ones | 0 |
-| `make` / `make all` | Build all components in dependency order (sloplibc first), audit every binary | 0–1 |
+| `make` / `make all` | Fetch the components' released programs, build the test programs of the images from source | 0–1 |
+| `make source-tree` | Write `build/source`, the tree with the components' sources (D-287) | — |
+| `make check-components` | The components' own suites on their pinned sources; CI runs them as root (D-287) | — |
 | `make check` | Host-safe tests (TESTING.md) | 0–1 |
 | `make analyze` | GCC `-fanalyzer` over the C sources (part of `make check`) | 2 |
 | `make libc-test-debug` | Build and audit the libc test suite against the debug allocator (run by `make check`) | 2 |
@@ -872,14 +897,14 @@ Targets, created as the stages need them:
 | `make stage6-root-image` | Build the real 256 MiB ext4 root tree and image (with the ext4 journal) with fixed UUID/hash seed and mtimes | 6 |
 | `make stage6-root-image-ubsan` | Build the same image with the UBSan trap builds, for `run-test-stage6-system-ubsan` | 6 |
 | `make stage6-packages-test` | Build that image from installed packages and require the same bytes (D-237) | 6 |
-| `make packages` | Write the packages of `packages/base.toml` to `build/packages/`, ready to be signed (D-245) | — |
+| `make packages` | Write `slopbase`, the package that is made here, to `build/packages/`, ready to be signed (D-245) | — |
 | `make locked-image-test` | Build that image from a lock file and require the same bytes; refuse every input that differs from the lock, for all images (D-250, run by `make check`) | — |
 | `make image-report-test` | Compare the report of the Stage 6 image with what the image holds, and with changed images (D-251, run by `make check`) | — |
 | `make base-commands-test` | Compare the packages and the list of base commands, which no other package may have in `bin/`, with the images (D-243, D-245, run by `make check`) | — |
 | `make sdk` / `make sdk-archive` | Write the SDK to `build/sdk/` / and pack it as `build/slopinux-sdk-N.tar.gz` (D-238, D-240) | — |
 | `make sdk-test` | Build components and their test programs from the unpacked archive and require the same bytes (run by `make check`) | — |
 | `make run-recipe-test` | Run small recipes with the SDK's `run-recipe.py`, and refuse those that make something else (D-280, run by `make check`) | — |
-| `make split-test` / `make split-test-NAME` | Write the own repository of every component that has a `split.toml` / of one, then test and release it there (D-246, D-249, run by `make check`) | — |
+| `make repository-tests` / `make repository-test-NAME` | Try every component's repository / one at its pinned commit with the SDK made here, and release it there (D-249, D-287, run by `make check`) | — |
 | `make run-test-sdk` | Boot the components in their own repositories and `slophello` from the archive, and boots that must fail (D-240, D-246) | — |
 | `make release-test` | Make `slophello`'s release inputs with `scripts/release.py` and try the release (D-241, run by `make check`) | — |
 | `make component-ci-test` | Compare the shared workflows with `ci.yml` (D-242, run by `make check`) | — |
@@ -890,7 +915,7 @@ Targets, created as the stages need them:
 | `make slopsetup` | Build/audit the program of the first boot | 10 |
 | `make slopsetup-test` | Run its source without its effects: the input checks and the order of the steps (D-264, run by `make check`) | 10 |
 | `make image` | Bootable disk image | 10 |
-| `make iso` | The installer, with the packages of this tree and throwaway keys: only for a virtual machine (D-284) | 10 |
+| `make iso` | The installer, with the released programs in packages with throwaway keys: only for a virtual machine (D-284) | 10 |
 | `make live-iso` | Bootable ISO that runs in RAM | 10 |
 | `make image-locks` / `make locked-images` | For a release: write `packages/IMAGE.lock` for the disk, the installer and Live from a SPAM repository / build them from these locks into `build/locked/`. Either all three are replaced or none (D-250) | 10 |
 | `make run-test-locked-media` | The same two targets with a repository and keys of the test: the same bytes as `make image live-iso`, and one boot of the disk (D-250) | 10 |
@@ -941,7 +966,7 @@ network drivers are requested (D-100).
 - `scripts/locked_image.py` builds the same images for a release, from the packages, kernel,
   loader and tools that a lock file names, and stops at any difference (D-250).
   `scripts/locked_set.py` runs it for all media and replaces the old files as one set. All other
-  targets build images for development, from the programs of this tree.
+  targets build images for development, from the released programs in `build/bin/`.
 - `scripts/image_report.py` writes `IMAGE.report` beside each of these images: every file,
   link, directory, FIFO and device with its mode, SHA-256, package, version and source
   (D-251). The installer also gets `slopinux.iso.disk.report`, about the disk that it installs.
@@ -1179,25 +1204,27 @@ Directories are created when first needed (git does not keep empty directories).
 
 ```
 AGENTS.md  README.md  LICENSE  Makefile
-docs/        project documentation; docs/<component>/ holds one component's reference and decisions (D-122)
-scripts/     build helpers: environment check, ELF audit, initramfs, QEMU runner
-<component>/vars.mk, rules.mk   the component's part of the build (§8)
-sloplibc/    C library + syscall layer (include/, src/, arch/x86_64/)
+docs/        project documentation; docs/<component>/DECISIONS.md is history (D-122, D-258)
+packages/    the packages of the images, their published archives and the image locks (D-245, D-250)
+releases/    the pinned releases of the components: programs.lock, sources.lock and the rules for
+             both, `build/bin` and the tree with the sources (D-286, D-287)
+sources/     rules for what needs sources of several components; used only in build/source (D-287)
+scripts/     build helpers: environment check, ELF audit, initramfs, QEMU runner, the parts of the SDK;
+             component-repository/ has the files that every component's repository shares (D-249)
+<directory>/vars.mk, rules.mk   the directory's part of the build (§8)
 slopcc-build/  rules for the components as compiled by the pinned slopcc (D-253, D-278)
-slopinit/  slopctl/  slopsh/  slopbox/  spam/  slopcrypto/  slopnet/  sloplogd/  sloplog/
+rust-port/   the optional Rust package (D-167)
+slophello/   the test program of the Stage 1 image
 slopinit-selftest/  the image that tests slopinit with the programs of many components (D-274)
-sloptls/     TLS library in Rust: X.509, chain validation, host names (D-115, docs/sloptls/README.md)
-slopauth/    library that the account programs share: passwords, attempts, account files (D-270)
 login-images/  the images that test the console login with the programs of many components (D-282)
-slopuser/    account tool, getty, login, login-verify and passwd (Stage 6)
-stage10/     rules of the bootable media; slopsetup/ is the program of the first boot
-test-journal-record/  test-crash-writer/   test programs of the Stage 6 image (D-265)
-slopgfx/     framebuffer drawing, desktop, private display channel, Counter, Palette, Bars and terminal
+stage10/     rules of the bootable media
+slopboot/    the bootloader, a Git submodule
 tests/       cross-component and system (QEMU) tests
 config/      files installed into the image's /etc: unit sets under config/slop/ (services/
              for the self-test images, services-nolog/ without sloplogd,
-             services-shell/ for make run, services-net/ and services-net-dhcp/
-             for the network test images)
+             services-shell/ for make run)
 assets/      project artwork (logo SVGs and the avatar PNG); never part of an image
-build/       all build output (ignored)
+build/       all build output (ignored); build/source is the tree with the components' sources (D-287)
 ```
+
+The components are in repositories of their own ([list](DECENTRALIZATION.md#the-repository-of-each-program)).

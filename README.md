@@ -28,8 +28,8 @@ and documentation.
 users, console login and a persistent journal).** Stage 9 (networking) is implemented and tested. sloplibc has startup code, syscall
 wrappers, memory, strings, stdio with exact floating-point printf, environment, time zones,
 the exact maths basics and transcendental maths below 1 ulp in `float`, `double` and
-`long double`. `make` builds sloplibc, [slophello](https://github.com/Slopinux/slophello), slopinit, `slopctl`, the journal
-(`sloplogd`, `sloplog`), `slopbox`, `slopsh`, `slopnet` and `spam`. `make run` boots slopinit as PID 1 in
+`long double`. Every program and library has [a repository of its own](docs/DECENTRALIZATION.md#the-repository-of-each-program).
+This one builds the images from their releases. `make run` boots slopinit as PID 1 in
 QEMU and opens the slopsh prompt on the serial console; `make run-vga` shows the
 kernel's VGA text console (`tty1`) in a QEMU window, and `make run-vga-login` puts a
 login on both consoles (D-123, D-124). `make run-gfx` goes further: it loads QEMU's
@@ -83,15 +83,17 @@ for the system scope, on every login `PATH`. Repositories remain later work item
 
 Requires an x86_64 Linux host with GCC, GNU binutils, make, Python 3, cpio (for
 `analyze-test`), curl, QEMU and pinned Rust 1.96.0 with Clippy (no Cargo); exact versions are in
-[`docs/DEPENDENCIES.md`](docs/DEPENDENCIES.md). The first `make check` or `make run-tests` needs the
-network once: it fetches the pinned release of `slopcc` (D-278).
+[`docs/DEPENDENCIES.md`](docs/DEPENDENCIES.md). The first build needs the
+network: it fetches the released programs, the sources of the same releases for what is built from source,
+the pinned release of `slopcc` and the kernel (D-278, D-283, D-287). They stay in `build/downloads/`.
 
 ```
 make check-env   # verify the build host; name every missing required tool
-make             # build and audit every runtime binary
-make check       # host tests (incl. debug allocator, UBSan traps, slopinit units,
-                 # sloplogd/journal-test, slopbox, slopsh), static analysis, initramfs
-                 # contents, audit, reproducibility
+make             # fetch and audit every program of the images, build their test programs
+make check       # tests of the images, the tools, the SDK and the component repositories,
+                 # static analysis, audit, reproducibility
+make source-tree # build/source: this repository with the sources of the components
+make check-components    # the components' own host tests, on these sources
 make slopinit-initramfs  # build/slopinit-initramfs.cpio with slopinit as /init
 make run         # boot to the slopsh prompt in QEMU; quit with `slopctl poweroff` or Ctrl-A X
 make run-slopsh  # alias for make run
@@ -101,21 +103,13 @@ make run-test-vga   # headless dual-console test: /dev/vcs1, QMP keys, screensho
 make run-test-vga-shell  # headless run-vga test: the shell stays on tty1 across a VT switch
 make run-gfx QEMU_DISPLAY=gtk  # then type slopgfx desktop at the serial prompt
 make run-test-gfx   # headless: info, red fill, PPM fixture and text screenshots, poweroff
-make slopbox-test        # host tests for the slopbox commands
-make slopbox-guard-test  # unit test for the rm path guard
-make slopsh-test         # shell syntax, slopbox integration, and PTY tests
 make slopsh-bench        # shell startup, script and RSS measurements
 make run-test-slopsh     # run the Stage 5 acceptance session against make run
 make run-test-slopinit   # boot slopinit, test services, journal, utilities and shell
-make slopnet-test        # slopnet commands against a scripted DNS server on loopback
-make run-test-slopnet    # boot with a virtio card: addresses, routes, ping, TCP, DNS
-make run-tests   # every QEMU suite (slophello, libc and its UBSan build, slopinit
+make run-tests   # every QEMU suite of an image (slophello, slopinit
                  # poweroff/reboot/signals/no journal, the slopsh console, console
                  # login, the #1 disk probe, the two-boot Stage 6 root, the
-                 # unclean power-off suite, account recovery and slopnet with a
-                 # static configuration and with DHCP, plus Rust/SPAM unit and core images)
-make spam-core-run       # local CLI, transaction failures/SIGKILL, private BUILD scratch roots
-make run-test-spam-core  # real CLI and installed ELF as an ordinary user in QEMU
+                 # unclean power-off suite, account recovery, the SDK and the UBSan builds)
 make stage6-root-image    # the real ext4 root image
 make run-test-stage6-system  # two-boot user/journal persistence suite
 make run-test-stage6-crash   # kill the VM mid-write, boot again (ext4 journal replay)
@@ -145,7 +139,8 @@ changes are needed. Internet ping also depends on the host's ping socket permiss
 and the destination accepting ICMP; see [docs/slopnet/README.md](docs/slopnet/README.md#development-boot).
 
 Every pull request and every push to `main` runs `make check`, `make run-tests`, `make run-tests-media` and
-`make slopcc-components-test` on GitHub Actions (`.github/workflows/ci.yml`, D-085).
+`make slopcc-components-test` on GitHub Actions, and as root also `make check` and `make check-components`
+(`.github/workflows/ci.yml`, D-085). The QEMU suites of a single component run in its own repository.
 
 If `/etc/passwd`, `/etc/group` or `/etc/shadow` is damaged or has unsafe permissions,
 nobody can log in. Boot once with `slop.rescue` added to the kernel command line: slopinit
@@ -238,7 +233,7 @@ boot -cdrom build/slopinux.iso -boot order=d,strict=on
 boot
 ```
 
-The installer is made from the programs of this tree, as packages signed with keys that are thrown
+The installer is made from the released programs, as packages signed with keys that are thrown
 away. It installs for 30 days, and a system from it gets no updates from the official repository
 ([more](docs/stage10/README.md)).
 Type `INSTALL vda` at the installer prompt. Any other answer cancels.
