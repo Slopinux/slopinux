@@ -91,7 +91,7 @@ The host compiler below is a separate build dependency.
 | `mke2fs` (e2fsprogs) | 1.47.4 | Stage 6 ext4 probe and real root images (D-046, D-054; the root with the ext4 journal, D-080), Stage 10 Live test sentinel, the second disk of `run-test-stage6-packages` (D-243) | yes, from Stage 6 | yes 2026-12-05 |
 | `debugfs` (e2fsprogs) | 1.47.4 | Reads `/etc/shadow`'s mode and owner back from each built tree-mode disk image; the build fails unless it is root:root with no group or other access (D-076); `stage6-packages-test` reads a program back from an image (D-237) and `image-report-test` all of its files (D-251) | yes | yes 2026-12-06 |
 | `fakeroot` | 1.37.2 | `/dev/console`, root ownership and fixed test-account homes in the disk images without root (D-046, D-054) | yes, from Stage 6 | yes 2026-12-05 |
-| `mkfs.fat` (dosfstools), `mcopy` (mtools) | 4.2, 4.0.50 | Stage 10 FAT32 ESP | yes, optional media targets | yes 2026-12-23 |
+| `mkfs.fat` (dosfstools), `mmd` and `mcopy` (mtools) | 4.2, 4.0.50 | Stage 10 FAT32 ESP | yes, optional media targets | yes 2026-12-23 |
 | [SlopBoot](https://github.com/Slopinux/slopboot) | Git submodule `slopboot`, c634b51 | Original x86-64 EFI bootloader for `image`, `iso` and `live-iso` (D-230, D-231); Live uses the same kernel modules as `gfx-initramfs` | yes, optional media targets | KVM/OVMF 2026-12-21 |
 | Clang and `lld-link` (Arch packages `clang` and `lld`) | LLVM 23.1.7; 23.1.5 gives the same loader | Build SlopBoot as freestanding x86-64 PE32+ with no imports, Windows target ABI, no SDK | yes, optional media targets | yes 2026-12-23 |
 | `xorriso` (libisoburn) | 1.5.8.2 | El Torito ISO, and reading its files back for the report and its test (D-251) | yes, `iso` and `live-iso` | yes 2026-12-23 |
