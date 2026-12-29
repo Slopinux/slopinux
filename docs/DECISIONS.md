@@ -4423,11 +4423,15 @@ one and mark the old one `Superseded by D-NNN`.
      image of the installer.
 - **Choice, the round.** Nothing of it is merged, tagged or published before the first real images exist,
   because `released_inputs.py` compares their packages with the newest SDK and `sloplibc`:
-  1. `sloplibc` 0.1.1, then the SDK.
+  1. `sloplibc` 0.1.1. It is published in `dev` before the rest, because a lock here may only name a published
+     release. Then the SDK.
   2. One pull request for each component, with the new SDK, the recipe of step 3 of D-261 and the next
      version. All tags are set together, and all packages are signed together.
   3. One pull request here that pins these releases. `slopbase` gets a new version too.
   4. `slopcc` 0.2.0 without its copy of the library.
+- **Changed test:** until then the pinned `slopcc` has an older `sloplibc` than this tree. So `slopcc-libc-repro` cannot
+  compare the program in `slophello`'s package with the slopcc build's any more. It runs the two commands of the
+  recipe with the library of that build.
 - **Alternatives:** the recipes first with SDK 3 and 4, then a new SDK: two rounds. Only the lock in the SDK and the
   program in each repository: a copy in 17 places.
 - **Limits:** CI still installs Arch's kernel for the components, because a pull request can have an older SDK. `sloptls`
