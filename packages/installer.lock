@@ -1,10 +1,22 @@
 # Every input of the image installer (D-250): KIND NAME VERSION SHA256.
 # Written by scripts/locked_image.py, never by hand.
+file config/slop/installed/add-core - 15a7632b6284df1cfcedf0e1809fc509bd702e1460de050856ee1141c76a60c7
+file config/slop/installed/core-repository - 1756b1966bf43add9e31ffbe50481c0276279f6ca109631a192f3ff9de6fd823
+file config/slop/installed/core-repository.conf - 9b62d7d46f27cd539543d654c0ed621734fdf34a1969724128b4036942946718
+file config/slop/installed/eth0.conf - 300680b58ceb5144ae53d393df36b56b215ef7b9920b2f9061d69cd9364967ac
+file config/slop/installed/first-boot - 4aca719bd57d362010d13f1708d4bc3d673b671c2b3d93ae4f8905ba19322cd4
+file config/slop/installed/getty-serial.conf - 61d36408994ae8ef36c593ce9ae3768dad00d7f714c806f477df03ddb35a1f27
+file config/slop/installed/gts-root-r4.pem - 7e8b80d078d3dd77d3ed2108dd2b33412c12d7d72cb0965741c70708691776a2
+file config/slop/installed/network - e6e3b63947a724c6def130773756af872def2acc501dc3ccf435e26fe377998a
+file config/slop/installed/network.conf - a6d662905fab64656a6376b42fc165df89c744803711c1f3636b32f2bfc01ac7
 file config/slop/installed/passwd.conf - 693c2ef5afd303fa5aa74d73f5d0df67333b77282f080b6d4da588bb6738e73c
 file config/slop/installed/renew-passwd - 2463c62d6e248b3719cd257f530326c75273916b6e69b78ccef6c1ad13787730
-file config/slop/medium/install.conf - e71085b50c38cf9ee5bef32fbab71759ff30832d8facc8b06ccb817e69919414
-file config/slop/services-stage6/available/getty.conf - 070414d7ebd073aacf388fd7cedf6d105e7f0abc32f61d7c3571fc432de2d225
+file config/slop/installed/serial-login - a1eacd9a3f8a03089788fb8b371bfa0144db87c084a13d4285dde16ac5d08169
+file config/slop/medium/install - 275018343e9add27f196988bb02595e5c6fe7e9b1a514d30483275e752ff33a7
+file config/slop/medium/install-screen.conf - eec4d15662e5e257db4ee569f0a84911a7a8404b2314f6a93f6bcf86eb25ebc6
+file config/slop/medium/install-serial.conf - 9ce35305bcec553f64d033a3b98674ddb3cde4e29e8891a629f9ee3645f13bb5
 file config/slop/services-stage6/available/logger.conf - 2828704261cf8fe2089133872d361d761832b7ea4ed439bc0f85ba4f06a0bb6f
+file config/slop/services-vga-login/available/getty-vga.conf - 71d5fbfaa898bdbc86d5a2fcf45af95621f63bbaca742440db4da4588d10ac6f
 file config/slop/sloplog.conf - fc8f857f222aada433b8181c4d0362c51dd774695ff3d7e88015e531aa0ee5a3
 file scripts/base_packages.py - cd96ebcd641e61e7a54c0be5e3f3d5fb7f0fa0cd8d10af78d387d0700784f059
 file scripts/elf-audit.py - 63874d8878190ba3a96095307bf712b1e614b8ea61186d78287b0e86c7cf4db5
@@ -14,7 +26,7 @@ file scripts/locked_image.py - adbec45af514419f7702d37d8c8056fdddafca7149f351480
 file scripts/make-disk-image.sh - 5d3ca6cd5c6255d3310becfb8e059c49240ca7e8229c0681d35acb6324182d1c
 file scripts/mkcpio.py - 10bff168d00cb398de7dc3b678438221834ee80b3fe972fe45d9d4b3edb4e6bd
 file scripts/release.py - 5e4612dae3126d04795691b304fa47bd1bb4c8dc1543326d040de158adeff2e0
-file scripts/stage10.py - 3998029852f0ac9c01d41f97f297ffa4fc01297ddb15c76ce878de3d83896c5e
+file scripts/stage10.py - 7d748662922ae9467a1943f2656287002bf7df2409242190384a8d1f41bb2ded
 kernel COPYING - fb5a425bd3b3cd6071a3a9aff9909a859e7c1158d54d32e07658398cd67eb6a0
 kernel GPL-2.0 - 8780e78a1a737e127f25a65f6d95269bffd36158dc261114de7859b490bfc5aa
 kernel kernel.lock - 6b5c7cd07e84adf8ed46e810bc37d3f9eda0fc6e234a902c6f3c73bd6e0f8cf8
