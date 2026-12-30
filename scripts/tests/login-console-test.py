@@ -194,6 +194,7 @@ def arm_witness(console):
                             b"; until [ -f /tmp/tty-det.ready ] && [ -f /tmp/tty-same.ready ]; "
                             b"do sleep 1; done", b"ttyarmed")
     check("both independent tty witnesses are ready before logout", done)
+    return session
 
 
 def parse_probe_output(output):
@@ -480,7 +481,7 @@ def run(make):
         console.type(b"stat /bin/login-verify\n")
         check("login-verify is not setuid", console.wait_for(b"Mode: (0755)"))
 
-        arm_witness(console)
+        first_session = arm_witness(console)
 
         # passwd is setuid root but only changes the caller's own password.
         console.type(b"passwd root\n")
@@ -537,6 +538,7 @@ def run(make):
         check("the old password is rejected after the change", failed is True)
         failed, _ = login(console, b"alice", b"newsecret")
         check("the new password is accepted", failed is None)
+        second_session = None
         if failed is None:
             # D-188: the witnesses hold the old tty outside login's process tree.
             normal_mark = len(console.output)
@@ -546,6 +548,8 @@ def run(make):
             det_ok, det = read_probe_result(console, "/tmp/tty-det.result", b"ttydetread1")
             same_ok, same = read_probe_result(console, "/tmp/tty-same.result",
                                               b"ttysameread1")
+            check("distinct logout probes report the original session",
+                  same.get("session") == first_session and same.get("pid") != det.get("pid"))
             check_old_descriptor_result("detached descendant after logout", det, True,
                                         det_ok)
             check_old_descriptor_result("background descendant after logout", same,
@@ -560,7 +564,7 @@ def run(make):
             check("PID 1 logs orphan reaping after the new session starts",
                   b"slopinit: reaped orphan" in console.output[normal_mark:])
 
-            arm_witness(console)
+            second_session = arm_witness(console)
             console.type(b"/bin/kill -9 $$\n")
             check("an abnormally terminated shell returns to the login prompt",
                   console.wait_for(PROMPT, 20))
@@ -579,6 +583,8 @@ def run(make):
                                         b"ttydetread2")
         same_ok, same = read_probe_result(console, "/tmp/tty-same.result",
                                           b"ttysameread2")
+        check("distinct SIGKILL probes report the original session",
+              same.get("session") == second_session and same.get("pid") != det.get("pid"))
         check_old_descriptor_result("detached descendant after SIGKILL", det, True,
                                     det_ok)
         check_old_descriptor_result("background descendant after SIGKILL", same, False,

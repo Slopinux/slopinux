@@ -396,17 +396,18 @@ int slopinit_console_probe(const char *mode, const char *trigger,
             return 0;
         if (setsid() < 0) {
             write_error_result(result, "detach", "setsid", errno);
-            return 3;
+            _exit(3);
         }
         if (ignore_signal(SIGHUP) != 0 || ignore_signal(SIGTTIN) != 0 ||
             ignore_signal(SIGTTOU) != 0) {
             write_error_result(result, "detach", "signal", errno);
-            return 3;
+            _exit(3);
         }
         if (write_result_file("/tmp/tty-det.ready", "ready\n") != 0)
-            return 1;
+            _exit(1);
         wait_for_trigger(trigger);
-        return run_old_descriptor_test("detach", result, extra_open, extra_error);
+        /* Only the parent may return to witness() and run tty-same. */
+        _exit(run_old_descriptor_test("detach", result, extra_open, extra_error));
     }
     if (write_result_file("/tmp/tty-same.ready", "ready\n") != 0)
         return 1;
