@@ -10,8 +10,11 @@ in both console-login suites. `sloplogd-test` and `sloplog-test` also verify tha
 literal backslashes, UTF-8 bytes and embedded newlines remain intact in the stored
 record but are escaped/indented in the client output. Its two rendering assertions
 fail against the original client. D-188 adds the permanent console-session
-compatibility test to `login-console-test.py`: the test-only getty launcher leaves
-an unprivileged witness with PID 1 before executing the real getty. Each test session arms
+compatibility test to `login-console-test.py`: the preceding session creates
+`/tmp/tty-next` to request a witness for one getty start. The test-only launcher
+consumes that file and leaves an unprivileged witness with PID 1 before executing
+the real getty. Ordinary starts skip the fork. The test rejects orphan exit
+messages printed over a login prompt. Each test session arms
 the witness by session ID. It and its detached `setsid` child ignore SIGHUP
 and keep the same inherited descriptors plus an extra `/dev/tty` descriptor.
 They remain outside login's process tree so slopuser#5 can reap all actual

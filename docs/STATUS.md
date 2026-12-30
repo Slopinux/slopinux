@@ -76,7 +76,9 @@ Edit a row only when a component's state changes.
 
 - D-188 console tests use independent, unprivileged witnesses outside
   `login`'s process tree with bounded readiness and report waits. KVM,
-  2026-12-30: 173 checks passed on the pinned image. PID 1 confirmed
+  The launcher starts a witness only on request, leaving failed-login
+  prompts clear. 2026-12-30: 174 checks passed on both the pinned image
+  and its UBSan build. PID 1 confirmed
   status 0 for normal logout and status 9 for shell and leader SIGKILL.
   When the shell is a child of the login monitor, the shell SIGKILL
   round requires the monitor to propagate exit code 137 instead.

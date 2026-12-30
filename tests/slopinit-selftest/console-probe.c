@@ -350,9 +350,18 @@ int console_getty(void)
 {
     char *args[] = { (char *)"/bin/getty", (char *)"ttyS0", NULL };
     pid_t session = getpid();
-    pid_t child = fork();
+    pid_t child;
     int status;
 
+    /* Only the automated session immediately following a request needs a
+     * witness. Ordinary getty starts must not leave an orphan to be logged
+     * over the next prompt on authentication failure. */
+    if (unlink("/tmp/tty-next") != 0) {
+        if (errno == ENOENT)
+            execve(args[0], args, environ);
+        return 1;
+    }
+    child = fork();
     if (child < 0)
         return 1;
     if (child == 0) {

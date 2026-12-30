@@ -273,6 +273,14 @@ def check_current_session_result(label, data, ok, uid):
           data.get("open_dev_tty_isatty") == "1")
 
 
+def request_witness(console):
+    """Request a witness for just the next getty invocation."""
+    done, out = shell_command(console, b"touch /tmp/tty-next && printf '%s-%s\\n' next ready",
+                              b"ttynext")
+    if not done or b"next-ready\r\n" not in out:
+        raise RuntimeError("could not request the next tty witness")
+
+
 def end_session(console, command, reason, status):
     """Only the wait status between this command and the next prompt counts."""
     mark = len(console.output)
@@ -476,6 +484,7 @@ def run(make):
         check("new password unlocks shell", failed is None)
         if failed is not None:
             return 1
+        request_witness(console)
         console.type(b"exit\n")
         check("renew logs out", console.wait_for(PROMPT, 15))
 
@@ -572,11 +581,9 @@ def run(make):
         check("the shell survives passwd", console.wait_for(SHELL_PROMPT))
 
         # logout ends the shell; getty restarts and the login prompt returns.
+        request_witness(console)
         end_session(console, b"logout", "logout", 0)
 
-        # The old password no longer works; the new one does.
-        failed, _ = login(console, b"alice", b"secret")
-        check("the old password is rejected after the change", failed is True)
         failed, _ = login(console, b"alice", b"newsecret")
         check("the new password is accepted", failed is None)
         if failed is not None:
@@ -590,6 +597,7 @@ def run(make):
         # A shell that is itself the leader dies by signal 9. A supervising
         # login exits with code 137, encoded in the high byte by waitpid.
         status = 9 if match.group(1).decode() == second_session else (128 + 9) << 8
+        request_witness(console)
         end_session(console, b"/bin/kill -9 $$", "shell SIGKILL", status)
 
         # Root can log in and read the failure journal through the root-only socket.
@@ -603,11 +611,16 @@ def run(make):
         # The witnesses still run as uid 1000 in this guest.
         leader = arm_witness(console)
         end_session(console, b"/bin/kill -9 " + leader.encode(), "session leader SIGKILL", 9)
+        # Refuse the old password on a getty without a pending witness.
+        failed, _ = login(console, b"alice", b"secret")
+        check("the old password is rejected after the change", failed is True)
         failed, _ = login(console, b"root", b"rootpw")
         check("root can log in after session leader SIGKILL", failed is None)
         if failed is not None:
             return 1
         check_hangup(console, leader, "session leader SIGKILL", "0")
+        check("getty prompts are not overwritten by unarmed witness exits",
+              PROMPT + b"slopinit: reaped orphan" not in console.output)
 
         # The shipped iteration count: the fixtures and the hash passwd just wrote.
         hashes = shadow_hashes(console) or {}
