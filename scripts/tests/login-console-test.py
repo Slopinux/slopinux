@@ -273,6 +273,18 @@ def check_current_session_result(label, data, ok, uid):
           data.get("open_dev_tty_isatty") == "1")
 
 
+def end_session(console, command, reason, status):
+    """Only the wait status between this command and the next prompt counts."""
+    mark = len(console.output)
+    console.type(command + b"\n")
+    prompted = console.wait_for(PROMPT, 20)
+    check(f"{reason} returns to the login prompt", prompted)
+    exits = re.findall(rb"slopinit: getty exited \(status ([0-9]+)\)",
+                       console.output[mark:console.seen])
+    check(f"PID 1 reports status {status} after {reason}",
+          prompted and exits == [str(status).encode()])
+
+
 def check_hangup(console, old_session, reason, uid):
     """Trigger the old descriptors only after the next login succeeds."""
     mark = len(console.output)
@@ -560,11 +572,7 @@ def run(make):
         check("the shell survives passwd", console.wait_for(SHELL_PROMPT))
 
         # logout ends the shell; getty restarts and the login prompt returns.
-        logout_mark = len(console.output)
-        console.type(b"logout\n")
-        check("logout returns to the login prompt", console.wait_for(PROMPT, 15))
-        check("PID 1 confirms normal session leader exit on logout",
-              b"slopinit: getty exited (status 0)" in console.output[logout_mark:console.seen])
+        end_session(console, b"logout", "logout", 0)
 
         # The old password no longer works; the new one does.
         failed, _ = login(console, b"alice", b"secret")
@@ -575,9 +583,14 @@ def run(make):
             return 1
         check_hangup(console, first_session, "logout", "1000")
         second_session = arm_witness(console)
-        console.type(b"/bin/kill -9 $$\n")
-        check("an abnormally terminated shell returns to the login prompt",
-              console.wait_for(PROMPT, 20))
+        done, output = shell_command(console, b"printf 'shell-pid=%s\\n' $$", b"shellpid")
+        match = re.search(rb"shell-pid=([0-9]+)\r\n", output)
+        if not done or not match or int(match.group(1)) <= 1:
+            raise RuntimeError("could not identify the shell before SIGKILL")
+        # A shell that is itself the leader dies by signal 9. A supervising
+        # login exits with code 137, encoded in the high byte by waitpid.
+        status = 9 if match.group(1).decode() == second_session else (128 + 9) << 8
+        end_session(console, b"/bin/kill -9 $$", "shell SIGKILL", status)
 
         # Root can log in and read the failure journal through the root-only socket.
         failed, _ = login(console, b"root", b"rootpw")
@@ -589,11 +602,7 @@ def run(make):
         # With a supervising login, only root can signal the session leader.
         # The witnesses still run as uid 1000 in this guest.
         leader = arm_witness(console)
-        kill_mark = len(console.output)
-        console.type(b"/bin/kill -9 " + leader.encode() + b"\n")
-        check("SIGKILL of the session leader returns to getty", console.wait_for(PROMPT, 20))
-        check("PID 1 confirms the session leader died from SIGKILL",
-              b"slopinit: getty exited (status 9)" in console.output[kill_mark:console.seen])
+        end_session(console, b"/bin/kill -9 " + leader.encode(), "session leader SIGKILL", 9)
         failed, _ = login(console, b"root", b"rootpw")
         check("root can log in after session leader SIGKILL", failed is None)
         if failed is not None:

@@ -18,7 +18,10 @@ They remain outside login's process tree so slopuser#5 can reap all actual
 login descendants. The guest bounds the waits for both readiness markers and
 both result files. Missing files abort the test. PID 1 must report status 0
 after normal logout and status 9 after killing the leader, each between
-the command and the following login prompt. After logout, SIGKILL
+the command and the following login prompt. For shell SIGKILL, compare `$$`
+to the session ID before sending the signal. Expect raw wait status 9 if
+the shell is the leader, or 35072 (exit 137) from a supervising login.
+Each round requires exactly one status. After logout, SIGKILL
 of Alice's shell and a separate SIGKILL of the root session leader (identified
 by the session ID, since the monitor can be distinct from the shell), it checks from the
 new session that the old descriptors are revoked (EOF/EIO), unprivileged console
