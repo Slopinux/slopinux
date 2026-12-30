@@ -2,7 +2,10 @@
 # Written by scripts/locked_image.py, never by hand.
 file config/slop/installed/first-boot - 4aca719bd57d362010d13f1708d4bc3d673b671c2b3d93ae4f8905ba19322cd4
 file config/slop/installed/getty-serial.conf - 61d36408994ae8ef36c593ce9ae3768dad00d7f714c806f477df03ddb35a1f27
+file config/slop/installed/hosts - b69b2c741be48691edabe3771c644c70473ccd6aa8effd9f17cc07fa129917f9
 file config/slop/installed/serial-login - a1eacd9a3f8a03089788fb8b371bfa0144db87c084a13d4285dde16ac5d08169
+file config/slop/installed/terminals - 6318c94bc94550867822894c02e80953e0a490f9e0e64d2421733a17bd36eec6
+file config/slop/installed/terminals.conf - 19a6b034ab6588edcb7fb926ecbea18722be17a498333759d7ca45753d8ea2cb
 file config/slop/services-stage6/available/logger.conf - 2828704261cf8fe2089133872d361d761832b7ea4ed439bc0f85ba4f06a0bb6f
 file config/slop/services-vga-login/available/getty-vga.conf - 71d5fbfaa898bdbc86d5a2fcf45af95621f63bbaca742440db4da4588d10ac6f
 file config/slop/sloplog.conf - fc8f857f222aada433b8181c4d0362c51dd774695ff3d7e88015e531aa0ee5a3
@@ -14,7 +17,7 @@ file scripts/locked_image.py - adbec45af514419f7702d37d8c8056fdddafca7149f351480
 file scripts/make-disk-image.sh - 5d3ca6cd5c6255d3310becfb8e059c49240ca7e8229c0681d35acb6324182d1c
 file scripts/mkcpio.py - 10bff168d00cb398de7dc3b678438221834ee80b3fe972fe45d9d4b3edb4e6bd
 file scripts/release.py - 5e4612dae3126d04795691b304fa47bd1bb4c8dc1543326d040de158adeff2e0
-file scripts/stage10.py - 7d748662922ae9467a1943f2656287002bf7df2409242190384a8d1f41bb2ded
+file scripts/stage10.py - 54a97beff4f2f38137830297a529b289f9c9be858f07c4d6bd05826d46cef9e3
 kernel COPYING - fb5a425bd3b3cd6071a3a9aff9909a859e7c1158d54d32e07658398cd67eb6a0
 kernel GPL-2.0 - 8780e78a1a737e127f25a65f6d95269bffd36158dc261114de7859b490bfc5aa
 kernel kernel.lock - 6b5c7cd07e84adf8ed46e810bc37d3f9eda0fc6e234a902c6f3c73bd6e0f8cf8

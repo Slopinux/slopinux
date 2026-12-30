@@ -1,6 +1,9 @@
 # Every input of the image live (D-250): KIND NAME VERSION SHA256.
 # Written by scripts/locked_image.py, never by hand.
-file config/slop/gfx/bin/load-gpu-modules - 2878a0b04fe242a729b4fe28b8ebf4da8f373614f289a5127563875921ba1f25
+file config/slop/gfx/bin/load-gpu-modules - 22cbf19dced057e9bf58727500258317806e8fe87c9cfc71de9f3b831050f418
+file config/slop/installed/hosts - b69b2c741be48691edabe3771c644c70473ccd6aa8effd9f17cc07fa129917f9
+file config/slop/installed/terminals - 6318c94bc94550867822894c02e80953e0a490f9e0e64d2421733a17bd36eec6
+file config/slop/installed/terminals.conf - 19a6b034ab6588edcb7fb926ecbea18722be17a498333759d7ca45753d8ea2cb
 file config/slop/live/live-session - 291e9aaadcfbfdaa7616403c7fb83965deb7ceddb87b2d62c7bb627b4e8b7890
 file config/slop/live/motd - ca0cc6461a4aa4fb3ebcd50a5756af0c7dad11cce1fae3be710f5744e9d2aee1
 file config/slop/live/welcome.conf - a514abca8ecbcc3109a5b6a9acc544dca907cb1a5a9699b4dfc801625386353d
@@ -15,7 +18,7 @@ file scripts/locked_image.py - adbec45af514419f7702d37d8c8056fdddafca7149f351480
 file scripts/make-disk-image.sh - 5d3ca6cd5c6255d3310becfb8e059c49240ca7e8229c0681d35acb6324182d1c
 file scripts/mkcpio.py - 10bff168d00cb398de7dc3b678438221834ee80b3fe972fe45d9d4b3edb4e6bd
 file scripts/release.py - 5e4612dae3126d04795691b304fa47bd1bb4c8dc1543326d040de158adeff2e0
-file scripts/stage10.py - 7d748662922ae9467a1943f2656287002bf7df2409242190384a8d1f41bb2ded
+file scripts/stage10.py - 54a97beff4f2f38137830297a529b289f9c9be858f07c4d6bd05826d46cef9e3
 kernel COPYING - fb5a425bd3b3cd6071a3a9aff9909a859e7c1158d54d32e07658398cd67eb6a0
 kernel GPL-2.0 - 8780e78a1a737e127f25a65f6d95269bffd36158dc261114de7859b490bfc5aa
 kernel kernel.lock - 6b5c7cd07e84adf8ed46e810bc37d3f9eda0fc6e234a902c6f3c73bd6e0f8cf8
