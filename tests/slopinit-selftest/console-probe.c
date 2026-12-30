@@ -1,7 +1,7 @@
 /*
  * Console-session compatibility probe for the login QEMU suites (D-188).
  *
- * The parent test starts one of these modes inside an unprivileged login session:
+ * The test arms these unprivileged probes from the session under test:
  *   tty-detach TRIGGER RESULT   forks a descendant that ignores SIGHUP, calls setsid,
  *                               keeps the inherited console descriptors and an extra
  *                               /dev/tty descriptor, waits for TRIGGER and writes RESULT.
@@ -9,7 +9,7 @@
  *                               the old session.
  *   tty-current TRIGGER RESULT  reports the current session's controlling-terminal state.
  *
- * After a logout or a fatal signal to the session leader, the test creates TRIGGER
+ * After a logout or a fatal signal to the shell, the test creates TRIGGER
  * from the next session and reads the non-blocking read/write and open results. This
  * verifies the compatibility invariant reviewed in D-188; it is not an exploit
  * claim.
@@ -25,6 +25,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <termios.h>
+#include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -324,6 +325,57 @@ static int run_current_test(const char *result)
     return write_result_file(result, buffer) == 0 ? 0 : 2;
 }
 
+/* Keep the D-188 descriptor checks independent of login's subreaper.
+ * The witness inherits the tty but belongs to PID 1 before getty starts.
+ * A failed login never arms it and the next hangup ends it. */
+static int witness(pid_t session)
+{
+    char arm[64];
+    if (setgroups(0, NULL) != 0 || setgid(1000) != 0 || setuid(1000) != 0 ||
+        setpgid(0, 0) != 0 || ignore_signal(SIGHUP) != 0 ||
+        ignore_signal(SIGTTIN) != 0 || ignore_signal(SIGTTOU) != 0 ||
+        snprintf(arm, sizeof arm, "/tmp/arm-%d", (int)session) < 0)
+        return 1;
+    while (access(arm, F_OK) != 0) {
+        if (!isatty(0))
+            return 0;
+        sleep_ms(50);
+    }
+    if (slopinit_console_probe("tty-detach", "/tmp/tty-det.trigger", "/tmp/tty-det.result") != 0)
+        return 1;
+    return slopinit_console_probe("tty-same", "/tmp/tty-same.trigger", "/tmp/tty-same.result");
+}
+
+int console_getty(void)
+{
+    char *args[] = { (char *)"/bin/getty", (char *)"ttyS0", NULL };
+    pid_t session = getpid();
+    pid_t child;
+    int status;
+
+    /* Only the automated session immediately following a request needs a
+     * witness. Ordinary getty starts must not leave an orphan to be logged
+     * over the next prompt on authentication failure. */
+    if (unlink("/tmp/tty-next") != 0) {
+        if (errno == ENOENT)
+            execve(args[0], args, environ);
+        return 1;
+    }
+    child = fork();
+    if (child < 0)
+        return 1;
+    if (child == 0) {
+        pid_t watcher = fork();
+        if (watcher == 0)
+            _exit(witness(session));
+        _exit(watcher < 0);
+    }
+    if (waitpid(child, &status, 0) != child || status != 0)
+        return 1;
+    execve(args[0], args, environ);
+    return 1;
+}
+
 int slopinit_console_probe(const char *mode, const char *trigger,
                            const char *result)
 {
@@ -353,16 +405,21 @@ int slopinit_console_probe(const char *mode, const char *trigger,
             return 0;
         if (setsid() < 0) {
             write_error_result(result, "detach", "setsid", errno);
-            return 3;
+            _exit(3);
         }
         if (ignore_signal(SIGHUP) != 0 || ignore_signal(SIGTTIN) != 0 ||
             ignore_signal(SIGTTOU) != 0) {
             write_error_result(result, "detach", "signal", errno);
-            return 3;
+            _exit(3);
         }
+        if (write_result_file("/tmp/tty-det.ready", "ready\n") != 0)
+            _exit(1);
         wait_for_trigger(trigger);
-        return run_old_descriptor_test("detach", result, extra_open, extra_error);
+        /* Only the parent may return to witness() and run tty-same. */
+        _exit(run_old_descriptor_test("detach", result, extra_open, extra_error));
     }
+    if (write_result_file("/tmp/tty-same.ready", "ready\n") != 0)
+        return 1;
     wait_for_trigger(trigger);
     return run_old_descriptor_test("same", result, extra_open, extra_error);
 }

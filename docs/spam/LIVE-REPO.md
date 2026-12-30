@@ -427,7 +427,8 @@ stale files explicitly when unpublishing. Do not upload the private keys: they
 are only read by the publisher. The metadata must be renewed before
 2027-12-31T00:00:00Z or clients will refuse it; the root stays valid until 2036.
 The TLS anchor is pinned to GTS Root R4: if the certificate is reissued by
-another CA, update the `--ca` file and tell clients to run `spam repo set-ca main
+another CA, update the `--ca` file and the one in the installer
+(`config/slop/installed/gts-root-r4.pem`, D-291), and tell clients to run `spam repo set-ca main
 NEW-CA.pem`; the repository's own Ed25519 trust is unchanged. The current
 certificate expires 2027-02-20; renewing it is outside the repository's control.
 

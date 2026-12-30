@@ -1,0 +1,4 @@
+# What `add-core` gives to `spam repo add`. The certificate is the one that spam.piwo.ovh has its own from.
+set -- core https://spam.piwo.ovh/core \
+    --root-sha256 648d15558cb0952f1e836af87016b7a8ec06dd34172dea227b67190c5866804f \
+    --ca /etc/slop/gts-root-r4.pem

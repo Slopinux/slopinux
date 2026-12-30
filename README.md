@@ -211,7 +211,7 @@ xHCI and USB HID for USB keyboards). Legacy BIOS is unsupported.
 
 ### Stage 10: install in a disposable UEFI VM
 
-Use a private serial console. The first person at the keyboard sets both
+Use a private console. The first person at the keyboard sets both
 passwords. This experimental build targets x86-64 QEMU with OVMF, Secure
 Boot off and one empty 512-byte-sector virtio disk of at least 512 MiB. **Never pass a host device.**
 Another kernel must have EFI stub, DOS partitions, virtio PCI/block, ext4,
@@ -236,8 +236,10 @@ boot
 The installer is made from the released programs, as packages signed with keys that are thrown
 away. It installs for 30 days, and a system from it gets no updates from the official repository
 ([more](docs/stage10/README.md)).
+The installer and the installed system work on the screen and on the serial console, which the commands
+above put into the terminal. Press Enter where you want to go on.
 Type `INSTALL vda` at the installer prompt. Any other answer cancels.
-On the first disk boot choose a lowercase username, then set the user and
+On the first disk boot press Enter, choose a lowercase username, then set the user and
 root passwords. If password confirmation fails, boot again to resume.
 Log in and use `slopctl poweroff` as root to shut down. Back up the VM
 before `make clean`, which removes `build/`. To skip the installer, run `make image`, copy

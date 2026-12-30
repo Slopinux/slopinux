@@ -306,6 +306,10 @@ one and mark the old one `Superseded by D-NNN`.
 | D-286 | The tests here take released programs from GitHub release pages, pinned by SHA-256 (completes D-278, D-284) | project (this file) |
 | D-287 | Two trees: images take the components' released programs, and what needs sources is built from their pinned commits (completes D-258, D-286) | project (this file) |
 | D-288 | SDK 5 and one round of releases: a pinned kernel for the components, and recipes that use the package `sloplibc` (completes D-261, D-283; replaces D-010) | project (this file) |
+| D-289 | The ISOs are on the website, and the kernel's licence goes with them (completes D-250, D-284) | project (this file) |
+| D-290 | The installer and the installed system use the screen and the serial console (changes D-228, D-284) | project (this file) |
+| D-291 | An installed system connects at boot and adds the repository `core` (completes D-284) | project (this file) |
+| D-292 | What the images set for the kernel, and a disk that may have any name | project (this file) |
 
 ---
 
@@ -590,8 +594,9 @@ one and mark the old one `Superseded by D-NNN`.
   version exists would find forgotten updates, but `make image-locks` and `git diff` show
   them too.
 - **Limits:**
-  - There is no lock in the repository yet, because no base package is published. The tests
-    use a repository and keys of their own.
+  - The tests use a repository and keys of their own, never the committed locks. Those name the scripts that
+    write an image, so after a change of one of these an image can only be built from the commit of the locks
+    or with new ones.
   - The Stage 6 image contains test programs and public passwords and is never released. Its
     lock is made in a test only, and names no kernel because the image contains none.
   - Tools are compared by version, not by content, and only those that write the image. Other
@@ -4436,3 +4441,108 @@ one and mark the old one `Superseded by D-NNN`.
   program in each repository: a copy in 17 places.
 - **Limits:** CI still installs Arch's kernel for the components, because a pull request can have an older SDK. `sloptls`
   stays with its SDK: its release is only source, and the archive is the same.
+
+---
+
+## D-289 — The ISOs are on the website, and the kernel's licence goes with them (completes D-250, D-284)
+
+- **Date:** 2026-12-29 · **Status:** the owners (Brzechuu and ZBager) decided that the website's CI makes the ISOs, that the
+  website offers them, and that the text of the GPL and a link to the kernel's source go with them; how is
+  proposed for review.
+- **Problem:** the first images from locks exist, but nobody could get them. They contain Linux, which is under the GPL,
+  version 2: whoever passes it on has to give the licence and the source too.
+- **Choice:**
+  1. [slopinux.github.io](https://github.com/Slopinux/slopinux.github.io) offers `slopinux.iso` and
+     `slopinux-live.iso`. Its CI builds them with `make locked-images` from the locks here, at the commit that a file
+     there pins. That file has the SHA-256 of both ISOs too, and with any other one nothing is published. So the
+     public files are byte for byte those that were tested in QEMU.
+  2. `slopinux.img` is not offered: the installer makes such a disk, and the file has 336 MB.
+  3. The boot partition of every medium, and so of every installed disk, has `licenses/linux/` beside the kernel:
+     `COPYING` and `GPL-2.0` from the kernel's own release, and `SOURCE.txt`, which names the release page of
+     [Slopinux/kernel](https://github.com/Slopinux/kernel) with the source, and the file of kernel.org with its SHA-256.
+     `scripts/stage10.py` makes that text from what `kernel-pin.py` unpacked, so it cannot name another kernel.
+  4. The locks name these files. `locked-image-test` refuses a committed lock with a kernel but without them. A
+     kernel of the build host, for tests, has none, and then the image has no such directory.
+  5. `stage10.py` writes each file and folder of the boot partition by itself, in sorted order. `mcopy -s` takes the order
+     in which the file system of the build computer lists a folder. That did not matter while no folder had two
+     files, but with the three licence files the ISOs came out different on GitHub's computers.
+- **Alternatives:** files on a GitHub release page: an owner would upload each by hand, and nothing would show that they are
+  the tested ones. Images that the website's CI builds from the newest packages: nobody would have tested them.
+- **Limits:** the ISOs have no signature, only the SHA-256 in the website's repository. GitHub gives a website 100 GB of
+  traffic a month, about 1,400 downloads. An installer works for 31 days (D-284), so the pin needs a new commit each month.
+
+## D-290 — The installer and the installed system use the screen and the serial console (changes D-228, D-284)
+
+- **Date:** 2026-12-29 · **Status:** ZBager decided that this is fixed before the first ISOs are published (#618). How is
+  proposed for review.
+- **Problem:** the installer, the first setup and the login were on `ttyS0` only. In a normal window of a virtual
+  machine there was a black screen with a cursor after the boot menu, and it looked like a crash. The first person who
+  tried the ISO saw exactly that. On a computer without a serial port nothing could be installed at all.
+- **Choice:** nobody can know which console the person sees, so both ask.
+  1. The kernel gets `console=ttyS0,115200 console=tty0`. It writes to both, and slopinit to the screen.
+  2. The medium has a unit for each console. Both run `/etc/slop/install`: `Press Enter to install Slopinux from this
+     console`. The first console gets `slopinstall`; the other one says so when somebody presses Enter there.
+  3. `/init` of a new disk leads to the script `/etc/slop/first-boot.sl`. It asks in the same way and starts `slopsetup`
+     on the console with the answer. `slopsetup` still puts slopinit in the place of `/init`, so the script runs only until
+     the accounts are made. It is reached through a second link, because `slopinstall` 0.2.0 wants `/init` to lead to a link.
+  4. An installed system has a login on `tty1` and on `ttyS0`. The one on `ttyS0` starts with a script that waits
+     instead if the kernel has found no serial port. `getty` would end at once and be started again without end.
+- **Alternatives:** only the screen: it would shut out everybody who works over a serial line, and the tests. A key in the
+  menu of SlopBoot: the wrong choice is again a black screen. Taking the screen whenever there is a graphics card: QEMU
+  has one also with `-display none`. The question in `slopinstall` and `slopsetup` themselves: cleaner, but two new
+  packages in `core` and new metadata from the server for the same result.
+- **Limits:** one more Enter for the installation and one for the first setup. On other serial ports than the first there is
+  nothing. Live still has its shell only on the screen.
+
+## D-291 — An installed system connects at boot and adds the repository `core` (completes D-284)
+
+- **Date:** 2026-12-29 · **Status:** ZBager decided the three parts: the certificate in the image, the network at boot, and
+  `core` at the first connection (#619). How is proposed for review.
+- **Problem:** the installer removes the repository of its medium at the end, and it cannot add the online one, because
+  `spam repo add` needs a network. The system had no certificate for `https` and did not connect by itself. So
+  everybody had to type a fingerprint of 64 characters and bring a file before the first update.
+- **Choice**, all in the template of the disk and in no package:
+  1. `/etc/slop/gts-root-r4.pem` is Google's public certificate `GTS Root R4`, from which `spam.piwo.ovh` has its own. It
+     is the first file from others beside the kernel. It is data and not a program, and SPAM uses it for this repository
+     only. The packages are checked with the keys of `core`, whatever a server or certificate says.
+  2. The service `network` applies the files in `/etc/slop/slopnet`: with `slopnet up`, and with `slopnet dhcp` for the
+     interface that has `method = dhcp`, which is `eth0`. Only slopnet reads the files. The service asks for the plan of
+     `slopnet up -n`, so files that slopnet refuses give no address and no DHCP. Without the card it waits.
+  3. The service `core-repository` runs `spam repo add` with the arguments in `/etc/slop/core-repository` until it works,
+     with pauses of up to about a minute, and then never again: `/var/lib/slop/core-added` stays. Whoever
+     removes `core` does not get it back. SPAM continues from what it trusted during the installation, so a server cannot
+     show an older state.
+  4. A system from an installer for development (`make iso`) does not trust the official `core`. The service sees that in
+     SPAM's list and ends.
+- **Alternatives:** `core` during the installation, without a network: the cleanest, but it needs a new command in SPAM, a new
+  `slopinstall`, both in `core`, and new metadata from the server. It can replace part 3 later. A whole bundle of
+  certificates: nothing else on the system uses one. A command for the person to type: it was forgotten at the first try.
+- **Limits:** the DHCP client now runs as root at every boot and reads packets from the local network. It has tests with
+  generated input, but no independent review. Every new system contacts `spam.piwo.ovh` once by itself. If that server gets
+  a certificate from another authority, new systems need a new installer, and existing ones `spam repo set-ca`. Only one
+  network card, `eth0`, and no Wi-Fi.
+
+## D-292 — What the images set for the kernel, and a disk that may have any name
+
+- **Date:** 2026-12-30 · **Status:** ZBager asked for all fixes from the first test of the ISOs. How is proposed for review.
+- **Problem:** the kernel leaves some settings to the distribution, and our images set none: links to files of other
+  people were possible, `slopnet ping` worked only for root, there were no pseudo terminals and no `localhost`. And
+  `root=/dev/vda2` meant that a disk started only under that name: at another controller, or after a second disk, the
+  computer showed a black screen or restarted for ever.
+- **Choice:**
+  1. The boot entry sets `fs.protected_hardlinks`, `fs.protected_symlinks`, `kernel.kptr_restrict` and
+     `net.ipv4.ping_group_range`, as `sysctl.…` parameters. The kernel applies them before it starts `/init`, so there
+     is no moment without them and no service that can fail. They are the same in Live, in the installer and on the disk.
+  2. The partition table has a fixed identifier, and the boot entry says `root=PARTUUID=51090151-02`.
+  3. The service `terminals` mounts `/dev/pts`, on the disk and in Live, before the first shell or login. In Live only
+     the script for the graphics modules did that, so a desktop started from text mode had no terminal.
+  4. `/etc/hosts` has `localhost`, so that no name server decides what it is (RFC 6761).
+  5. `core-repository` takes away a `core` whose address is `/media/core`. After a power cut in the last moments of
+     the installation it could still be there, and then the official one was never added. This completes D-291.
+  6. The installer has the same partition table for USB as Live.
+- **Alternatives:** a service that writes to `/proc/sys`: later than the first service, and it can fail. These settings and
+  `/dev/pts` in slopinit: possible later, but a distribution decides them, and not every image needs them. An identifier
+  from the file system (`UUID=`): the kernel alone cannot use it.
+- **Limits:** two disks from these images in one computer have the same identifier, and the kernel takes the first. The
+  installer has to write a random one before it can offer other disks than `vda` (Slopinux/slopinstall). An existing
+  system keeps its boot entry, because no package owns that partition.

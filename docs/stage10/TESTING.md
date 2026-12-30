@@ -45,8 +45,17 @@ STATUS.md for a result from before 2026-12-22 mean [STATUS-ARCHIVE.md](../STATUS
   medium: a used disk, a small one, a wrong answer, Ctrl-C and a medium whose metadata has expired must leave
   the disk as it was. On a blank 512 MiB disk it installs, sets up the accounts, lets a user change the
   password, upgrades every package, rolls back, and boots after each step. `/bin/passwd` must follow both
-  ways. After the confirmation, QMP counts what is read from the disk: at least the size of all programs must come
-  back from it when the packages are verified. It makes 132 checks in three minutes with KVM; `TIMEOUT` is 180 s per boot. The consoles are in
+  ways. With a network
+  and a web server of the test in the place of `spam.piwo.ovh`, the installed system must add the repository by itself, upgrade from it,
+  and not add it again after somebody removed it (D-291). Before that boot `core` is a repository in `/media/core`, as after
+  a power cut in the installation, and the system must replace it. The disk must also start at an IDE controller and after
+  another disk, and have the settings of D-292. Three boots with other files for the
+  interface must give the addresses that slopnet plans for them, and a DHCP client only where the plan has one. After the
+  confirmation, QMP counts what is read from the disk: at least the size of all programs must come
+  back from it when the packages are verified. On a second disk it does the installation and the first setup
+  in a computer without a serial port, with the virtual keyboard alone (D-290). A person would read the screen; the test
+  waits until nothing on it changes. Afterwards the login on both consoles must be there, and without a port no process
+  may have been started again and again. It makes 209 checks in four minutes with KVM; `TIMEOUT` is 180 s per boot. The consoles are in
   `build/logs/medium-*.log`.
 - `run-test-live` and `run-test-medium` first check that the files in their ISO belong to user and group 0, so
   that the ISO does not depend on who builds it (#491).
@@ -58,7 +67,8 @@ STATUS.md for a result from before 2026-12-22 mean [STATUS-ARCHIVE.md](../STATUS
   (optical) or F2 (USB) and check the result (65534) from tty1. Without a
   mouse, tty1 must return automatically with the missing-mouse diagnostic
   in `/run/live-desktop-started/error`. The test retries manually and
-  hotplugs a USB mouse one second after launching Slopgfx. QMP
+  hotplugs a USB mouse one second after launching Slopgfx. The optical boot without a key starts the desktop by hand, and
+  its terminal must work too (D-292). QMP
   sends commands to tty1, captures the screen and checks the response
   via serial redirection. Each boot samples `/proc/mounts` between serial
   markers, requires one root of type rootfs, ramfs or tmpfs and rejects

@@ -10,10 +10,23 @@ in both console-login suites. `sloplogd-test` and `sloplog-test` also verify tha
 literal backslashes, UTF-8 bytes and embedded newlines remain intact in the stored
 record but are escaped/indented in the client output. Its two rendering assertions
 fail against the original client. D-188 adds the permanent console-session
-compatibility test to `login-console-test.py`: in alice's session it starts a
-same-session background job and a detached `setsid` descendant that ignore SIGHUP
-and keep their inherited descriptors plus an extra `/dev/tty` descriptor; after
-normal logout and after SIGKILL of a replacement session leader it checks from the
+compatibility test to `login-console-test.py`: the preceding session creates
+`/tmp/tty-next` to request a witness for one getty start. The test-only launcher
+consumes that file and leaves an unprivileged witness with PID 1 before executing
+the real getty. Ordinary starts skip the fork. The test rejects orphan exit
+messages printed over a login prompt. Each test session arms
+the witness by session ID. It and its detached `setsid` child ignore SIGHUP
+and keep the same inherited descriptors plus an extra `/dev/tty` descriptor.
+They remain outside login's process tree so slopuser#5 can reap all actual
+login descendants. The guest bounds the waits for both readiness markers and
+both result files. Missing files abort the test. PID 1 must report status 0
+after normal logout and status 9 after killing the leader, each between
+the command and the following login prompt. For shell SIGKILL, compare `$$`
+to the session ID before sending the signal. Expect raw wait status 9 if
+the shell is the leader, or 35072 (exit 137) from a supervising login.
+Each round requires exactly one status. After logout, SIGKILL
+of Alice's shell and a separate SIGKILL of the root session leader (identified
+by the session ID, since the monitor can be distinct from the shell), it checks from the
 new session that the old descriptors are revoked (EOF/EIO), unprivileged console
 reopens are refused, the new session has a working controlling terminal and PID 1
 still logs on the console after the new getty's `vhangup`. The test passes with

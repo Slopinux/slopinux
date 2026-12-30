@@ -35,6 +35,7 @@ No external authentication library is used.
 | Linux UNIX98 PTYs and `devpts` | booting kernel | `slopgfx desktop terminal` in the graphics image (D-186) | yes — kernel facility | yes, QEMU 2026-12-17 (7.3.7-zen1-1-zen) |
 | Linux `O_TMPFILE`, `linkat` and `/proc/self/fd` | kernel and output filesystem | atomic `spam fetch-recipe` publication (D-139) | yes — kernel facilities | host regression test `paired_recipes` |
 | Rust `core` / `alloc` / `compiler_builtins` | the selected toolchain's prebuilt rlibs (Rust >= 1.96.0, D-099) | Language runtime for Rust components only (D-003, D-065) | yes, Rust components only | yes 2026-12-05 (`check-env`, ELF audit of `rust-test`) |
+| Certificate `GTS Root R4` of Google Trust Services | SHA-256 fingerprint `34:9D:FA:40:58:C5:E2:63:12:3B:39:8A:E7:95:57:3C:4E:13:13:C8:3F:E6:8F:93:55:6C:D5:E8:03:1B:3C:7D`, valid until 2036-06-22, `config/slop/installed/gts-root-r4.pem` | `https` to the repository `core` on an installed system (D-291) | yes — public data and no program; owner decision D-291 | the same as <https://i.pki.goog/r4.pem>, 2026-12-29 |
 
 Nothing else. Any other entry here is a rule violation (AGENTS.md §3).
 
@@ -91,7 +92,7 @@ The host compiler below is a separate build dependency.
 | `mke2fs` (e2fsprogs) | 1.47.4 | Stage 6 ext4 probe and real root images (D-046, D-054; the root with the ext4 journal, D-080), Stage 10 Live test sentinel, the second disk of `run-test-stage6-packages` (D-243) | yes, from Stage 6 | yes 2026-12-05 |
 | `debugfs` (e2fsprogs) | 1.47.4 | Reads `/etc/shadow`'s mode and owner back from each built tree-mode disk image; the build fails unless it is root:root with no group or other access (D-076); `stage6-packages-test` reads a program back from an image (D-237) and `image-report-test` all of its files (D-251) | yes | yes 2026-12-06 |
 | `fakeroot` | 1.37.2 | `/dev/console`, root ownership and fixed test-account homes in the disk images without root (D-046, D-054) | yes, from Stage 6 | yes 2026-12-05 |
-| `mkfs.fat` (dosfstools), `mcopy` (mtools) | 4.2, 4.0.50 | Stage 10 FAT32 ESP | yes, optional media targets | yes 2026-12-23 |
+| `mkfs.fat` (dosfstools), `mmd` and `mcopy` (mtools) | 4.2, 4.0.50 | Stage 10 FAT32 ESP | yes, optional media targets | yes 2026-12-23 |
 | [SlopBoot](https://github.com/Slopinux/slopboot) | Git submodule `slopboot`, c634b51 | Original x86-64 EFI bootloader for `image`, `iso` and `live-iso` (D-230, D-231); Live uses the same kernel modules as `gfx-initramfs` | yes, optional media targets | KVM/OVMF 2026-12-21 |
 | Clang and `lld-link` (Arch packages `clang` and `lld`) | LLVM 23.1.7; 23.1.5 gives the same loader | Build SlopBoot as freestanding x86-64 PE32+ with no imports, Windows target ABI, no SDK | yes, optional media targets | yes 2026-12-23 |
 | `xorriso` (libisoburn) | 1.5.8.2 | El Torito ISO, and reading its files back for the report and its test (D-251) | yes, `iso` and `live-iso` | yes 2026-12-23 |

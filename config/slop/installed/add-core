@@ -1,0 +1,21 @@
+# slopsh-version: 1
+# The repository core, so that the system gets updates (D-291). `spam repo add` needs the network, and the installer
+# has none, so this does it at the first connection. Only once: whoever removes core does not get it back.
+added=/var/lib/slop/core-added
+[ -e "$added" ] && exit 0
+. /etc/slop/core-repository
+# SPAM still trusts the repository that the system was installed from. If that was another one, as with an
+# installer for development, its packages are not those of core.
+grep -q -F "\"$4\"" /var/lib/spam/repositories/list.json || exit 0
+# After a power cut near the end of the installation, core can still be the repository on the medium. That one is
+# never there again, so it goes. Any other core is the choice of a person.
+if spam repo list --json | grep -q -F '"url":"/media/core"'; then
+    spam repo remove "$1" || exit 1
+fi
+pause=2  # /run/add-core has the last error
+until spam repo list --json | grep -q -F "\"name\":\"$1\"" || spam repo add "$@" >/run/add-core 2>&1; do
+    sleep "$pause"
+    [ "$pause" -ge 60 ] || pause=$((pause * 2))
+done
+echo "The repository $1 is there."
+echo "$2" >"$added"

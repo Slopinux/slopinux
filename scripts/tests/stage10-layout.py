@@ -17,7 +17,7 @@ import release
 import stage10
 
 
-def without_tools(*command):
+def without_tools(*command, **_):
     """In place of stage10.run: only makes the file that the command would write."""
     if command[0] in ("env", "xorriso"):
         Path(command[-1 if "-extract" in command else -2]).touch()
@@ -40,7 +40,9 @@ class Layout(unittest.TestCase):
             units.mkdir(parents=True)
             (conf / "live").mkdir()
             (conf / "gfx/bin").mkdir(parents=True)
-            for name in ("sloplog.conf", "services-vga/available/logger.conf",
+            (conf / "installed").mkdir()
+            for name in ("sloplog.conf", "services-vga/available/logger.conf", "installed/terminals.conf",
+                         "installed/terminals", "installed/hosts",
                          "live/live-session", "gfx/bin/load-gpu-modules",
                          "services-vga/available/shell.conf", "live/welcome.conf", "live/motd"):
                 path = conf / name
@@ -51,7 +53,7 @@ class Layout(unittest.TestCase):
             self.assertEqual((tree / "init").read_text(), "slopinit")
             enabled = tree / "etc/slop/services/enabled"
             self.assertEqual({p.name for p in enabled.iterdir()},
-                             {"logger.conf", "shell.conf", "welcome.conf"})
+                             {"logger.conf", "shell.conf", "terminals.conf", "welcome.conf"})
             self.assertIn("tty = tty1", (enabled / "shell.conf").read_text())
             self.assertIn("arg = /bin/live-session", (enabled / "shell.conf").read_text())
             session = (tree / "bin/live-session").read_text()
@@ -66,6 +68,43 @@ class Layout(unittest.TestCase):
                 self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o644, path)
             self.assertFalse((tree / "disk.img").exists())
             self.assertFalse([*tree.rglob("slopsetup*"), *tree.rglob("slopinstall*")])
+
+    def test_kernel_notices(self):
+        """The boot partition says what the kernel's licence is and where its source is (D-289)."""
+        with tempfile.TemporaryDirectory(dir=stage10.ROOT / "build") as tmp:
+            work = Path(tmp)
+            kernel = work / "kernel/vmlinuz"
+            kernel.parent.mkdir()
+            texts = {"vmlinuz": "kernel", "COPYING": "copying\n", "GPL-2.0": "gpl\n",
+                     "kernel.lock": f"{'a' * 64} https://source.invalid/linux-7.4.tar.xz\n",
+                     "pinned": f"{'b' * 64} https://site.invalid/kernel/releases/download/v7.4-1/k.tar.gz\n"
+                               f"{'c' * 64}  vmlinuz\n"}
+            for name, text in texts.items():
+                (kernel.parent / name).write_text(text)
+            (work / "loader").touch()
+            made = work / "made"
+            made.mkdir()
+            with patch.object(stage10, "run") as run, patch.object(image_report, "audit", return_value="-"):
+                report = stage10.Report(work)
+                stage10.esp(made, str(kernel), work / "loader", report)
+            # With a whole folder mcopy takes the order in which this computer's file system lists it, and the
+            # image is another one on another computer. So each file and folder is written by itself.
+            written = [(call.args[0], call.args[-1]) for call in run.call_args_list if call.args[0] != "mkfs.fat"]
+            self.assertEqual(written, [
+                ("mmd", "::/EFI"), ("mmd", "::/EFI/BOOT"), ("mcopy", "::/EFI/BOOT/BOOTX64.EFI"),
+                ("mmd", "::/licenses"), ("mmd", "::/licenses/linux"), ("mcopy", "::/licenses/linux/COPYING"),
+                ("mcopy", "::/licenses/linux/GPL-2.0"), ("mcopy", "::/licenses/linux/SOURCE.txt"),
+                ("mcopy", "::/slopboot.conf"), ("mcopy", "::/vmlinuz")])
+            place = made / "fat/licenses/linux"
+            self.assertEqual({path.name for path in place.iterdir()}, {"COPYING", "GPL-2.0", "SOURCE.txt"})
+            self.assertEqual((place / "GPL-2.0").read_text(), "gpl\n")
+            source = (place / "SOURCE.txt").read_text().splitlines()
+            for line in ("https://site.invalid/kernel/releases/tag/v7.4-1",
+                         "https://source.invalid/linux-7.4.tar.xz", "a" * 64):
+                self.assertIn(line, source)
+            # A kernel of the build host has none of these files. Its image is only for a test.
+            (kernel.parent / "pinned").unlink()
+            self.assertEqual(stage10.notices(kernel), {})
 
     def test_root_tree(self):
         build = stage10.ROOT / "build"
@@ -82,10 +121,9 @@ class Layout(unittest.TestCase):
                     for name in ("slopinit slopctl sloplogd sloplog slopbox slopsh getty login "
                                  "passwd slopuser slopnet spam slopsetup").split():
                         (binaries / name).touch(mode=0o777)
-                    conf = work / "config/slop"
-                    units = conf / "services-stage6/available"
-                    units.mkdir(parents=True)
-                    for path in (conf / "sloplog.conf", units / "logger.conf", units / "getty.conf"):
+                    for source in stage10.configuration(stage10.DISK).values():
+                        path = work / source.relative_to(stage10.ROOT)
+                        path.parent.mkdir(parents=True, exist_ok=True)
                         path.touch()
                     os.umask(builder)
                     with patch.object(stage10, "ROOT", work), patch.object(stage10, "run"), \
@@ -100,7 +138,7 @@ class Layout(unittest.TestCase):
                     if path.is_symlink():
                         continue
                     name = path.relative_to(tree).as_posix()
-                    program = name == "init" or name.startswith("bin/")
+                    program = name.startswith(("bin/", "libexec/")) or name == stage10.FIRST_BOOT
                     default = 0o755 if path.is_dir() or program else 0o644
                     mode = {"root": 0o700, "var/log/slop": 0o700, "var/lib/slop": 0o700,
                             "tmp": 0o1777, "etc/shadow": 0o600, "bin/passwd": 0o4755}.get(name, default)
@@ -165,7 +203,13 @@ class Layout(unittest.TestCase):
                     setuid = file.path == "bin/passwd" and label != "live"
                     self.assertEqual(bool(file.mode & 0o6000), setuid, file.path)
                 self.assertEqual((tree / "bin/passwd").read_text(), "passwd")
-                self.assertEqual((tree / "init").read_text(), image.init)
+                if label == "disk":  # both consoles are asked before slopsetup starts (D-290)
+                    self.assertEqual((tree / "libexec/slopsetup").read_text(), "slopsetup")
+                    first = tree / os.readlink(tree / "init").removeprefix("/")
+                    self.assertEqual(first.resolve(), (tree / stage10.FIRST_BOOT).resolve())
+                    self.assertIn("exec /libexec/slopsetup ", first.read_text())
+                else:
+                    self.assertEqual((tree / "init").read_text(), image.init)
 
                 # A missing program is noticed before the old tree is touched.
                 before = tree.stat()
@@ -179,7 +223,8 @@ class Layout(unittest.TestCase):
     def test_audited(self):
         """The audit gets every program of the media, also one that is no ELF file (D-251)."""
         def expected(image):
-            return {"init", *(f"bin/{name}" for name in image.programs.split())}
+            init = "libexec/slopsetup" if image is stage10.DISK else "init"
+            return {init, *(f"bin/{name}" for name in image.programs.split())}
 
         for make, programs in ((stage10.disk, expected(stage10.DISK)),
                                (stage10.live_iso, expected(stage10.LIVE))):
@@ -231,8 +276,17 @@ class Layout(unittest.TestCase):
             links = dict(line.split(" ") for line in (build / "media/links").read_text().splitlines())
             self.assertEqual(links, {f"/{path.relative_to(build / 'one/root')}": os.readlink(path)
                                      for path in (build / "one/root").rglob("*") if path.is_symlink()})
-            self.assertEqual(links["/init"], f"{stage10.PROFILE}/libexec/slopsetup")
+            # slopinstall wants /init to lead to a link.
+            self.assertEqual(links["/init"], "/etc/slop/first-boot")
+            self.assertEqual(links["/etc/slop/first-boot"], "first-boot.sl")
+            self.assertEqual(links["/libexec/slopsetup"], f"{stage10.PROFILE}/libexec/slopsetup")
             self.assertEqual(links["/bin/ls"], "slopbox")
+            # An installed system adds the repository that the public installer is made from (D-291).
+            lock = (stage10.ROOT / "packages/installer.lock").read_text()
+            core = (build / "one/root/etc/slop/core-repository").read_text().split()
+            self.assertIn(f"\nrepository {core[core.index('--') + 1]} - "
+                          f"{core[core.index('--root-sha256') + 1]}\n", lock)
+            self.assertTrue((build / "one/root" / core[core.index("--ca") + 1].removeprefix("/")).is_file())
 
             before = (build / "slopinux.iso.report").read_bytes()
             with (build / "template.img").open("ab") as file:

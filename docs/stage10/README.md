@@ -8,12 +8,13 @@ How a disk is installed from packages (D-284).
 `make image-locks` and `make locked-images` do it for all of them
 ([steps](../DECENTRALIZATION.md#the-first-released-images)). It needs the repository `core` and
 `SPAM_METADATA=FILE.tar`, the metadata of `core` that `admin.py medium core FILE.tar` signs on the server for 31 days.
-Keep that file with the lock, because without it nobody can build the same medium again.
+That file is `packages/medium.tar`, beside the locks, because without it nobody can build the same medium again.
 
 `make iso` makes a medium for a virtual machine, with the packages of this tree in version 0.0.0 and keys that
 are thrown away. A system from it never gets an update from the official `core`.
 
-On the medium `slopinit` starts one service, [slopinstall](https://github.com/Slopinux/slopinstall). Its
+On the medium `slopinit` asks on the screen and on the serial console `ttyS0`. Where somebody presses Enter first it
+starts [slopinstall](https://github.com/Slopinux/slopinstall). Its
 documentation says what the medium must have in `/media` and what the installer does with it. The programs of
 the medium are the packages of the lock too.
 
@@ -21,20 +22,29 @@ the medium are the packages of the lock too.
 
 | Place | From |
 |---|---|
-| partition 1, FAT | SlopBoot, its configuration and the kernel. In no package, so `spam upgrade` does not change them |
+| partition 1, FAT | SlopBoot, its configuration and the kernel, with its licence and the address of its source in `licenses/linux/` (D-289). In no package, so `spam upgrade` does not change them |
 | partition 2, ext4 | the template, and then the packages of `slopbase` in `/var/lib/spam` |
+| `/init` | until the accounts are made: a script that asks on both consoles and starts `slopsetup` (D-290) |
 | `/init`, `/bin/NAME` | links into the default SPAM profile. An upgrade or rollback changes the programs that are used; `/init` counts at the next boot |
 | `/bin/ls` and the like | links to `/bin/slopbox` |
 | `/bin/passwd` | a set-user-ID copy that the service `passwd` makes at boot, when the package `slopuser` is another one than at the last boot |
+| `getty` on `tty1` and `ttyS0` | the services `getty-vga` and `getty-serial`. Without a serial port the second one only waits |
 | `/etc` | the accounts and services of the template; they belong to the system, not to a package |
 
-The medium's repository is not on the installed system. Its trusted state is, so `core` can be added with the same
-fingerprint and must then be at least as new as on the medium:
+The medium's repository is not on the installed system. Its trusted state is, so the online `core` must be at least as new
+as on the medium. The system gets its address with DHCP at boot, and at the first connection it adds `core` (D-291). Then
+`spam update` asks for new versions, `spam upgrade` installs them, and `spam rollback` goes back to the packages before it.
 
-```sh
-spam repo add core https://spam.piwo.ovh/core --root-sha256 HEX
-spam upgrade      # and `spam rollback` goes back to the packages before it
-```
+The boot entry finds the disk by the identifier in its partition table, so the disk may have any name. It also sets what
+the kernel leaves to a distribution (D-292).
+
+| File in `/etc/slop` | What for |
+|---|---|
+| `slopnet/eth0.conf` | `method = dhcp`, or [a fixed address](https://github.com/Slopinux/slopnet/blob/main/docs/slopnet/README.md#files) |
+| `core-repository` | what `spam repo add` gets. The service tries until it works, and `/run/add-core` has the last error |
+| `gts-root-r4.pem` | the certificate for `spam.piwo.ovh` |
+
+It adds `core` only once. By hand it is `. /etc/slop/core-repository` and then `spam repo add "$@"`.
 
 A broken package can stop the boot, and there is no menu entry yet for the packages before it.
 

@@ -66,13 +66,22 @@ Edit a row only when a component's state changes.
 ### build system
 
 - **State:** UNIT-TESTED
-- **Implemented:** `Makefile`, `scripts/toolchain.mk`, the SDK, its test image and its archive (`scripts/make-sdk.py`, `scripts/make-sdk-image.py`, `scripts/make-sdk-archive.py`, `scripts/sdk.mk`, D-238, D-240, D-248), the release generator (`scripts/release.py`, D-241), which also writes a library's package (D-261) and refuses a package that hides a system command (D-243), the list of the images' packages (`packages/base.toml`, `scripts/base_packages.py`, D-245), the released programs and the tree with the components' sources (`releases/`, `sources/`, `scripts/released-programs.py`, `scripts/source-tree.py`, D-286, D-287), the build of images from a lock file (`scripts/locked_image.py`, D-250; no real lock yet), the report beside every image (`scripts/image_report.py`, D-251), the workflows for components (`component.yml`, `sdk-release.yml`, D-242) and what all these repositories share (`scripts/component-repository/`, `scripts/component.mk`, D-249) and each directory's `vars.mk` and `rules.mk` (D-235; the main targets are listed in [ARCHITECTURE.md](ARCHITECTURE.md) and [TESTING.md](TESTING.md), those of one component in its `docs/<component>/TESTING.md`, and all in `.PHONY` of the `Makefile` and each `rules.mk`), the pinned kernel (`scripts/kernel-pin.py`, `scripts/kernel.lock`, D-283), `scripts/kernel-module.py` (D-071), `scripts/qemu-accel.sh` (KVM or TCG per boot, D-081), `scripts/check-env.sh`, `scripts/build-step.sh` logging, per-suite reports
+- **Implemented:** `Makefile`, `scripts/toolchain.mk`, the SDK, its test image and its archive (`scripts/make-sdk.py`, `scripts/make-sdk-image.py`, `scripts/make-sdk-archive.py`, `scripts/sdk.mk`, D-238, D-240, D-248), the release generator (`scripts/release.py`, D-241), which also writes a library's package (D-261) and refuses a package that hides a system command (D-243), the list of the images' packages (`packages/base.toml`, `scripts/base_packages.py`, D-245), the released programs and the tree with the components' sources (`releases/`, `sources/`, `scripts/released-programs.py`, `scripts/source-tree.py`, D-286, D-287), the build of images from a lock file (`scripts/locked_image.py`, D-250; the locks of the public images are in `packages/`), the report beside every image (`scripts/image_report.py`, D-251), the workflows for components (`component.yml`, `sdk-release.yml`, D-242) and what all these repositories share (`scripts/component-repository/`, `scripts/component.mk`, D-249) and each directory's `vars.mk` and `rules.mk` (D-235; the main targets are listed in [ARCHITECTURE.md](ARCHITECTURE.md) and [TESTING.md](TESTING.md), those of one component in its `docs/<component>/TESTING.md`, and all in `.PHONY` of the `Makefile` and each `rules.mk`), the pinned kernel (`scripts/kernel-pin.py`, `scripts/kernel.lock`, D-283), `scripts/kernel-module.py` (D-071), `scripts/qemu-accel.sh` (KVM or TCG per boot, D-081), `scripts/check-env.sh`, `scripts/build-step.sh` logging, per-suite reports
 - **Missing:** none recorded
 - **Builds:** n/a
 - **Tests:** ok 2026-12-05 (`make check`; both Stage 6 disk images, ten initramfs archives, every UBSan component binary and every test binary compared and reproduced; the journal fuzz corpus passes in three builds; three UBSan QEMU suites PASS; missing-tool paths exit 1); 2026-12-10: `slopinit-test-run` 162 checks, `slopgfx-test-run` 71 checks (normal and UBSan), `run-qemu-test` 29 cases, `console-image-test` 6 cases, `vga-login-initramfs-test` 57 checks, `run-test-vga` 11 checks, `run-test-vga-shell` 8 checks and `run-test-gfx` 38 checks PASS; 2026-12-16: `run-qemu-test` 30 cases PASS (unexpected-pattern check), `slopinit-test-run` PASS; D-191 per-build limits verified on main
 - **Known problems:** none recorded
 
 ### Stage 6 root image
+
+- D-188 console tests use independent, unprivileged witnesses outside
+  `login`'s process tree with bounded readiness and report waits. KVM,
+  The launcher starts a witness only on request, leaving failed-login
+  prompts clear. 2026-12-30: 174 checks passed on both the pinned image
+  and its UBSan build. PID 1 confirmed
+  status 0 for normal logout and status 9 for shell and leader SIGKILL.
+  When the shell is a child of the login monitor, the shell SIGKILL
+  round requires the monitor to propagate exit code 137 instead.
 
 - **State:** SYSTEM-TESTED
 - **Implemented:** `scripts/stage10.py stage6` (D-247), `scripts/make-disk-image.sh --tree`, `config/slop/services-stage6`, `config/slop/stage6-overlay`, the test programs [test-journal-record](https://github.com/Slopinux/test-journal-record/blob/main/docs/test-journal-record/STATUS.md) and [test-crash-writer](https://github.com/Slopinux/test-crash-writer/blob/main/docs/test-crash-writer/STATUS.md); 256 MiB ext4 with the ext4 journal and `errors=remount-ro` (D-080) on virtio with slopinit, slopuser, getty/login, sloplogd, slopbox/slopsh, alice/root fixtures and a per-user service; `--installed` builds the same image from an installed SPAM profile, with `passwd` from `libexec/` (D-237, D-243, `stage6-packages-test`)
@@ -193,7 +202,7 @@ Shared build, test, CI and image issues. Component issues are in the component's
 10. Stage 10 media: [stage10](stage10/STATUS.md#next-tasks).
 11. A repository for every program and library (D-258): every component has moved and is released from its
     own repository. This one uses the released programs and the pinned sources (D-287). Next come
-    `slopcc`'s package without the library ([#523](https://github.com/Slopinux/slopinux/issues/523)) and the
-    first images from locks ([steps](DECENTRALIZATION.md#the-first-released-images)).
+    `slopcc`'s package without the library ([#523](https://github.com/Slopinux/slopinux/issues/523)) and
+    publishing the first images, whose locks are in `packages/` ([steps](DECENTRALIZATION.md#the-first-released-images)).
 
 Separate track, owner request 2026-12-14: [Rust host](rust-port/STATUS.md#next-tasks).
