@@ -180,12 +180,31 @@ def shell_command(console, command, marker, seconds=15):
     return done, console.output[start:console.seen]
 
 
-def shell_background(console, command, marker, seconds=15):
-    """Start an asynchronous shell job and wait for the marker after it."""
-    start = len(console.output)
-    console.type(command + b" & printf '%s-%s\\n' " + marker + b" end\n")
-    done = console.wait_for(marker + b"-end\r\n", seconds)
-    return done, console.output[start:console.seen]
+def wait_for_witnesses(console, command, suffix):
+    """Wait for both files, published by rename, within the host deadline."""
+    done, output = shell_command(
+        console, command + b"; tries=0; until [ -f /tmp/tty-det." + suffix +
+        b" ] && [ -f /tmp/tty-same." + suffix + b" ]; "
+        b"do tries=$((tries+1)); [ $tries -lt 10 ] || break; sleep 1; done; "
+        b"[ $tries -lt 10 ] && printf '%s-%s\\n' witnesses ok", b"tty" + suffix)
+    complete = done and b"witnesses-ok\r\n" in output
+    check(f"both tty witnesses published .{suffix.decode()} files", complete)
+    if not complete:
+        raise RuntimeError(f"missing tty witness files: {suffix.decode()}")
+
+
+def arm_witness(console):
+    """Only the witness of this getty may answer after the next hangup."""
+    shell_command(console, b"rm -f /tmp/tty-*.trigger /tmp/tty-*.result /tmp/tty-*.ready",
+                  b"ttyclean")
+    shell_command(console, b"/bin/slopinit-test-service tty-current /tmp/unused "
+                  b"/tmp/tty-before.result", b"ttybefore")
+    ok, data = read_probe_result(console, "/tmp/tty-before.result", b"ttyread")
+    session = data.get("session", "")
+    if not ok or not session.isdigit() or int(session) <= 1:
+        raise RuntimeError("no controlling session for the terminal probes")
+    wait_for_witnesses(console, b"touch /tmp/arm-" + session.encode(), b"ready")
+    return session
 
 
 def parse_probe_output(output):
@@ -252,6 +271,46 @@ def check_current_session_result(label, data, ok, uid):
           pgrp.isdigit() and int(pgrp) > 0 and fg == pgrp and
           data.get("open_dev_tty", "-1") != "-1" and
           data.get("open_dev_tty_isatty") == "1")
+
+
+def request_witness(console):
+    """Request a witness for just the next getty invocation."""
+    done, out = shell_command(console, b"touch /tmp/tty-next && printf '%s-%s\\n' next ready",
+                              b"ttynext")
+    if not done or b"next-ready\r\n" not in out:
+        raise RuntimeError("could not request the next tty witness")
+
+
+def end_session(console, command, reason, status):
+    """Only the wait status between this command and the next prompt counts."""
+    mark = len(console.output)
+    console.type(command + b"\n")
+    prompted = console.wait_for(PROMPT, 20)
+    check(f"{reason} returns to the login prompt", prompted)
+    exits = re.findall(rb"slopinit: getty exited \(status ([0-9]+)\)",
+                       console.output[mark:console.seen])
+    check(f"PID 1 reports status {status} after {reason}",
+          prompted and exits == [str(status).encode()])
+
+
+def check_hangup(console, old_session, reason, uid):
+    """Trigger the old descriptors only after the next login succeeds."""
+    mark = len(console.output)
+    wait_for_witnesses(console, b"touch /tmp/tty-det.trigger /tmp/tty-same.trigger", b"result")
+    det_ok, det = read_probe_result(console, "/tmp/tty-det.result", b"ttydetread")
+    same_ok, same = read_probe_result(console, "/tmp/tty-same.result", b"ttysameread")
+    check(f"distinct probes report the original session after {reason}",
+          same.get("session") == old_session and same.get("pid") != det.get("pid"))
+    check_old_descriptor_result(f"detached witness after {reason}", det, True, det_ok)
+    check_old_descriptor_result(f"background witness after {reason}", same, False, same_ok)
+    cur_ok, _ = shell_command(console, b"/bin/slopinit-test-service tty-current /tmp/unused "
+                              b"/tmp/tty-current.result", b"ttycur")
+    read_ok, cur = read_probe_result(console, "/tmp/tty-current.result", b"ttycurread")
+    check_current_session_result(f"new session after {reason}", cur, cur_ok and read_ok, uid)
+    check(f"session changed after {reason}", cur.get("session") not in (None, "-1", old_session))
+    console.read(0.1)
+    check(f"PID 1 logs orphan reaping after {reason}",
+          b"slopinit: reaped orphan" in console.output[mark:])
 
 
 def run_marked(console, command, marker, timeout=120):
@@ -425,6 +484,7 @@ def run(make):
         check("new password unlocks shell", failed is None)
         if failed is not None:
             return 1
+        request_witness(console)
         console.type(b"exit\n")
         check("renew logs out", console.wait_for(PROMPT, 15))
 
@@ -472,14 +532,7 @@ def run(make):
         console.type(b"stat /bin/login-verify\n")
         check("login-verify is not setuid", console.wait_for(b"Mode: (0755)"))
 
-        # D-188: start a detached setsid descendant and a same-session background
-        # job that ignore SIGHUP and keep their inherited console descriptors.
-        shell_command(console, b"rm -f /tmp/tty-*.trigger /tmp/tty-*.result "
-                     b"/tmp/tty-current-*.result", b"ttyrm1")
-        shell_command(console, b"/bin/slopinit-test-service tty-detach "
-                     b"/tmp/tty-det.trigger /tmp/tty-det.result", b"ttydetstart")
-        shell_background(console, b"/bin/slopinit-test-service tty-same "
-                         b"/tmp/tty-same.trigger /tmp/tty-same.result", b"ttysamestart")
+        first_session = arm_witness(console)
 
         # passwd is setuid root but only changes the caller's own password.
         console.type(b"passwd root\n")
@@ -528,79 +581,46 @@ def run(make):
         check("the shell survives passwd", console.wait_for(SHELL_PROMPT))
 
         # logout ends the shell; getty restarts and the login prompt returns.
-        console.type(b"logout\n")
-        check("logout returns to the login prompt", console.wait_for(PROMPT, 15))
+        request_witness(console)
+        end_session(console, b"logout", "logout", 0)
 
-        # The old password no longer works; the new one does.
-        failed, _ = login(console, b"alice", b"secret")
-        check("the old password is rejected after the change", failed is True)
         failed, _ = login(console, b"alice", b"newsecret")
         check("the new password is accepted", failed is None)
-        if failed is None:
-            # D-188: the descendants from the first alice session are triggered in
-            # this new login session; their old descriptors and opens must be dead.
-            normal_mark = len(console.output)
-            shell_command(console, b"touch /tmp/tty-det.trigger /tmp/tty-same.trigger",
-                          b"ttytrig1")
-            shell_command(console, b"/bin/slopbox sleep 1", b"ttywait1")
-            det_ok, det = read_probe_result(console, "/tmp/tty-det.result", b"ttydetread1")
-            same_ok, same = read_probe_result(console, "/tmp/tty-same.result",
-                                              b"ttysameread1")
-            check_old_descriptor_result("detached descendant after logout", det, True,
-                                        det_ok)
-            check_old_descriptor_result("background descendant after logout", same,
-                                        False, same_ok)
-            cur_ok, cur_out = shell_command(
-                console, b"/bin/slopinit-test-service tty-current /tmp/unused "
-                b"/tmp/tty-current-normal.result", b"ttycur1")
-            _, cur = read_probe_result(console, "/tmp/tty-current-normal.result",
-                                       b"ttycurread1")
-            check_current_session_result("new session after logout", cur, cur_ok, "1000")
-            console.read(0.1)
-            check("PID 1 logs orphan reaping after the new session starts",
-                  b"slopinit: reaped orphan" in console.output[normal_mark:])
-
-            # D-188 abnormal termination: the next alice session is killed with
-            # SIGKILL while its descendants survive into the getty restart.
-            shell_command(console, b"rm -f /tmp/tty-kill-*.trigger "
-                         b"/tmp/tty-kill-*.result", b"ttyrm2")
-            shell_command(console, b"/bin/slopinit-test-service tty-detach "
-                         b"/tmp/tty-kill-det.trigger /tmp/tty-kill-det.result",
-                         b"ttydetstart2")
-            shell_background(console, b"/bin/slopinit-test-service tty-same "
-                             b"/tmp/tty-kill-same.trigger /tmp/tty-kill-same.result",
-                             b"ttysamestart2")
-            console.type(b"/bin/kill -9 $$\n")
-            check("an abnormally terminated session leader returns to the login prompt",
-                  console.wait_for(PROMPT, 20))
+        if failed is not None:
+            return 1
+        check_hangup(console, first_session, "logout", "1000")
+        second_session = arm_witness(console)
+        done, output = shell_command(console, b"printf 'shell-pid=%s\\n' $$", b"shellpid")
+        match = re.search(rb"shell-pid=([0-9]+)\r\n", output)
+        if not done or not match or int(match.group(1)) <= 1:
+            raise RuntimeError("could not identify the shell before SIGKILL")
+        # A shell that is itself the leader dies by signal 9. A supervising
+        # login exits with code 137, encoded in the high byte by waitpid.
+        status = 9 if match.group(1).decode() == second_session else (128 + 9) << 8
+        request_witness(console)
+        end_session(console, b"/bin/kill -9 $$", "shell SIGKILL", status)
 
         # Root can log in and read the failure journal through the root-only socket.
         failed, _ = login(console, b"root", b"rootpw")
         check("root can log in", failed is None)
         if failed is not None:
             return 1
-        # D-188: trigger the descendants left by the SIGKILLed alice session.
-        kill_mark = len(console.output)
-        shell_command(console, b"touch /tmp/tty-kill-det.trigger "
-                     b"/tmp/tty-kill-same.trigger", b"ttytrig2")
-        shell_command(console, b"/bin/slopbox sleep 1", b"ttywait2")
-        det_ok, det = read_probe_result(console, "/tmp/tty-kill-det.result",
-                                        b"ttydetread2")
-        same_ok, same = read_probe_result(console, "/tmp/tty-kill-same.result",
-                                          b"ttysameread2")
-        check_old_descriptor_result("detached descendant after SIGKILL", det, True,
-                                    det_ok)
-        check_old_descriptor_result("background descendant after SIGKILL", same, False,
-                                    same_ok)
-        cur_ok, _ = shell_command(
-            console, b"/bin/slopinit-test-service tty-current /tmp/unused "
-            b"/tmp/tty-current-root.result", b"ttycur2")
-        _, cur = read_probe_result(console, "/tmp/tty-current-root.result",
-                                   b"ttycurread2")
-        check_current_session_result("new session after SIGKILL", cur, cur_ok, "0")
-        console.read(0.1)
-        check("PID 1 logs orphan reaping after the restarted session starts",
-              b"slopinit: reaped orphan" in console.output[kill_mark:])
+        check_hangup(console, second_session, "shell SIGKILL", "0")
+
+        # With a supervising login, only root can signal the session leader.
+        # The witnesses still run as uid 1000 in this guest.
+        leader = arm_witness(console)
+        end_session(console, b"/bin/kill -9 " + leader.encode(), "session leader SIGKILL", 9)
+        # Refuse the old password on a getty without a pending witness.
+        failed, _ = login(console, b"alice", b"secret")
+        check("the old password is rejected after the change", failed is True)
+        failed, _ = login(console, b"root", b"rootpw")
+        check("root can log in after session leader SIGKILL", failed is None)
+        if failed is not None:
+            return 1
+        check_hangup(console, leader, "session leader SIGKILL", "0")
+        check("getty prompts are not overwritten by unarmed witness exits",
+              PROMPT + b"slopinit: reaped orphan" not in console.output)
 
         # The shipped iteration count: the fixtures and the hash passwd just wrote.
         hashes = shadow_hashes(console) or {}
@@ -796,8 +816,8 @@ def run(make):
             status = None
         check("QEMU exits cleanly", status == 0)
         check("no kernel panic", b"Kernel panic" not in console.output)
-    except OSError as error:
-        check(f"serial console I/O failed: {error}", False)
+    except (OSError, RuntimeError) as error:
+        check(f"console test failed: {error}", False)
     finally:
         if process.returncode is None:
             try:
@@ -851,8 +871,8 @@ def main():
         "home writable by its owner and private from another account, "
         "terminal, setuid passwd and cross-user refusal, two-second wrong-old-password "
         "delay, no password echo, password change, root:root 0600 single-link "
-        "shadow after passwd, surviving background and setsid descendants after "
-        "logout and SIGKILL (revoked descriptors, refused console reopens, new "
+        "shadow after passwd, independent background and setsid witnesses after "
+        "logout, shell SIGKILL and leader SIGKILL (revoked descriptors, refused console reopens, new "
         "controlling terminal, PID 1 console logs, D-188), old/new password, root "
         "login, 600,000-iteration hashes in /etc/shadow, failure journal, root:root 0600 "
         "/etc/.slopuser.attempts, login-verify answers, refusals, malformed requests and "

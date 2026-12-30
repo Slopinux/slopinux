@@ -202,6 +202,8 @@ int main(int argc, char **argv)
 {
     const char *mode = argc > 1 ? argv[1] : "";
 
+    if (strcmp(mode, "tty-getty") == 0)
+        return console_getty();
     if (strcmp(mode, "tty-detach") == 0 || strcmp(mode, "tty-same") == 0 ||
         strcmp(mode, "tty-current") == 0) {
         if (argc != 4) {

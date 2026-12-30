@@ -74,6 +74,15 @@ Edit a row only when a component's state changes.
 
 ### Stage 6 root image
 
+- D-188 console tests use independent, unprivileged witnesses outside
+  `login`'s process tree with bounded readiness and report waits. KVM,
+  The launcher starts a witness only on request, leaving failed-login
+  prompts clear. 2026-12-30: 174 checks passed on both the pinned image
+  and its UBSan build. PID 1 confirmed
+  status 0 for normal logout and status 9 for shell and leader SIGKILL.
+  When the shell is a child of the login monitor, the shell SIGKILL
+  round requires the monitor to propagate exit code 137 instead.
+
 - **State:** SYSTEM-TESTED
 - **Implemented:** `scripts/stage10.py stage6` (D-247), `scripts/make-disk-image.sh --tree`, `config/slop/services-stage6`, `config/slop/stage6-overlay`, the test programs [test-journal-record](https://github.com/Slopinux/test-journal-record/blob/main/docs/test-journal-record/STATUS.md) and [test-crash-writer](https://github.com/Slopinux/test-crash-writer/blob/main/docs/test-crash-writer/STATUS.md); 256 MiB ext4 with the ext4 journal and `errors=remount-ro` (D-080) on virtio with slopinit, slopuser, getty/login, sloplogd, slopbox/slopsh, alice/root fixtures and a per-user service; `--installed` builds the same image from an installed SPAM profile, with `passwd` from `libexec/` (D-237, D-243, `stage6-packages-test`)
 - **Missing:** larger root, independent review, a Slopinux `fsck` (none: the kernel's journal replay is the only repair, D-080)
