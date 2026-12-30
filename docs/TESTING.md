@@ -16,8 +16,9 @@ the witness by session ID. It and its detached `setsid` child ignore SIGHUP
 and keep the same inherited descriptors plus an extra `/dev/tty` descriptor.
 They remain outside login's process tree so slopuser#5 can reap all actual
 login descendants. The guest bounds the waits for both readiness markers and
-both result files. Missing files abort the test. PID 1 must report status 9
-between the leader kill command and the next prompt. After logout, SIGKILL
+both result files. Missing files abort the test. PID 1 must report status 0
+after normal logout and status 9 after killing the leader, each between
+the command and the following login prompt. After logout, SIGKILL
 of Alice's shell and a separate SIGKILL of the root session leader (identified
 by the session ID, since the monitor can be distinct from the shell), it checks from the
 new session that the old descriptors are revoked (EOF/EIO), unprivileged console

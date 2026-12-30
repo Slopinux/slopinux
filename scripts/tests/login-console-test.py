@@ -560,8 +560,11 @@ def run(make):
         check("the shell survives passwd", console.wait_for(SHELL_PROMPT))
 
         # logout ends the shell; getty restarts and the login prompt returns.
+        logout_mark = len(console.output)
         console.type(b"logout\n")
         check("logout returns to the login prompt", console.wait_for(PROMPT, 15))
+        check("PID 1 confirms normal session leader exit on logout",
+              b"slopinit: getty exited (status 0)" in console.output[logout_mark:console.seen])
 
         # The old password no longer works; the new one does.
         failed, _ = login(console, b"alice", b"secret")
