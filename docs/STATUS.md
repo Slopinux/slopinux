@@ -75,8 +75,9 @@ Edit a row only when a component's state changes.
 ### Stage 6 root image
 
 - D-188 console tests use independent, unprivileged witnesses outside
-  `login`'s process tree. KVM, 2026-12-30: the console suite passed with
-  the pinned login and the candidate from Slopinux/slopuser#8 (138 checks).
+  `login`'s process tree with a bounded readiness wait. KVM, 2026-12-30:
+  logout, shell SIGKILL and a separate session leader SIGKILL returned to
+  getty with the pinned login and the candidate from Slopinux/slopuser#8.
 
 - **State:** SYSTEM-TESTED
 - **Implemented:** `scripts/stage10.py stage6` (D-247), `scripts/make-disk-image.sh --tree`, `config/slop/services-stage6`, `config/slop/stage6-overlay`, the test programs [test-journal-record](https://github.com/Slopinux/test-journal-record/blob/main/docs/test-journal-record/STATUS.md) and [test-crash-writer](https://github.com/Slopinux/test-crash-writer/blob/main/docs/test-crash-writer/STATUS.md); 256 MiB ext4 with the ext4 journal and `errors=remount-ro` (D-080) on virtio with slopinit, slopuser, getty/login, sloplogd, slopbox/slopsh, alice/root fixtures and a per-user service; `--installed` builds the same image from an installed SPAM profile, with `passwd` from `libexec/` (D-237, D-243, `stage6-packages-test`)

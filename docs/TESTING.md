@@ -11,11 +11,14 @@ literal backslashes, UTF-8 bytes and embedded newlines remain intact in the stor
 record but are escaped/indented in the client output. Its two rendering assertions
 fail against the original client. D-188 adds the permanent console-session
 compatibility test to `login-console-test.py`: the test-only getty launcher leaves
-an unprivileged witness with PID 1 before executing the real getty. Alice arms
+an unprivileged witness with PID 1 before executing the real getty. Each test session arms
 the witness by session ID. It and its detached `setsid` child ignore SIGHUP
 and keep the same inherited descriptors plus an extra `/dev/tty` descriptor.
 They remain outside login's process tree so slopuser#5 can reap all actual
-login descendants. After logout and after SIGKILL of the shell the test checks from the
+login descendants. The guest bounds the wait for readiness; the host aborts
+the suite if the witnesses do not confirm readiness. After logout, SIGKILL
+of Alice's shell and a separate SIGKILL of the root session leader (identified
+by the session ID, since the monitor can be distinct from the shell), it checks from the
 new session that the old descriptors are revoked (EOF/EIO), unprivileged console
 reopens are refused, the new session has a working controlling terminal and PID 1
 still logs on the console after the new getty's `vhangup`. The test passes with
