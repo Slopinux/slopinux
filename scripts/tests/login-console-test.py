@@ -180,12 +180,20 @@ def shell_command(console, command, marker, seconds=15):
     return done, console.output[start:console.seen]
 
 
-def shell_background(console, command, marker, seconds=15):
-    """Start an asynchronous shell job and wait for the marker after it."""
-    start = len(console.output)
-    console.type(command + b" & printf '%s-%s\\n' " + marker + b" end\n")
-    done = console.wait_for(marker + b"-end\r\n", seconds)
-    return done, console.output[start:console.seen]
+def arm_witness(console):
+    """Only the witness of this getty may answer after the next hangup."""
+    shell_command(console, b"rm -f /tmp/tty-*.trigger /tmp/tty-*.result /tmp/tty-*.ready",
+                  b"ttyclean")
+    shell_command(console, b"/bin/slopinit-test-service tty-current /tmp/unused "
+                  b"/tmp/tty-before.result", b"ttybefore")
+    ok, data = read_probe_result(console, "/tmp/tty-before.result", b"ttyread")
+    session = data.get("session", "")
+    if not ok or not session.isdigit() or int(session) <= 1:
+        raise RuntimeError("no controlling session for the terminal probes")
+    done, _ = shell_command(console, b"touch /tmp/arm-" + session.encode() +
+                            b"; until [ -f /tmp/tty-det.ready ] && [ -f /tmp/tty-same.ready ]; "
+                            b"do sleep 1; done", b"ttyarmed")
+    check("both independent tty witnesses are ready before logout", done)
 
 
 def parse_probe_output(output):
@@ -472,14 +480,7 @@ def run(make):
         console.type(b"stat /bin/login-verify\n")
         check("login-verify is not setuid", console.wait_for(b"Mode: (0755)"))
 
-        # D-188: start a detached setsid descendant and a same-session background
-        # job that ignore SIGHUP and keep their inherited console descriptors.
-        shell_command(console, b"rm -f /tmp/tty-*.trigger /tmp/tty-*.result "
-                     b"/tmp/tty-current-*.result", b"ttyrm1")
-        shell_command(console, b"/bin/slopinit-test-service tty-detach "
-                     b"/tmp/tty-det.trigger /tmp/tty-det.result", b"ttydetstart")
-        shell_background(console, b"/bin/slopinit-test-service tty-same "
-                         b"/tmp/tty-same.trigger /tmp/tty-same.result", b"ttysamestart")
+        arm_witness(console)
 
         # passwd is setuid root but only changes the caller's own password.
         console.type(b"passwd root\n")
@@ -537,8 +538,7 @@ def run(make):
         failed, _ = login(console, b"alice", b"newsecret")
         check("the new password is accepted", failed is None)
         if failed is None:
-            # D-188: the descendants from the first alice session are triggered in
-            # this new login session; their old descriptors and opens must be dead.
+            # D-188: the witnesses hold the old tty outside login's process tree.
             normal_mark = len(console.output)
             shell_command(console, b"touch /tmp/tty-det.trigger /tmp/tty-same.trigger",
                           b"ttytrig1")
@@ -560,18 +560,9 @@ def run(make):
             check("PID 1 logs orphan reaping after the new session starts",
                   b"slopinit: reaped orphan" in console.output[normal_mark:])
 
-            # D-188 abnormal termination: the next alice session is killed with
-            # SIGKILL while its descendants survive into the getty restart.
-            shell_command(console, b"rm -f /tmp/tty-kill-*.trigger "
-                         b"/tmp/tty-kill-*.result", b"ttyrm2")
-            shell_command(console, b"/bin/slopinit-test-service tty-detach "
-                         b"/tmp/tty-kill-det.trigger /tmp/tty-kill-det.result",
-                         b"ttydetstart2")
-            shell_background(console, b"/bin/slopinit-test-service tty-same "
-                             b"/tmp/tty-kill-same.trigger /tmp/tty-kill-same.result",
-                             b"ttysamestart2")
+            arm_witness(console)
             console.type(b"/bin/kill -9 $$\n")
-            check("an abnormally terminated session leader returns to the login prompt",
+            check("an abnormally terminated shell returns to the login prompt",
                   console.wait_for(PROMPT, 20))
 
         # Root can log in and read the failure journal through the root-only socket.
@@ -579,14 +570,14 @@ def run(make):
         check("root can log in", failed is None)
         if failed is not None:
             return 1
-        # D-188: trigger the descendants left by the SIGKILLed alice session.
+        # D-188: trigger the witnesses after SIGKILL of Alice's shell.
         kill_mark = len(console.output)
-        shell_command(console, b"touch /tmp/tty-kill-det.trigger "
-                     b"/tmp/tty-kill-same.trigger", b"ttytrig2")
+        shell_command(console, b"touch /tmp/tty-det.trigger "
+                     b"/tmp/tty-same.trigger", b"ttytrig2")
         shell_command(console, b"/bin/slopbox sleep 1", b"ttywait2")
-        det_ok, det = read_probe_result(console, "/tmp/tty-kill-det.result",
+        det_ok, det = read_probe_result(console, "/tmp/tty-det.result",
                                         b"ttydetread2")
-        same_ok, same = read_probe_result(console, "/tmp/tty-kill-same.result",
+        same_ok, same = read_probe_result(console, "/tmp/tty-same.result",
                                           b"ttysameread2")
         check_old_descriptor_result("detached descendant after SIGKILL", det, True,
                                     det_ok)
