@@ -4429,6 +4429,8 @@ one and mark the old one `Superseded by D-NNN`.
   6. `BASE_COMMANDS` in `release.py` has `clear` and `sync` of `slopbox` and `slopui` of `slopgfx`, which come with this
      round. The list is in the SDK, so one that has them later would need another number. Until the images here
      have them, `COMING_COMMANDS` in `stage10.py` names them.
+  7. The kernel is 7.4-2, with drivers for the disks and network cards of VMware, Hyper-V and older virtual
+     machines. `kernel.lock` is in the SDK, so a later pin would need another number too.
 - **Choice, the round.** Nothing of it is merged, tagged or published before the first real images exist,
   because `released_inputs.py` compares their packages with the newest SDK and `sloplibc`:
   1. `sloplibc` 0.1.1. It is published in `dev` before the rest, because a lock here may only name a published

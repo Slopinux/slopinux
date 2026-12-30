@@ -99,7 +99,7 @@ the one place where the source is changed, also if there is already a copy elsew
 | `slopdisk` | program: prepares an empty disk for `slopinstall` (D-284) | its own repository | its own repository | nothing | installer | made there; 0.1.0 is published in `dev` and `core` |
 | `test-journal-record` | test program; never published in an official channel; until 2026-12-28 `stage6-journal-record` (D-279) | its own repository | its own repository | `sloplogd`: `sloplogd.h`, which its repository pins (D-272) | Stage 6 image, its tests | moved (D-265) on 2026-12-28: 0.1.0 is [released](https://github.com/Slopinux/test-journal-record/releases/tag/v0.1.0) |
 | `test-crash-writer` | test program; never published in an official channel; until 2026-12-28 `stage6-crash-writer` (D-279) | its own repository | its own repository | nothing | Stage 6 image, its tests | moved (D-265) on 2026-12-28: 0.1.0 is [released](https://github.com/Slopinux/test-crash-writer/releases/tag/v0.1.0) |
-| `kernel` | configuration and build scripts; no SPAM package | own repository | its own repository | nothing | images | exists (D-257); its release v7.4-1 of 2026-12-28 is the kernel of the images and of the QEMU suites here (D-283) |
+| `kernel` | configuration and build scripts; no SPAM package | own repository | its own repository | nothing | images | exists (D-257); its release v7.4-2 is the kernel of the images and of the QEMU suites here (D-283) |
 | `slopboot` | the boot loader; no SPAM package | own repository | its own repository | nothing | images | exists |
 
 The two test programs of Stage 6 get a repository each too. `test-only` stays in their entries in
@@ -221,7 +221,7 @@ still make development images from the released programs in `build/bin/`. Only a
 
 1. **Owner:** publish a release of [Slopinux/kernel](https://github.com/Slopinux/kernel) (D-257).
    **Agent:** then a pull request here that writes its SHA-256 and address into `scripts/kernel.lock`
-   (D-283). **Owner:** merge it. Done for v7.4-1.
+   (D-283). **Owner:** merge it. Done for v7.4-1 and v7.4-2.
 2. **Owner:** publish the packages of the images in `core`, each from its own release ([step
    4](#moving-a-component)), because all must be in the one repository that the images use (D-256). For a new
    version of `slopbase`, the only package made here, [set its tag](#the-tag-of-a-package-made-here) and check
