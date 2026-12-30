@@ -118,7 +118,7 @@ class Hang(unittest.TestCase):
         def boot(names, work):
             scope = names["boot"].__globals__
             scope.update(vga=runpy.run_path(str(TESTS / "vga-console-test.py")), accel="tcg",
-                         logs=work / "logs", iso=work / "live.iso", timeout=4)
+                         logs=work / "logs", iso=work / "live.iso", timeout=4, desktop=lambda *_: None)
             # No pause after each key.
             scope["vga"]["QMP"].press.__globals__["time"] = SimpleNamespace(
                 sleep=lambda seconds: None, monotonic=time.monotonic)
@@ -127,7 +127,7 @@ class Hang(unittest.TestCase):
         self.run_boot(
             "live-iso-test.py",
             ["SlopBoot  /  Slopinux Live", "Starting automatically", "Loading Linux...",
-             "Slopinux Live", "console=tty0 quiet panic=1 slop.live=text", "livebegin",
+             "Slopinux Live", "65534", "1", "console=tty0 quiet panic=1 slop.live=text", "livebegin",
              "none / rootfs rw 0 0", "liveend"], '"data": "w"',  # only in slopctl poweroff
             subprocess.TimeoutExpired, boot)
 

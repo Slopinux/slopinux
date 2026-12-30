@@ -49,7 +49,7 @@ initial process state the kernel sets up (stack with argc, argv, envp, auxv).
   The tty1 session reads `/proc/cmdline` and starts the desktop once if
   requested, then hands the console to slopsh (D-231).
   The installer ISO boots a purpose-built initramfs. The disk boots directly
-  into `/dev/vda2` (ext4); one-time account setup hands PID 1 to slopinit.
+  into its second partition (ext4), found by `PARTUUID` (D-292); one-time account setup hands PID 1 to slopinit.
 
 Sequence: firmware → bootloader or QEMU `-kernel` → kernel → `/init` (PID 1, slopinit) →
 mount `/proc` `/sys` `/dev` `/run` `/tmp` → open `/dev/console` and set the environment →

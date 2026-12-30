@@ -33,7 +33,10 @@ the medium are the packages of the lock too.
 
 The medium's repository is not on the installed system. Its trusted state is, so the online `core` must be at least as new
 as on the medium. The system gets its address with DHCP at boot, and at the first connection it adds `core` (D-291). Then
-`spam upgrade` brings the updates, and `spam rollback` goes back to the packages before it.
+`spam update` asks for new versions, `spam upgrade` installs them, and `spam rollback` goes back to the packages before it.
+
+The boot entry finds the disk by the identifier in its partition table, so the disk may have any name. It also sets what
+the kernel leaves to a distribution (D-292).
 
 | File in `/etc/slop` | What for |
 |---|---|

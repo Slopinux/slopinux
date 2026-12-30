@@ -4,6 +4,8 @@
 while read -r module; do
     slopbox insmod "/lib/modules/$module" || exit 1
 done < /lib/modules/load-order
-# Only the graphical image offers interactive terminal windows.
-slopbox mkdir -p /dev/pts || exit 1
-slopbox mount -t devpts -o nosuid,noexec,mode=0600,ptmxmode=0666 devpts /dev/pts || exit 1
+# Live has it already, from the service terminals. The images for tests of the desktop do not.
+if ! [ -e /dev/pts/ptmx ]; then
+    slopbox mkdir -p /dev/pts || exit 1
+    slopbox mount -t devpts -o nosuid,noexec,mode=0600,ptmxmode=0666 devpts /dev/pts || exit 1
+fi

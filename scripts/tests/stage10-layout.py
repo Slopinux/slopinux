@@ -40,7 +40,9 @@ class Layout(unittest.TestCase):
             units.mkdir(parents=True)
             (conf / "live").mkdir()
             (conf / "gfx/bin").mkdir(parents=True)
-            for name in ("sloplog.conf", "services-vga/available/logger.conf",
+            (conf / "installed").mkdir()
+            for name in ("sloplog.conf", "services-vga/available/logger.conf", "installed/terminals.conf",
+                         "installed/terminals", "installed/hosts",
                          "live/live-session", "gfx/bin/load-gpu-modules",
                          "services-vga/available/shell.conf", "live/welcome.conf", "live/motd"):
                 path = conf / name
@@ -51,7 +53,7 @@ class Layout(unittest.TestCase):
             self.assertEqual((tree / "init").read_text(), "slopinit")
             enabled = tree / "etc/slop/services/enabled"
             self.assertEqual({p.name for p in enabled.iterdir()},
-                             {"logger.conf", "shell.conf", "welcome.conf"})
+                             {"logger.conf", "shell.conf", "terminals.conf", "welcome.conf"})
             self.assertIn("tty = tty1", (enabled / "shell.conf").read_text())
             self.assertIn("arg = /bin/live-session", (enabled / "shell.conf").read_text())
             session = (tree / "bin/live-session").read_text()

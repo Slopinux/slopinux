@@ -139,6 +139,16 @@ def boot(work, mode):
                 qmp.send_key("cat /tmp/desktop-uid > /dev/ttyS0\n")
                 if not console.wait_for(b"65534", 5):
                     raise RuntimeError("no command output from graphical terminal")
+            if mode == "cd":  # the desktop later, by hand (D-292). This computer has a mouse.
+                qmp.send_key("slopgfx desktop --live terminal\n")
+                desktop(qmp, min(deadline, time.monotonic()+30), mode)
+                time.sleep(0.5)
+                qmp.send_key("cat /tmp/desktop-uid > /dev/ttyS0\n")
+                if not console.wait_for(b"65534", 5):
+                    raise RuntimeError("the desktop has no terminal when it is started from text mode")
+            qmp.send_key("cat /proc/sys/fs/protected_hardlinks > /dev/ttyS0\n")
+            if not console.wait_for(b"\n1", 5):
+                raise RuntimeError("the kernel's protection of links is off")
             qmp.send_key("cat /proc/cmdline > /dev/ttyS0\n")
             selected = b"graphical" if graphical else b"text"
             if not console.wait_for(b"console=tty0 quiet panic=1 slop.live=" + selected, 10):

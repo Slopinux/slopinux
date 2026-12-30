@@ -7,6 +7,11 @@ added=/var/lib/slop/core-added
 # SPAM still trusts the repository that the system was installed from. If that was another one, as with an
 # installer for development, its packages are not those of core.
 grep -q -F "\"$4\"" /var/lib/spam/repositories/list.json || exit 0
+# After a power cut near the end of the installation, core can still be the repository on the medium. That one is
+# never there again, so it goes. Any other core is the choice of a person.
+if spam repo list --json | grep -q -F '"url":"/media/core"'; then
+    spam repo remove "$1" || exit 1
+fi
 pause=2  # /run/add-core has the last error
 until spam repo list --json | grep -q -F "\"name\":\"$1\"" || spam repo add "$@" >/run/add-core 2>&1; do
     sleep "$pause"

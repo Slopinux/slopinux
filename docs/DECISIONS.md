@@ -308,6 +308,7 @@ one and mark the old one `Superseded by D-NNN`.
 | D-289 | The ISOs are on the website, and the kernel's licence goes with them (completes D-250, D-284) | project (this file) |
 | D-290 | The installer and the installed system use the screen and the serial console (changes D-228, D-284) | project (this file) |
 | D-291 | An installed system connects at boot and adds the repository `core` (completes D-284) | project (this file) |
+| D-292 | What the images set for the kernel, and a disk that may have any name | project (this file) |
 
 ---
 
@@ -4482,3 +4483,28 @@ one and mark the old one `Superseded by D-NNN`.
   generated input, but no independent review. Every new system contacts `spam.piwo.ovh` once by itself. If that server gets
   a certificate from another authority, new systems need a new installer, and existing ones `spam repo set-ca`. Only one
   network card, `eth0`, and no Wi-Fi.
+
+## D-292 — What the images set for the kernel, and a disk that may have any name
+
+- **Date:** 2026-12-30 · **Status:** ZBager asked for all fixes from the first test of the ISOs. How is proposed for review.
+- **Problem:** the kernel leaves some settings to the distribution, and our images set none: links to files of other
+  people were possible, `slopnet ping` worked only for root, there were no pseudo terminals and no `localhost`. And
+  `root=/dev/vda2` meant that a disk started only under that name: at another controller, or after a second disk, the
+  computer showed a black screen or restarted for ever.
+- **Choice:**
+  1. The boot entry sets `fs.protected_hardlinks`, `fs.protected_symlinks`, `kernel.kptr_restrict` and
+     `net.ipv4.ping_group_range`, as `sysctl.…` parameters. The kernel applies them before it starts `/init`, so there
+     is no moment without them and no service that can fail. They are the same in Live, in the installer and on the disk.
+  2. The partition table has a fixed identifier, and the boot entry says `root=PARTUUID=51090151-02`.
+  3. The service `terminals` mounts `/dev/pts`, on the disk and in Live, before the first shell or login. In Live only
+     the script for the graphics modules did that, so a desktop started from text mode had no terminal.
+  4. `/etc/hosts` has `localhost`, so that no name server decides what it is (RFC 6761).
+  5. `core-repository` takes away a `core` whose address is `/media/core`. After a power cut in the last moments of
+     the installation it could still be there, and then the official one was never added. This completes D-291.
+  6. The installer has the same partition table for USB as Live.
+- **Alternatives:** a service that writes to `/proc/sys`: later than the first service, and it can fail. These settings and
+  `/dev/pts` in slopinit: possible later, but a distribution decides them, and not every image needs them. An identifier
+  from the file system (`UUID=`): the kernel alone cannot use it.
+- **Limits:** two disks from these images in one computer have the same identifier, and the kernel takes the first. The
+  installer has to write a random one before it can offer other disks than `vda` (Slopinux/slopinstall). An existing
+  system keeps its boot entry, because no package owns that partition.

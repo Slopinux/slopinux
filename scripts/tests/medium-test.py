@@ -189,10 +189,10 @@ def contents(out):
 class Console:
     """A computer with this disk and maybe the medium."""
 
-    def __init__(self, label, disk, *more, iso=None, date=None, monitor=False, nic="none"):
+    def __init__(self, label, disk, *more, iso=None, date=None, monitor=False, nic="none", drive="if=virtio", first=()):
         self.args = ["qemu-system-x86_64", "-accel", ACCEL, "-m", "1024", "-bios", OVMF,
                      "-display", "none", "-serial", "stdio", "-monitor", "none", "-nic", nic,
-                     "-no-reboot", "-drive", f"file={disk},format=raw,if=virtio,id=target", *more]
+                     "-no-reboot", *first, "-drive", f"file={disk},format=raw,{drive},id=target", *more]
         if iso:
             self.args += ["-cdrom", iso, "-boot", "order=d,strict=on"]
         if date:  # with kvmclock the kernel would take the time of the host
@@ -442,6 +442,7 @@ def life(iso, disk, repository, packages):
                 console.until(question)
                 console.send(PASSWORD)
         console.login("root", PASSWORD)
+        settings(console)
         versions(console, "1.0.0")
         passwd(console, old)
         size = int(console.command("df /").splitlines()[-1].split()[1])
@@ -450,6 +451,9 @@ def life(iso, disk, repository, packages):
     with Console("second", disk, "-drive", f"file={repository},format=raw,if=virtio,readonly=on",
                  ) as console:
         console.login("tester", PASSWORD)
+        console.send("ln /etc/hosts hosts; echo end=$?")  # a link to a file of somebody else
+        check("Operation not permitted" in console.until("slopsh$ "), "an ordinary user made a link to a file of root")
+        console.command("slopnet ping -c 1 127.0.0.1")
         console.send("passwd")  # which needs the set-user-ID bit
         console.until("password: ")
         console.send(PASSWORD)
@@ -488,6 +492,10 @@ def life(iso, disk, repository, packages):
         console.command("spam repo remove core")
         console.command("mount -t ext4 -o ro /dev/vdb /mnt")
         console.command("cp /mnt/core-repository /etc/slop/core-repository")
+        # As after a power cut before the installer has removed the repository of the medium.
+        console.command("mkdir -p /media/core")
+        console.command("mount -o bind /mnt/core /media/core")
+        console.command(". /mnt/medium")
         console.switch_off()
     network = "user,model=virtio-net-pci"
     with Console("online", disk, nic=network) as console:
@@ -532,6 +540,27 @@ CONFIGURATIONS = (
     ("refused", "method = dhcp\\naddress = 10.0.2.19/24", [], "exited"),
     ("static", "method = dhcp\\nmethod = static\\naddress = 10.0.2.19/24", ["10.0.2.19/24"], "exited"),
     ("spaces", "method =    dhcp", ["10.0.2.15/24"], "running"))
+
+
+def settings(console):
+    """What the boot entry and the template give to every installed system (D-292)."""
+    for name, value in (("fs/protected_hardlinks", "1"), ("fs/protected_symlinks", "1"), ("kernel/kptr_restrict", "1"),
+                        ("net/ipv4/ping_group_range", "0\t2147483647")):
+        found = console.command(f"cat /proc/sys/{name}").strip()
+        check(found == value, f"{name} is {found}")
+    found = console.command("slopnet lookup localhost")
+    check(found.splitlines() == ["localhost inet 127.0.0.1", "localhost inet6 ::1"], f"localhost: {found}")
+    check("(0666)" in console.command("stat /dev/pts/ptmx"), "there are no pseudo terminals")
+
+
+def other_names(disk):
+    """The same disk at another controller, and after another disk: the kernel finds it (D-292)."""
+    for label, options in (("ide", {"drive": "if=ide"}),
+                           ("second", {"first": ("-drive", f"file={blank('first.img', 64)},format=raw,if=virtio")})):
+        with Console(f"disk-{label}", disk, **options) as console:
+            console.login("root", PASSWORD)
+            check("vda2" not in console.command("ls /sys/class/block").split(), f"{label}: the disk has its old name")
+            console.switch_off()
 
 
 def change(console, configuration):
@@ -594,12 +623,14 @@ def main():
     copy = scratch / "second"
     shutil.copytree(repository.path, copy / "core")
     (copy / "add").write_text(f"spam repo add core /mnt/core --root-sha256 {repository.fingerprint}\n")
+    (copy / "medium").write_text(f"spam repo add core /media/core --root-sha256 {repository.fingerprint}\n")
     second = scratch / "second.img"
     with web(repository.path) as port:
         (copy / "core-repository").write_text(
             f"set -- core http://10.0.2.2:{port} --root-sha256 {repository.fingerprint}\n")
         run(["mke2fs", "-q", "-t", "ext4", "-d", copy, second, "64M"], scratch)
         life(iso, blank("disk.img", 512), second, (old, archive_of(repository, "slopuser", "2.0.0")))
+    other_names(scratch / "disk.img")
     print(f"medium-test: PASS ({checks} checks); logs: {LOGS}/medium-*.log")
 
 

@@ -78,6 +78,8 @@ ROOT_ACCOUNT = {"etc/passwd": "root:x:0:0:root:/root:/bin/slopsh\n",
                 "etc/group": "root:x:0:\n",
                 "etc/shadow": "root:!:19000:0:99999:7:::\n"}
 
+COMMON = {"etc/hosts": "installed/hosts", "etc/slop/terminals": "installed/terminals"}  # of the disk and of Live (D-292)
+
 STAGE6 = Image(
     init="slopinit",
     programs=BASE_PROGRAMS + " test-journal-record test-crash-writer",  # two test programs
@@ -90,8 +92,8 @@ DISK = Image(
     init="slopsetup",  # it puts slopinit in the place of /init when the accounts are made
     programs="slopinit " + BASE_PROGRAMS + " slopnet spam",
     units=("services-stage6/available/logger.conf", "services-vga-login/available/getty-vga.conf",
-           "installed/getty-serial.conf"),
-    files={FIRST_BOOT: "installed/first-boot", "etc/slop/serial-login": "installed/serial-login"},
+           "installed/getty-serial.conf", "installed/terminals.conf"),
+    files={FIRST_BOOT: "installed/first-boot", "etc/slop/serial-login": "installed/serial-login"} | COMMON,
     text=ROOT_ACCOUNT,
     modes={"bin/passwd": 0o4755})
 LIVE = Image(
@@ -99,11 +101,11 @@ LIVE = Image(
     # `slopgfx login` starts login-verify (D-239).
     programs=BASE_PROGRAMS + " slopnet spam slopgfx login-verify",
     units=("services-vga/available/logger.conf", "services-vga/available/shell.conf",
-           "live/welcome.conf"),
+           "live/welcome.conf", "installed/terminals.conf"),
     files={"etc/motd": "live/motd", "bin/live-session": "live/live-session",
-           "bin/load-gpu-modules": "gfx/bin/load-gpu-modules"},
+           "bin/load-gpu-modules": "gfx/bin/load-gpu-modules"} | COMMON,
     text=ROOT_ACCOUNT | {
-        UNITS + "/available/shell.conf": "\nafter = welcome\narg = /bin/live-session\n"},
+        UNITS + "/available/shell.conf": "\nafter = welcome terminals\narg = /bin/live-session\n"},
     modes={"bin/live-session": 0o644},  # slopsh reads it
     kernel_modules=True)
 # What `spam bootstrap` does not install (D-284): the accounts, the services with their scripts, and links to
@@ -114,7 +116,7 @@ INSTALLED = DISK._replace(
     files=DISK.files | {"etc/slop/slopnet/eth0.conf": "installed/eth0.conf"} | {
         f"etc/slop/{name}": f"installed/{name}"
         for name in ("renew-passwd", "network", "add-core", "core-repository", "gts-root-r4.pem")},
-    text=ROOT_ACCOUNT | {f"{UNITS}/available/getty-{name}.conf": "\nafter = logger passwd\n"
+    text=ROOT_ACCOUNT | {f"{UNITS}/available/getty-{name}.conf": "\nafter = logger passwd terminals\n"
                          for name in ("vga", "serial")},
     modes={})
 INSTALLER = Image(
@@ -342,6 +344,15 @@ def notices(kernel):
             "SOURCE.txt": SOURCE.format(page=page, url=url, digest=digest).encode()}
 
 
+# What the kernel leaves to a distribution (D-292). As parameters they count before /init starts: nobody can make a
+# link to a file that is not theirs or be led through one in a shared directory, only root sees the kernel's
+# addresses, and everybody may ping.
+SETTINGS = ("sysctl.fs.protected_hardlinks=1 sysctl.fs.protected_symlinks=1 sysctl.kernel.kptr_restrict=1 "
+            'sysctl.net.ipv4.ping_group_range="0 2147483647"')
+# In the partition table, so that the kernel finds the disk under any name (D-292). It is the same on every disk.
+DISK_ID = 0x51090151
+
+
 def esp(work, kernel, loader, report, initrd=None, *, live=False):
     kernel = Path(kernel)
     files = work / "fat"
@@ -354,9 +365,9 @@ def esp(work, kernel, loader, report, initrd=None, *, live=False):
     # The kernel writes to both. The last is /dev/console, where slopinit writes.
     console = "tty0" if live else "ttyS0,115200 console=tty0"
     mode = "L" if live else ("1" if initrd else "0")
-    entry = f"{title}\n{mode}\nconsole={console} quiet panic=1"
+    entry = f"{title}\n{mode}\n{SETTINGS} console={console} quiet panic=1"
     if not initrd:
-        entry += " root=/dev/vda2 rw rootfstype=ext4 rootwait init=/init"
+        entry += f" root=PARTUUID={DISK_ID:08x}-02 rw rootfstype=ext4 rootwait init=/init"
     (files / "slopboot.conf").write_text(entry + "\n", encoding="ascii")
     texts = {f"licenses/linux/{name}": content for name, content in notices(kernel).items()}
     for name, content in texts.items():
@@ -383,6 +394,7 @@ def esp(work, kernel, loader, report, initrd=None, *, live=False):
 
 def mbr(root_size):
     sector = bytearray(512)
+    struct.pack_into("<I", sector, 440, DISK_ID)
     for i, (kind, start, size) in enumerate(((0xef, 1, 64), (0x83, 65, root_size))):
         struct.pack_into("<B3sB3sII", sector, 446 + 16 * i, 0, b"\xfe\xff\xff",
                          kind, b"\xfe\xff\xff", start * 2048, size * 2048)
@@ -405,9 +417,13 @@ def disk(work, build, kernel, loader, profile=None, *, name="slopinux.img", root
     finish(image, build, report)
 
 
-def write_iso(image, tree, label, report, *boot):
+# One ESP, addressed by the optical boot catalog and by GPT on USB.
+BOOT = "-efi-boot-part", "--efi-boot-image", "-e", "esp.img", "-no-emul-boot"
+
+
+def write_iso(image, tree, label, report):
     """The same bytes at any time and for any builder: fixed dates and owner."""
-    run("xorriso", "-as", "mkisofs", "-V", label, *boot,
+    run("xorriso", "-as", "mkisofs", "-V", label, *BOOT,
         "--modification-date=2000010100000000", "--set_all_file_dates", "2000010100000000",
         "-uid", "0", "-gid", "0", "-o", image, tree)
     catalog = image.with_name("boot.catalog")  # which xorriso adds
@@ -457,7 +473,7 @@ def iso(work, build, kernel, loader, profile):
     esp(work, kernel, loader, report, initrd).rename(cd / "esp.img")
     report.tree("iso", cd, {"esp.img": "esp/"})
     image = work / "slopinux.iso"
-    write_iso(image, cd, "SLOPINUX", report, "-e", "esp.img", "-no-emul-boot")
+    write_iso(image, cd, "SLOPINUX", report)
     finish(image, build, report, INSTALLED_REPORT)
 
 
@@ -494,9 +510,7 @@ def live_iso(work, build, kernel, loader, profile=None):
     copy_file(readme, cd / "README.TXT", 0o644)
     report.tree("iso", cd, {"esp.img": "esp/", "README.TXT": readme})
     image = work / "slopinux-live.iso"
-    # One ESP, addressed by the optical boot catalog and by GPT on USB.
-    write_iso(image, cd, "SLOPLIVE", report, "-efi-boot-part", "--efi-boot-image", "-e",
-              "esp.img", "-no-emul-boot")
+    write_iso(image, cd, "SLOPLIVE", report)
     finish(image, build, report)
 
 

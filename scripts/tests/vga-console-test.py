@@ -162,7 +162,7 @@ class QMP:
         return response
 
     def send_key(self, text):
-        keys = {" ": ["spc"], "-": ["minus"], "\n": ["ret"], "\\": ["backslash"],
+        keys = {" ": ["spc"], "-": ["minus"], "_": ["shift", "minus"], "\n": ["ret"], "\\": ["backslash"],
                 "/": ["slash"], ".": ["dot"], ";": ["semicolon"],
                 ">": ["shift", "dot"]}
         for character in text:
