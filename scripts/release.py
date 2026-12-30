@@ -79,14 +79,14 @@ BASE_COMMANDS = {command: package for package, commands in (
     ("slopctl", "slopctl"),
     ("sloplogd", "sloplogd"),
     ("sloplog", "sloplog"),
-    ("slopbox", "slopbox base64 cat chmod chown cp cut date df dmesg echo env find grep head "
-                "hexdump id kill ln ls mkdir mount mv printf ps pwd readlink rm rmdir seq "
-                "sleep sort stat strings tail tee touch umount uname uniq wc whoami xxd"),
+    ("slopbox", "slopbox base64 cat chmod chown clear cp cut date df dmesg echo env find grep "
+                "head hexdump id kill ln ls mkdir mount mv printf ps pwd readlink rm rmdir seq "
+                "sleep sort stat strings sync tail tee touch umount uname uniq wc whoami xxd"),
     ("slopsh", "slopsh"),
     ("slopuser", "getty login login-verify slopuser"),
     ("slopnet", "slopnet"),
     ("spam", "spam"),
-    ("slopgfx", "slopgfx"),
+    ("slopgfx", "slopgfx slopui"),
     (None, "passwd live-session load-gpu-modules"),
 ) for command in commands.split()}
 

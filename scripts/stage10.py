@@ -67,6 +67,9 @@ SLOPBOX_LINKS = """
     base64 cat chmod chown cp cut date df dmesg echo env find grep head hexdump id kill ln ls
     mkdir mount mv printf ps pwd readlink rm rmdir seq sleep sort stat strings tail tee touch
     umount uname uniq wc whoami xxd""".split()
+# BASE_COMMANDS in release.py, a part of the SDK, has these already. They come into the images with
+# the releases of slopbox and slopgfx that have them (D-288).
+COMING_COMMANDS = {"clear", "slopui", "sync"}
 DIRECTORIES = ("bin", "dev", "proc", "sys", "run", "tmp", "home", "root", "var/log/slop",
                "var/lib/slop", UNITS + "/available", UNITS + "/enabled")
 # Directories and programs are 0755 and other files 0644, except:

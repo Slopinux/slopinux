@@ -11,7 +11,8 @@ program of a package in an image, and a test-only package in none but Stage 6. s
 install exactly the packages of the disk (D-284). `make packages` must have written the packages that
 are made here, with exactly what packages/base.toml says. The list BASE_COMMANDS, with which
 release.py refuses to write a package that hides a command, must be /bin of the images without the
-installer, where nobody installs a package for himself, and packages with a command in the wrong place must be refused.
+installer, where nobody installs a package for himself, and COMING_COMMANDS of stage10.py, which are in no image
+yet. Packages with a command in the wrong place must be refused.
 
 Environment: BUILD, TREE (of the Stage 6 image) and PACKAGES (written by `make packages`).
 """
@@ -172,15 +173,16 @@ def main():
         if names - commands.keys():
             fail(f"/bin of {image} has {sorted(names - commands.keys())}, BASE_COMMANDS has not")
     unused = commands.keys() - set.union(*images.values())
-    if unused:
-        fail(f"BASE_COMMANDS has {sorted(unused)}, no image has")
+    if unused != stage10.COMING_COMMANDS:
+        fail(f"BASE_COMMANDS has {sorted(unused)}, no image has. COMING_COMMANDS in stage10.py: "
+             f"{sorted(stage10.COMING_COMMANDS)}")
     links = {path.name for path in stage6.iterdir() if path.is_symlink()}
     if any(commands[name] != "slopbox" for name in links):
         fail("a link to slopbox belongs to another package")
     owners = {Path(place).name: package for package, definition in base_packages.EVERY.items()
               if not definition.get("test-only") for place in definition["programs"]
               if place.startswith("bin/") and Path(place).name not in installer}
-    if owners != {name: commands[name] for name in commands.keys() - links if commands[name]}:
+    if owners != {name: commands[name] for name in commands.keys() - links - unused if commands[name]}:
         fail("BASE_COMMANDS and packages/base.toml give a command to different packages")
     for path in stage6.iterdir():
         if stat.S_IMODE(path.stat().st_mode) & 0o6000 and commands[path.name] is not None:
@@ -195,7 +197,7 @@ def main():
                              ("slopcc", "bin/cc", "include/env", "share/bin/ls")):
         if refused(package, *places):
             fail(f"{places} in {package}: {refused(package, *places)}")
-    print(f"base-commands-test: PASS ({len(commands)} commands in /bin of the images, "
+    print(f"base-commands-test: PASS ({len(commands.keys() - unused)} commands in /bin of the images, "
           f"{len(base_packages.EVERY)} packages)")
 
 

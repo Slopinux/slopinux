@@ -4426,6 +4426,9 @@ one and mark the old one `Superseded by D-NNN`.
   4. A download is kept as `build/downloads/SHA256`. Before, a kernel had a name that began with `slopcc-`.
   5. `mkcpio.py` reads a file at once. It copied all that it had for every 64 KiB, which took minutes for the disk
      image of the installer.
+  6. `BASE_COMMANDS` in `release.py` has `clear` and `sync` of `slopbox` and `slopui` of `slopgfx`, which come with this
+     round. The list is in the SDK, so one that has them later would need another number. Until the images here
+     have them, `COMING_COMMANDS` in `stage10.py` names them.
 - **Choice, the round.** Nothing of it is merged, tagged or published before the first real images exist,
   because `released_inputs.py` compares their packages with the newest SDK and `sloplibc`:
   1. `sloplibc` 0.1.1. It is published in `dev` before the rest, because a lock here may only name a published

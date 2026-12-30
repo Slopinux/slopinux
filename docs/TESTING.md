@@ -424,7 +424,7 @@ reports are in `build/source/build/reports/`. A component's own suites run in it
   check the package and version of each program.
 - `make base-commands-test` (part of `check`) — `BASE_COMMANDS` in `scripts/release.py` must
   be exactly the names in `/bin` of the Stage 6 image, the disk and Live (without the two
-  test programs), and no set-user-ID program may belong to a package (D-243). Packages with
+  test programs) and `COMING_COMMANDS` in `scripts/stage10.py`, which no image may have yet, and no set-user-ID program may belong to a package (D-243). Packages with
   `bin/passwd`, or with a command of another package, must be refused before anything is
   written. Every program of the Stage 6 image, the disk, the installer and Live must be in
   exactly one package of `packages/base.toml`, every packaged program in an image, and the
