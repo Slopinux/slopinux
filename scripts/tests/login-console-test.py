@@ -180,6 +180,19 @@ def shell_command(console, command, marker, seconds=15):
     return done, console.output[start:console.seen]
 
 
+def wait_for_witnesses(console, command, suffix):
+    """Wait for both files, published by rename, within the host deadline."""
+    done, output = shell_command(
+        console, command + b"; tries=0; until [ -f /tmp/tty-det." + suffix +
+        b" ] && [ -f /tmp/tty-same." + suffix + b" ]; "
+        b"do tries=$((tries+1)); [ $tries -lt 10 ] || break; sleep 1; done; "
+        b"[ $tries -lt 10 ] && printf '%s-%s\\n' witnesses ok", b"tty" + suffix)
+    complete = done and b"witnesses-ok\r\n" in output
+    check(f"both tty witnesses published .{suffix.decode()} files", complete)
+    if not complete:
+        raise RuntimeError(f"missing tty witness files: {suffix.decode()}")
+
+
 def arm_witness(console):
     """Only the witness of this getty may answer after the next hangup."""
     shell_command(console, b"rm -f /tmp/tty-*.trigger /tmp/tty-*.result /tmp/tty-*.ready",
@@ -190,15 +203,7 @@ def arm_witness(console):
     session = data.get("session", "")
     if not ok or not session.isdigit() or int(session) <= 1:
         raise RuntimeError("no controlling session for the terminal probes")
-    done, output = shell_command(
-        console, b"touch /tmp/arm-" + session.encode() +
-        b"; tries=0; until [ -f /tmp/tty-det.ready ] && [ -f /tmp/tty-same.ready ]; "
-        b"do tries=$((tries+1)); [ $tries -lt 10 ] || break; sleep 1; done; "
-        b"[ $tries -lt 10 ] && printf '%s-%s\\n' witnesses ready", b"ttyarmed")
-    ready = done and b"witnesses-ready\r\n" in output
-    check("both independent tty witnesses are ready before logout", ready)
-    if not ready:
-        raise RuntimeError(f"tty witnesses failed to arm for session {session}")
+    wait_for_witnesses(console, b"touch /tmp/arm-" + session.encode(), b"ready")
     return session
 
 
@@ -271,8 +276,7 @@ def check_current_session_result(label, data, ok, uid):
 def check_hangup(console, old_session, reason, uid):
     """Trigger the old descriptors only after the next login succeeds."""
     mark = len(console.output)
-    shell_command(console, b"touch /tmp/tty-det.trigger /tmp/tty-same.trigger", b"ttytrig")
-    shell_command(console, b"/bin/slopbox sleep 1", b"ttywait")
+    wait_for_witnesses(console, b"touch /tmp/tty-det.trigger /tmp/tty-same.trigger", b"result")
     det_ok, det = read_probe_result(console, "/tmp/tty-det.result", b"ttydetread")
     same_ok, same = read_probe_result(console, "/tmp/tty-same.result", b"ttysameread")
     check(f"distinct probes report the original session after {reason}",
@@ -582,8 +586,11 @@ def run(make):
         # With a supervising login, only root can signal the session leader.
         # The witnesses still run as uid 1000 in this guest.
         leader = arm_witness(console)
+        kill_mark = len(console.output)
         console.type(b"/bin/kill -9 " + leader.encode() + b"\n")
         check("SIGKILL of the session leader returns to getty", console.wait_for(PROMPT, 20))
+        check("PID 1 confirms the session leader died from SIGKILL",
+              b"slopinit: getty exited (status 9)" in console.output[kill_mark:console.seen])
         failed, _ = login(console, b"root", b"rootpw")
         check("root can log in after session leader SIGKILL", failed is None)
         if failed is not None:
