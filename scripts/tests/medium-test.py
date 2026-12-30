@@ -7,11 +7,14 @@ medium-test.py OVMF. Environment: BUILD, KERNEL, and PROGRAMS, a directory with 
 """
 import contextlib
 import datetime
+import functools
 import hashlib
+import http.server
 import json
 import os
 from pathlib import Path
 import re
+import runpy
 import select
 import shutil
 import subprocess
@@ -19,6 +22,7 @@ import sys
 import socket
 import tarfile
 import tempfile
+import threading
 import time
 
 sys.path.insert(1, str(Path(__file__).resolve().parents[1]))
@@ -34,6 +38,7 @@ LOGS = BUILD / "logs"
 ACCEL = subprocess.check_output(["scripts/qemu-accel.sh"], text=True).split()[0]
 TIMEOUT = float(os.getenv("TIMEOUT") or 180)
 MIB = 1024 * 1024
+VGA = runpy.run_path(str(Path(__file__).with_name("vga-console-test.py")))
 PASSWORD, CHANGED = "Local-test-123!", "Another-test-456!"
 STORE = "/var/lib/spam/store/"
 ESCAPES = re.compile(rb"\x1b\[[0-9;?=]*[A-Za-z]")
@@ -158,7 +163,8 @@ def contents(out):
     disk, _ = image_contents.read(out / stage10.INSTALLED_REPORT)
     links = {path: row["CONTENT"] for path, row in disk.items() if row["TYPE"] == "link"
              and row["CONTENT"].startswith("/")}
-    check(links == {f"root/{'init' if name == 'slopsetup' else f'bin/{name}'}":
+    check(links.pop("root/init") == f"/{stage10.FIRST_BOOT_LINK}", "/init of the template")
+    check(links == {f"root/{'libexec' if name == 'slopsetup' else 'bin'}/{name}":
                     f"{stage10.PROFILE}/{stage10.PLACES[name]}"
                     for name in (stage10.DISK.init, *stage10.DISK.programs.split())},
           f"the links of the template: {links}")
@@ -183,10 +189,10 @@ def contents(out):
 class Console:
     """A computer with this disk and maybe the medium."""
 
-    def __init__(self, label, disk, *more, iso=None, date=None, monitor=False):
+    def __init__(self, label, disk, *more, iso=None, date=None, monitor=False, nic="none", drive="if=virtio", first=()):
         self.args = ["qemu-system-x86_64", "-accel", ACCEL, "-m", "1024", "-bios", OVMF,
-                     "-display", "none", "-serial", "stdio", "-monitor", "none", "-nic", "none",
-                     "-no-reboot", "-drive", f"file={disk},format=raw,if=virtio,id=target", *more]
+                     "-display", "none", "-serial", "stdio", "-monitor", "none", "-nic", nic,
+                     "-no-reboot", *first, "-drive", f"file={disk},format=raw,{drive},id=target", *more]
         if iso:
             self.args += ["-cdrom", iso, "-boot", "order=d,strict=on"]
         if date:  # with kvmclock the kernel would take the time of the host
@@ -270,6 +276,11 @@ class Console:
         check(b"Power down" in self.pending, f"it did not switch off; log: {self.log}")
         return self.text()
 
+    def here(self, question):
+        """The person is at this console, and not at the other one."""
+        self.until(question)
+        self.send("")
+
     def login(self, name, password):
         self.until("login (ttyS0): ")
         self.send(name)
@@ -290,6 +301,78 @@ class Console:
         self.rest()
 
 
+class Screen:
+    """A computer without a serial port. Its screen shows whether it waits, but nobody can read it here."""
+
+    def __init__(self, label, disk, *more):
+        control = os.path.relpath(scratch / f"{label}.sock")
+        self.label, self.picture, self.end = label, scratch / f"{label}.ppm", time.monotonic() + TIMEOUT
+        self.process = subprocess.Popen([
+            "qemu-system-x86_64", "-accel", ACCEL, "-m", "1024", "-bios", OVMF, "-display", "none",
+            "-serial", "none", "-monitor", "none", "-nic", "none", "-no-reboot",
+            "-qmp", f"unix:{control},server=on,wait=off",
+            "-drive", f"file={disk},format=raw,if=virtio", *more])
+        self.qmp = VGA["QMP"](control, self.end, self.process)
+
+    def look(self):
+        """How many pixels are not black, and whether there are colours."""
+        if self.process.poll() is not None or time.monotonic() >= self.end:
+            sys.exit(f"medium-test: FAIL: {self.label}: no question")
+        time.sleep(0.5)
+        self.qmp.screendump(self.picture)
+        kind, size, _, pixels = self.picture.read_bytes().split(b"\n", 3)
+        width, height = map(int, size.split())
+        if kind != b"P6" or len(pixels) != width * height * 3:
+            sys.exit(f"medium-test: FAIL: {self.label}: not a picture")
+        red, green, blue = pixels[::3], pixels[1::3], pixels[2::3]
+        return width * height - green.count(0), not red == green == blue
+
+    def start(self):
+        """Wait for the menu of SlopBoot, the only thing with colours, and then for its end."""
+        while not self.look()[1]:
+            pass
+        while self.look()[1]:
+            pass
+
+    def answer(self, text):
+        """Type when there is some text and nothing but the cursor has changed for some seconds."""
+        seen = [0]
+        while len(seen) < 6 or min(seen) < 200 or max(seen) - min(seen) > 40:
+            seen = [*seen[-5:], self.look()[0]]
+        self.qmp.send_key(f"{text}\n")
+
+    def off(self):
+        try:
+            check(self.process.wait(max(1, self.end - time.monotonic())) == 0, f"{self.label}: QEMU failed")
+        finally:
+            self.process.kill()
+            self.qmp.close()
+
+
+def without_serial_port(iso, disk):
+    """Install and set up with the keyboard and the screen alone (D-290)."""
+    password = "Local-test-1234"  # which the helper can type
+    screen = Screen("screen-install", disk, "-cdrom", iso, "-boot", "order=d,strict=on")
+    screen.start()
+    screen.answer("")
+    screen.answer("INSTALL vda")
+    screen.off()
+    screen = Screen("screen-first", disk)
+    screen.start()
+    for answer in ("", "tester", password, password, password, password, "root", password,
+                   "ps > /root/processes", "slopctl poweroff"):
+        screen.answer(answer)
+    screen.off()
+    # With a serial port the login is there too, in the same system.
+    with Console("screen-second", disk) as console:
+        console.login("root", password)
+        rows = [line.split() for line in console.command("cat /root/processes").splitlines()[1:]]
+        # Without a port the login on it waits. If it were started again and again, there would be thousands.
+        check(rows and max(int(row[0]) for row in rows) < 1000,
+              f"the processes without a serial port: {rows}")
+        console.switch_off()
+
+
 def blank(name, size):
     disk = scratch / name
     with disk.open("xb") as file:
@@ -301,6 +384,7 @@ def refused(iso, label, disk, message, answer=None, after=0, **options):
     """The installer ends without a change to the disk. It gets the answer some seconds after its question."""
     before = digest(disk)
     with Console(label, disk, iso=iso, **options) as console:
+        console.here("Press Enter to install Slopinux from this console: ")
         if answer is not None:
             console.until("Type INSTALL vda to confirm: ")
             time.sleep(after)
@@ -329,9 +413,10 @@ def passwd(console, package):
 
 
 def life(iso, disk, repository, packages):
-    """Install, boot twice, upgrade, boot, roll back, boot."""
+    """Install, boot twice, upgrade, boot, roll back, boot, and boot twice with a network."""
     old, new = packages
     with Console("install", disk, iso=iso, monitor=True) as console:
+        console.here("Press Enter to install Slopinux from this console: ")
         console.until("Type INSTALL vda to confirm: ")
         console.send("INSTALL vda")
         output = console.until("Verifying the disk.\n")
@@ -349,6 +434,7 @@ def life(iso, disk, repository, packages):
         check(text in output, f"install: no {text!r} in {output}")
     check("aborted" not in output, output)
     with Console("first", disk) as console:
+        console.here("Press Enter to set up Slopinux on this console: ")
         console.until("new username: ")
         console.send("tester")
         for _ in ("tester", "root"):
@@ -356,6 +442,7 @@ def life(iso, disk, repository, packages):
                 console.until(question)
                 console.send(PASSWORD)
         console.login("root", PASSWORD)
+        settings(console)
         versions(console, "1.0.0")
         passwd(console, old)
         size = int(console.command("df /").splitlines()[-1].split()[1])
@@ -364,6 +451,9 @@ def life(iso, disk, repository, packages):
     with Console("second", disk, "-drive", f"file={repository},format=raw,if=virtio,readonly=on",
                  ) as console:
         console.login("tester", PASSWORD)
+        console.send("ln /etc/hosts hosts; echo end=$?")  # a link to a file of somebody else
+        check("Operation not permitted" in console.until("slopsh$ "), "an ordinary user made a link to a file of root")
+        console.command("slopnet ping -c 1 127.0.0.1")
         console.send("passwd")  # which needs the set-user-ID bit
         console.until("password: ")
         console.send(PASSWORD)
@@ -375,6 +465,8 @@ def life(iso, disk, repository, packages):
         console.login("root", PASSWORD)
         check(console.command("spam repo list").startswith("no repositories configured"),
               "the repository of the medium is still there")
+        # The system trusts the repository of this test and not the official core, so it does not even try to add that.
+        check("core-repository\texited" in console.command("slopctl list"), "it wants to add the official core")
         console.command("mkdir /mnt")
         console.command("mount -t ext4 -o ro /dev/vdb /mnt")
         # The terminal shows a long line in parts, so the command is in a file.
@@ -392,11 +484,103 @@ def life(iso, disk, repository, packages):
         console.command("spam rollback")
         versions(console, "1.0.0")
         console.switch_off()
-    with Console("rolled-back", disk) as console:
+    with Console("rolled-back", disk, "-drive", f"file={repository},format=raw,if=virtio,readonly=on") as console:
         console.login("root", PASSWORD)
         versions(console, "1.0.0")
         passwd(console, old)
+        # From here on, the repository of this test on the network is what the official core is for others.
+        console.command("spam repo remove core")
+        console.command("mount -t ext4 -o ro /dev/vdb /mnt")
+        console.command("cp /mnt/core-repository /etc/slop/core-repository")
+        # As after a power cut before the installer has removed the repository of the medium.
+        console.command("mkdir -p /media/core")
+        console.command("mount -o bind /mnt/core /media/core")
+        console.command(". /mnt/medium")
         console.switch_off()
+    network = "user,model=virtio-net-pci"
+    with Console("online", disk, nic=network) as console:
+        console.login("root", PASSWORD)
+        console.command("until [ -e /var/lib/slop/core-added ]; do sleep 1; done")
+        check(console.command("spam repo list").startswith("core http://10.0.2.2:"), "core is not configured")
+        check("nameserver " in console.command("cat /etc/resolv.conf"), "DHCP gave no name server")
+        console.command("spam upgrade")
+        versions(console, "2.0.0")
+        console.command("spam repo remove core")
+        console.switch_off()
+    with Console("removed", disk, nic=network) as console:
+        console.login("root", PASSWORD)
+        console.command("until [ -s /etc/resolv.conf ]; do sleep 1; done")
+        check("core-repository\texited" in console.command("slopctl list")
+              and console.command("spam repo list").startswith("no repositories configured"),
+              "core came back after somebody had removed it")
+        change(console, CONFIGURATIONS[0])
+    for number, (label, _, addresses, state) in enumerate(CONFIGURATIONS):
+        with Console(f"network-{label}", disk, nic=network) as console:
+            console.login("root", PASSWORD)
+            for _ in range(20):
+                time.sleep(1)
+                service = next(line.split("\t")[1] for line in console.command("slopctl list").splitlines()
+                               if line.startswith("network\t"))
+                found = [line.split()[2] for line in console.command("slopnet addr").splitlines()
+                         if line.startswith("eth0 inet ")]
+                if (service, found) == (state, addresses):
+                    break
+            client = "slopnet" in console.command("ps")
+            check((service, found, client) == (state, addresses, state == "running"),
+                  f"network-{label}: the service is {service}, the addresses are {found}, a DHCP client: {client}")
+            if number + 1 < len(CONFIGURATIONS):
+                change(console, CONFIGURATIONS[number + 1])
+            else:
+                console.switch_off()
+
+
+# Files for the interface, the addresses that the plan of slopnet has for them, and what the service does then. The
+# service once read the files itself, and its rules were not those of slopnet.
+CONFIGURATIONS = (
+    ("refused", "method = dhcp\\naddress = 10.0.2.19/24", [], "exited"),
+    ("static", "method = dhcp\\nmethod = static\\naddress = 10.0.2.19/24", ["10.0.2.19/24"], "exited"),
+    ("spaces", "method =    dhcp", ["10.0.2.15/24"], "running"))
+
+
+def settings(console):
+    """What the boot entry and the template give to every installed system (D-292)."""
+    for name, value in (("fs/protected_hardlinks", "1"), ("fs/protected_symlinks", "1"), ("kernel/kptr_restrict", "1"),
+                        ("net/ipv4/ping_group_range", "0\t2147483647")):
+        found = console.command(f"cat /proc/sys/{name}").strip()
+        check(found == value, f"{name} is {found}")
+    found = console.command("slopnet lookup localhost")
+    check(found.splitlines() == ["localhost inet 127.0.0.1", "localhost inet6 ::1"], f"localhost: {found}")
+    check("(0666)" in console.command("stat /dev/pts/ptmx"), "there are no pseudo terminals")
+
+
+def other_names(disk):
+    """The same disk at another controller, and after another disk: the kernel finds it (D-292)."""
+    for label, options in (("ide", {"drive": "if=ide"}),
+                           ("second", {"first": ("-drive", f"file={blank('first.img', 64)},format=raw,if=virtio")})):
+        with Console(f"disk-{label}", disk, **options) as console:
+            console.login("root", PASSWORD)
+            check("vda2" not in console.command("ls /sys/class/block").split(), f"{label}: the disk has its old name")
+            console.switch_off()
+
+
+def change(console, configuration):
+    console.command(f"printf '{configuration[1]}\\n' > /etc/slop/slopnet/eth0.conf")
+    console.switch_off()
+
+
+@contextlib.contextmanager
+def web(directory):
+    """The directory on a port of this computer's loopback, which is 10.0.2.2 in QEMU's user network."""
+    class Handler(http.server.SimpleHTTPRequestHandler):
+        def log_message(self, *_):
+            pass
+    with http.server.ThreadingHTTPServer(("127.0.0.1", 0), functools.partial(
+            Handler, directory=directory)) as server:
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        try:
+            yield server.server_port
+        finally:
+            server.shutdown()
 
 
 def main():
@@ -432,14 +616,21 @@ def main():
     refused(iso, "expired", empty, "The packages on this medium cannot be used. Is the date right?",
             date=later.strftime("%Y-%m-%dT%H:%M:%S"))
 
+    without_serial_port(iso, blank("screen.img", 512))
+
     old = archive_of(repository, "slopuser", "1.0.0")
     repository.publish(*trees("2.0.0"))
     copy = scratch / "second"
     shutil.copytree(repository.path, copy / "core")
     (copy / "add").write_text(f"spam repo add core /mnt/core --root-sha256 {repository.fingerprint}\n")
+    (copy / "medium").write_text(f"spam repo add core /media/core --root-sha256 {repository.fingerprint}\n")
     second = scratch / "second.img"
-    run(["mke2fs", "-q", "-t", "ext4", "-d", copy, second, "64M"], scratch)
-    life(iso, blank("disk.img", 512), second, (old, archive_of(repository, "slopuser", "2.0.0")))
+    with web(repository.path) as port:
+        (copy / "core-repository").write_text(
+            f"set -- core http://10.0.2.2:{port} --root-sha256 {repository.fingerprint}\n")
+        run(["mke2fs", "-q", "-t", "ext4", "-d", copy, second, "64M"], scratch)
+        life(iso, blank("disk.img", 512), second, (old, archive_of(repository, "slopuser", "2.0.0")))
+    other_names(scratch / "disk.img")
     print(f"medium-test: PASS ({checks} checks); logs: {LOGS}/medium-*.log")
 
 

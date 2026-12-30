@@ -1,0 +1,3 @@
+# slopsh-version: 1
+# At every boot, because /dev is new each time. Everybody may open /dev/ptmx, and a terminal belongs to who opened it.
+mkdir -p /dev/pts && mount -t devpts -o nosuid,noexec,mode=0600,ptmxmode=0666 devpts /dev/pts

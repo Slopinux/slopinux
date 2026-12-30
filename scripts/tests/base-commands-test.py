@@ -59,7 +59,7 @@ def programs(top, known):
     return found
 
 
-def without_tools(*command):
+def without_tools(*command, **_):
     """In place of stage10.run: only makes the file that the command would write."""
     if command[0] in ("env", "xorriso"):
         Path(command[-1 if "-extract" in command else -2]).touch()

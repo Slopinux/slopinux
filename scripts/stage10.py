@@ -23,8 +23,8 @@ MIB = 1024 * 1024
 FAT_EPOCH = 315532800  # 1980-01-01 UTC
 
 
-def run(*args):
-    subprocess.run(args, check=True, env=dict(os.environ, TZ="UTC", SOURCE_DATE_EPOCH="0"))
+def run(*args, epoch=0):
+    subprocess.run(args, check=True, env=dict(os.environ, TZ="UTC", SOURCE_DATE_EPOCH=str(epoch)))
 
 
 def copy_file(source, destination, mode):
@@ -38,7 +38,7 @@ def copy_file(source, destination, mode):
 
 class Image(NamedTuple):
     """What one image has that another has not."""
-    init: str        # the program that is /init
+    init: str        # the program that is /init, or that the script FIRST_BOOT starts
     programs: str    # in /bin
     units: tuple     # copied to services/available and enabled
     overlay: str = ""  # a directory whose files are copied to the same paths
@@ -70,11 +70,15 @@ SLOPBOX_LINKS = """
 DIRECTORIES = ("bin", "dev", "proc", "sys", "run", "tmp", "home", "root", "var/log/slop",
                "var/lib/slop", UNITS + "/available", UNITS + "/enabled")
 # Directories and programs are 0755 and other files 0644, except:
-MODES = {"root": 0o700, "tmp": 0o1777, "var/log/slop": 0o700, "var/lib/slop": 0o700,
+# In an image that has this script /init leads to it, through a link: slopinstall takes nothing else there.
+FIRST_BOOT, FIRST_BOOT_LINK = "etc/slop/first-boot.sl", "etc/slop/first-boot"
+MODES = {FIRST_BOOT: 0o755, "root": 0o700, "tmp": 0o1777, "var/log/slop": 0o700, "var/lib/slop": 0o700,
          "etc/shadow": 0o600}
 ROOT_ACCOUNT = {"etc/passwd": "root:x:0:0:root:/root:/bin/slopsh\n",
                 "etc/group": "root:x:0:\n",
                 "etc/shadow": "root:!:19000:0:99999:7:::\n"}
+
+COMMON = {"etc/hosts": "installed/hosts", "etc/slop/terminals": "installed/terminals"}  # of the disk and of Live (D-292)
 
 STAGE6 = Image(
     init="slopinit",
@@ -85,9 +89,11 @@ STAGE6 = Image(
     fifos=("home/alice/userdemo.fifo",),
     modes={"bin/passwd": 0o4755, "home/alice": 0o700, "home/alice/userdemo.fifo": 0o600})
 DISK = Image(
-    init="slopsetup",  # replaced by slopinit when the accounts are made
+    init="slopsetup",  # it puts slopinit in the place of /init when the accounts are made
     programs="slopinit " + BASE_PROGRAMS + " slopnet spam",
-    units=("services-stage6/available/logger.conf", "services-stage6/available/getty.conf"),
+    units=("services-stage6/available/logger.conf", "services-vga-login/available/getty-vga.conf",
+           "installed/getty-serial.conf", "installed/terminals.conf"),
+    files={FIRST_BOOT: "installed/first-boot", "etc/slop/serial-login": "installed/serial-login"} | COMMON,
     text=ROOT_ACCOUNT,
     modes={"bin/passwd": 0o4755})
 LIVE = Image(
@@ -95,26 +101,30 @@ LIVE = Image(
     # `slopgfx login` starts login-verify (D-239).
     programs=BASE_PROGRAMS + " slopnet spam slopgfx login-verify",
     units=("services-vga/available/logger.conf", "services-vga/available/shell.conf",
-           "live/welcome.conf"),
+           "live/welcome.conf", "installed/terminals.conf"),
     files={"etc/motd": "live/motd", "bin/live-session": "live/live-session",
-           "bin/load-gpu-modules": "gfx/bin/load-gpu-modules"},
+           "bin/load-gpu-modules": "gfx/bin/load-gpu-modules"} | COMMON,
     text=ROOT_ACCOUNT | {
-        UNITS + "/available/shell.conf": "\nafter = welcome\narg = /bin/live-session\n"},
+        UNITS + "/available/shell.conf": "\nafter = welcome terminals\narg = /bin/live-session\n"},
     modes={"bin/live-session": 0o644},  # slopsh reads it
     kernel_modules=True)
-# What `spam bootstrap` does not install (D-284): the accounts, the services, and links to programs that
-# come from the packages. /init leads to slopsetup until the accounts are made.
+# What `spam bootstrap` does not install (D-284): the accounts, the services with their scripts, and links to
+# programs that come from the packages.
 INSTALLED = DISK._replace(
     linked=True,
-    units=DISK.units + ("installed/passwd.conf",),
-    files={"etc/slop/renew-passwd": "installed/renew-passwd"},
-    text=ROOT_ACCOUNT | {UNITS + "/available/getty.conf": "\nafter = logger passwd\n"},
+    units=DISK.units + ("installed/passwd.conf", "installed/network.conf", "installed/core-repository.conf"),
+    files=DISK.files | {"etc/slop/slopnet/eth0.conf": "installed/eth0.conf"} | {
+        f"etc/slop/{name}": f"installed/{name}"
+        for name in ("renew-passwd", "network", "add-core", "core-repository", "gts-root-r4.pem")},
+    text=ROOT_ACCOUNT | {f"{UNITS}/available/getty-{name}.conf": "\nafter = logger passwd terminals\n"
+                         for name in ("vga", "serial")},
     modes={})
 INSTALLER = Image(
     init="slopinit",
     programs="slopbox slopctl slopdisk slopsh spam",
     scripts="slopinstall",
-    units=("medium/install.conf",),
+    units=("medium/install-screen.conf", "medium/install-serial.conf"),
+    files={"etc/slop/install": "medium/install"},
     text=ROOT_ACCOUNT)
 
 
@@ -148,10 +158,13 @@ def prepare_tree(image, tree, binaries, *, installed=False, modules=None):
     touched. Links, directories and FIFOs are not in the result, but the links to the
     programs of image.linked are, with the program in `binaries` as their source.
     """
-    names = {"init": image.init} | {f"bin/{name}": name for name in image.programs.split()}
+    init = f"libexec/{image.init}" if FIRST_BOOT in image.files else "init"
+    names = {init: image.init} | {f"bin/{name}": name for name in image.programs.split()}
     files = {path: program(name, binaries, installed) for path, name in names.items()}
     programs, linked = set(files), {}
     links = {f"bin/{name}": "slopbox" for name in SLOPBOX_LINKS}
+    if init != "init":
+        links |= {"init": f"/{FIRST_BOOT_LINK}", FIRST_BOOT_LINK: Path(FIRST_BOOT).name}
     if image.linked:
         files, linked = {}, files
         links |= {path: f"{PROFILE}/{PLACES[name]}" for path, name in names.items()}
@@ -182,7 +195,7 @@ def prepare_tree(image, tree, binaries, *, installed=False, modules=None):
 
     modes = MODES | image.modes
     directories = {Path(path) for path in DIRECTORIES}
-    for path in (*DIRECTORIES, *files, *image.fifos):
+    for path in (*DIRECTORIES, *files, *links, *image.fifos):
         directories.update(Path(path).parents)  # with "." for the tree itself
     if tree.exists():
         shutil.rmtree(tree)
@@ -191,7 +204,7 @@ def prepare_tree(image, tree, binaries, *, installed=False, modules=None):
         (tree / path).chmod(modes.get(path.as_posix(), 0o755))
     placed = []
     for path, source in files.items():
-        executable = path == "init" or path.startswith("bin/")
+        executable = path == "init" or path.startswith(("bin/", "libexec/"))
         mode = modes.get(path, 0o755 if executable else 0o644)
         content, text = source.read_bytes() if source else b"", image.text.get(path, "")
         (tree / path).write_bytes(content + text.encode())
@@ -303,7 +316,45 @@ def finish(image, build, report, *more, tree=None):
                          image.with_name(f"{image.name}.old"), tree)
 
 
+# What the kernel's licence asks for beside it (D-289). kernel-pin.py unpacks the kernel's release, so
+# these are in one directory with a pinned kernel, and another one, for a test, has none of them.
+NOTICES = ("COPYING", "GPL-2.0", "kernel.lock", "pinned")
+SOURCE = """The file vmlinuz is the Linux kernel. It is free software under the GNU General Public License,
+version 2: see COPYING and GPL-2.0 beside this file. The programs of Slopinux are not part of it.
+
+Its complete source, the configuration and the scripts that built it are at
+{page}
+
+The source there is the file
+{url}
+with the SHA-256
+{digest}
+"""
+
+
+def notices(kernel):
+    """{file name: bytes} for licenses/linux on the boot partition."""
+    copying, gpl, source, pinned = (kernel.with_name(name) for name in NOTICES)
+    if not all(path.is_file() for path in (copying, gpl, source, pinned)):
+        return {}
+    digest, url = source.read_text().split()
+    archive = pinned.read_text().split()[1]  # .../releases/download/TAG/FILE
+    page = archive.rpartition("/")[0].replace("/releases/download/", "/releases/tag/")
+    return {"COPYING": copying.read_bytes(), "GPL-2.0": gpl.read_bytes(),
+            "SOURCE.txt": SOURCE.format(page=page, url=url, digest=digest).encode()}
+
+
+# What the kernel leaves to a distribution (D-292). As parameters they count before /init starts: nobody can make a
+# link to a file that is not theirs or be led through one in a shared directory, only root sees the kernel's
+# addresses, and everybody may ping.
+SETTINGS = ("sysctl.fs.protected_hardlinks=1 sysctl.fs.protected_symlinks=1 sysctl.kernel.kptr_restrict=1 "
+            'sysctl.net.ipv4.ping_group_range="0 2147483647"')
+# In the partition table, so that the kernel finds the disk under any name (D-292). It is the same on every disk.
+DISK_ID = 0x51090151
+
+
 def esp(work, kernel, loader, report, initrd=None, *, live=False):
+    kernel = Path(kernel)
     files = work / "fat"
     (files / "EFI/BOOT").mkdir(parents=True)
     shutil.copyfile(loader, files / "EFI/BOOT/BOOTX64.EFI")
@@ -311,26 +362,39 @@ def esp(work, kernel, loader, report, initrd=None, *, live=False):
     title = "Slopinux Live" if live else ("Slopinux Installer" if initrd else "Slopinux")
     if initrd:
         shutil.copyfile(initrd, files / "initrd.gz")
-    console = "tty0" if live else "ttyS0,115200"
+    # The kernel writes to both. The last is /dev/console, where slopinit writes.
+    console = "tty0" if live else "ttyS0,115200 console=tty0"
     mode = "L" if live else ("1" if initrd else "0")
-    entry = f"{title}\n{mode}\nconsole={console} quiet panic=1"
+    entry = f"{title}\n{mode}\n{SETTINGS} console={console} quiet panic=1"
     if not initrd:
-        entry += " root=/dev/vda2 rw rootfstype=ext4 rootwait init=/init"
+        entry += f" root=PARTUUID={DISK_ID:08x}-02 rw rootfstype=ext4 rootwait init=/init"
     (files / "slopboot.conf").write_text(entry + "\n", encoding="ascii")
-    report.tree("esp", files, {"EFI/BOOT/BOOTX64.EFI": "SlopBoot", "vmlinuz": "the kernel",
-                               "initrd.gz": "initrd/"}, modes=False)
+    texts = {f"licenses/linux/{name}": content for name, content in notices(kernel).items()}
+    for name, content in texts.items():
+        (files / name).parent.mkdir(parents=True, exist_ok=True)
+        (files / name).write_bytes(content)
+    report.tree("esp", files, dict.fromkeys(texts, "the kernel's release") | {
+        "EFI/BOOT/BOOTX64.EFI": "SlopBoot", "vmlinuz": "the kernel", "initrd.gz": "initrd/"},
+        modes=False)
     for path in files.rglob("*"):
         os.utime(path, (FAT_EPOCH, FAT_EPOCH))
     fat = work / "esp.img"
     with fat.open("xb") as f:
         f.truncate(64 * MIB)
     run("mkfs.fat", "--invariant", "-F", "32", fat)
-    run("mcopy", "-sm", "-i", fat, *sorted(files.iterdir()), "::/")
+    # One by one, because `mcopy -s` takes the order in which this computer's file system lists a folder.
+    for path in sorted(files.rglob("*")):
+        name = "::/" + path.relative_to(files).as_posix()
+        if path.is_dir():
+            run("mmd", "-i", fat, name, epoch=FAT_EPOCH)
+        else:
+            run("mcopy", "-m", "-i", fat, path, name)
     return fat
 
 
 def mbr(root_size):
     sector = bytearray(512)
+    struct.pack_into("<I", sector, 440, DISK_ID)
     for i, (kind, start, size) in enumerate(((0xef, 1, 64), (0x83, 65, root_size))):
         struct.pack_into("<B3sB3sII", sector, 446 + 16 * i, 0, b"\xfe\xff\xff",
                          kind, b"\xfe\xff\xff", start * 2048, size * 2048)
@@ -353,9 +417,13 @@ def disk(work, build, kernel, loader, profile=None, *, name="slopinux.img", root
     finish(image, build, report)
 
 
-def write_iso(image, tree, label, report, *boot):
+# One ESP, addressed by the optical boot catalog and by GPT on USB.
+BOOT = "-efi-boot-part", "--efi-boot-image", "-e", "esp.img", "-no-emul-boot"
+
+
+def write_iso(image, tree, label, report):
     """The same bytes at any time and for any builder: fixed dates and owner."""
-    run("xorriso", "-as", "mkisofs", "-V", label, *boot,
+    run("xorriso", "-as", "mkisofs", "-V", label, *BOOT,
         "--modification-date=2000010100000000", "--set_all_file_dates", "2000010100000000",
         "-uid", "0", "-gid", "0", "-o", image, tree)
     catalog = image.with_name("boot.catalog")  # which xorriso adds
@@ -405,7 +473,7 @@ def iso(work, build, kernel, loader, profile):
     esp(work, kernel, loader, report, initrd).rename(cd / "esp.img")
     report.tree("iso", cd, {"esp.img": "esp/"})
     image = work / "slopinux.iso"
-    write_iso(image, cd, "SLOPINUX", report, "-e", "esp.img", "-no-emul-boot")
+    write_iso(image, cd, "SLOPINUX", report)
     finish(image, build, report, INSTALLED_REPORT)
 
 
@@ -442,9 +510,7 @@ def live_iso(work, build, kernel, loader, profile=None):
     copy_file(readme, cd / "README.TXT", 0o644)
     report.tree("iso", cd, {"esp.img": "esp/", "README.TXT": readme})
     image = work / "slopinux-live.iso"
-    # One ESP, addressed by the optical boot catalog and by GPT on USB.
-    write_iso(image, cd, "SLOPLIVE", report, "-efi-boot-part", "--efi-boot-image", "-e",
-              "esp.img", "-no-emul-boot")
+    write_iso(image, cd, "SLOPLIVE", report)
     finish(image, build, report)
 
 

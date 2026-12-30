@@ -62,14 +62,15 @@ def boot(disk, label, dialogue):
 def test(disk):
     shutil.copyfile(BUILD / "slopinux.img", disk)
     login = b"login (ttyS0): "
+    here = (b"Press Enter to set up Slopinux on this console: ", b"")
     shell = b"slopsh$ "
     user, root = b"Local-test-123!", b"Admin-test-456!"
     boot(disk, "password mismatch", [
-        (b"new username: ", b"tester"),
+        here, (b"new username: ", b"tester"),
         (b"New password: ", user), (b"Retype new password: ", b"mismatch"),
         (b"Setup failed", None)])
     boot(disk, "resume setup", [
-        (b"Set password for tester", None),
+        here, (b"Set password for tester", None),
         (b"New password: ", user), (b"Retype new password: ", user),
         (b"New password: ", root), (b"Retype new password: ", root),
         (login, b"root"), (b"Password: ", root),

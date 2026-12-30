@@ -1,0 +1,14 @@
+# slopsh-version: 1
+# The installer asks on the screen and on the serial console, because nobody can know which of them the person
+# in front of the computer sees (D-290). The console where Enter is pressed first gets slopinstall, which
+# switches off when it ends.
+trap '' INT QUIT  # until then there is nothing to stop
+sleep 1  # slopinit's messages come first
+printf 'Press Enter to install Slopinux from this console: '
+read -r _ || exit 0  # there is no such console, for example without a serial port
+if ! mkdir /run/installer 2>/dev/null; then
+    echo "The installer already runs on the other console."
+    exit 0
+fi
+trap - INT QUIT
+exec /bin/slopsh /bin/slopinstall
