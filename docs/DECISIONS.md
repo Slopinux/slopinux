@@ -4512,7 +4512,7 @@ one and mark the old one `Superseded by D-NNN`.
 
 ## D-293 — Ordinary users may make user namespaces, because `spam build` needs them
 
-- **Date:** 2026-12-31 · **Status:** proposed for the owners (#629).
+- **Date:** 2026-12-31 · **Status:** ZBager agreed on 2026-12-31 (#629).
 - **Problem:** the kernel of the images lets every user make a user namespace. Inside of it the user has all
   capabilities, but only over what belongs to the namespace. That opens parts of the kernel that otherwise only root
   reaches, and errors in these parts have led to root on other distributions. Some of them restrict it for this reason.
