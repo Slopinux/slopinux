@@ -37,7 +37,7 @@ also edited `slopcc/vars.mk`, because `slopcc`'s build repeats how `slopsh`'s fa
 linked. Joining the three branches of #484, which all changed the build itself, still gave
 conflicts in the Makefile's target lists and the shared documents.
 
-Measured once more on 2026-12-31, when everything had moved, with all merges in the same way: 478 of the 676
+Measured once more on 2026-12-31, when everything had moved, with all merges in the same way: 409 of the 566
 merges from 2026-12-08 to 2026-12-21 had conflicts, and 1 of the 11 since the old copies were removed on
 2026-12-29, in `docs/DECISIONS.md`.
 
@@ -303,6 +303,7 @@ that day (D-289), from the merge commit of #639. `make image`, `iso` and `live-i
 7. **Agent:** a pull request in [slopinux.github.io](https://github.com/Slopinux/slopinux.github.io) that pins the
    merged commit and the SHA-256 of the two ISOs. Its CI builds them again and publishes them only if they are the
    same (D-289). **Owner:** merge it, after the two reviews that [stage10](stage10/STATUS.md) still names.
+   The first ISOs were published on 2026-12-31 without them. Both are still to be done.
 
 For an update, publish the new packages and repeat steps 3 to 7. A new kernel, loader or tool
 and a changed file of `config/slop` or of the scripts in the locks need them too.
@@ -539,11 +540,14 @@ where again only an owner merges, tags, signs and publishes:
    only when the fixed version is published; then clients can still build the recipes, although
    the message says that they cannot.
 7. **Owner:** say in the announcement who has to do what:
-   - The programs of an installed image are fixed by a new image. They are not installed packages,
+   - **A system installed from the ISO:** `spam update` and `spam upgrade` as `root`, then a restart. `/init` and the
+     programs in `/bin` are links into the packages, and `/bin/passwd` is renewed at the next start (D-284). Until
+     the restart PID 1 and the running services are still the old programs. The kernel is in no package.
+   - **`slopinux.img` and Live** are fixed by a new image. Their programs are not installed packages,
      so `spam upgrade` does not change them and `spam check` does not warn about them. For
      logins, `spam install NAME` puts the fixed program before the one in `/bin`, with `--system`
      for all users; `/init`, the services, the login and `passwd` stay those of the image (D-243).
-   - `spam update` and `spam upgrade` fix the packages that somebody installed.
+   - `spam update` and `spam upgrade` also fix the packages that users installed for themselves.
    - Programs that users compiled themselves must be compiled again with the new `slopcc`.
 
 ## What this repository takes from the components

@@ -407,6 +407,12 @@ def test_without_recipe():
     check(status == 1 and "no placeholder @SHA256@" in output, output)
 
 
+def finds_sloplibc(entry):
+    """Whether this build dependency is a slopcc that finds the package sloplibc: 0.1.2 is the first (D-261)."""
+    version = re.fullmatch(r"slopcc@(?:>=)?(\d+)\.(\d+)\.(\d+)", entry)
+    return version is not None and tuple(map(int, version.groups())) >= (0, 1, 2)
+
+
 def test_recipes():
     """The recipes of the components ask for exactly the packages that they use."""
     scripts = sorted(ROOT.glob("recipes/*/build.sh.in"))
@@ -416,9 +422,11 @@ def test_recipes():
         asks = {entry.partition("@")[0] for entry in build}
         uses = set(re.findall(r"/deps/([a-z0-9-]+)", script.read_text()))
         check(uses == asks, f"{script} uses {sorted(uses)} and asks for {sorted(asks)}")
-        # The first slopcc that finds the package sloplibc is 0.1.2 (D-261).
-        check(all(re.fullmatch(r"slopcc@(>=)?0\.(1\.[2-9]|[2-9]\.\d+)", entry) for entry in build
-                  if entry.partition("@")[0] == "slopcc"), f"{script} asks for {build}")
+        check(all(finds_sloplibc(entry) for entry in build if entry.partition("@")[0] == "slopcc"),
+              f"{script} asks for {build}")
+    for entry, right in (("slopcc@>=0.1.2", True), ("slopcc@0.1.10", True), ("slopcc@>=0.10.0", True),
+                         ("slopcc@>=1.0.0", True), ("slopcc@>=0.1.1", False), ("slopcc@0.0.9", False), ("slopcc", False)):
+        check(finds_sloplibc(entry) == right, f"finds_sloplibc({entry})")
 
 
 def library(name, headers, recipe=True):
