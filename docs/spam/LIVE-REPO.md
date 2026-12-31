@@ -15,12 +15,13 @@ spam install slophello
 
 ## Contents of `dev`
 
-Checked with a `spam` client on 2026-12-29 (targets version 19). `community` is empty.
+Checked with a `spam` client on 2026-12-31 (targets version 21). `community` is empty.
 
 | Package | Archive SHA-256 | Publisher key |
 |---|---|---|
 | `slophello` 1.0.0 | `31d934339ef2741e2e44397450e35ff000fa3283cefdb6e09d9e287d31d0c5eb` | `090553d0…` |
 | `slophello` 1.0.1, also as a recipe | `caf0c837d362ab5a834ea546c57096a6815fc8c766df03972b6059c67aea6d56` | `090553d0…` |
+| `slophello` 1.0.2, also as a recipe | `e223c07bd8673a8b9ac653054be22b1fe3831034d5724f54c3467ff7836d845f` | `3a9dc2f8…` |
 | `slopcc` 0.1.0, without `cc` | `b8a192107775677b9c24dca4f5f0a0ba7d5591b9d20b155c8b4e0272b4dbc7df` | `10938817…` |
 | `slopcc` 0.1.1, the first with `cc` | `2bcd47c6bdab241df30f297fa2e6825feceddeee3c5eafe61a1b857a41899e5d` | `3a9dc2f8…` |
 | `slopcc` 0.1.2, also as a recipe | `2e21d25085d675a0edbf16e39b9c2f609762bfedd2afc3dd930f9b5814627c27` | `3a9dc2f8…` |
@@ -31,28 +32,44 @@ Checked with a `spam` client on 2026-12-29 (targets version 19). `community` is 
 | `slopbox` 0.1.1, also as a recipe | `e9312032001bf26c49b349cbe4d8917c212d36957d0cf949360567b4484cac39` | `3a9dc2f8…` |
 | `slopbox` 0.1.2, also as a recipe | `a2a75734fc301be50093cf2b47081f1b097412a1a5a5a31d967b512c488825cc` | `3a9dc2f8…` |
 | `slopbox` 0.1.3, also as a recipe | `d914cdf979cec988a0a5b00737b151180cdd500e72d04e94a0412685b03cb635` | `3a9dc2f8…` |
+| `slopbox` 0.1.4, also as a recipe | `091440a404b677e747c536811911bd2901405e7ce136a355f56433836c30f071` | `3a9dc2f8…` |
 | `slopcrypto` 0.1.0, also as a recipe | `479aad35524fb644043ecdbafb592408407c2945bc7f2aed755f701a8bb6d106` | `3a9dc2f8…` |
 | `slopctl` 0.1.1, also as a recipe | `631242e3e4eba9b2c19e8e6a9af40d2cedda96f714b123d73544840c6cacd8fd` | `3a9dc2f8…` |
+| `slopctl` 0.1.2, also as a recipe | `2da34473ff779bd2027ea0ca18f9e1d0d1fc8c5de848cd567b789e41cde4db7e` | `3a9dc2f8…` |
 | `slopdisk` 0.1.0, also as a recipe | `40ec72bd0c1e6ae6886b60fbaf9898d6fd820cf6d7cc2d308726dc32bad3afdd` | `3a9dc2f8…` |
+| `slopdisk` 0.1.1, also as a recipe | `9b3e86a375f20669b1bddc4186757854ecce6cbfbe7e311591cf8d3c8245f2c5` | `3a9dc2f8…` |
 | `slopfetch` 0.1.3, also as a recipe | `82ee67956b99f52606e8a8d56d1797ee6a6ab54cd1afd85d88831d2115576902` | `3a9dc2f8…` |
 | `slopfetch` 0.1.4, also as a recipe | `37d39032aa904fcdacad04169b2aa3c11bf7f06a95132d52a0dc210020644422` | `3a9dc2f8…` |
 | `slopfetch` 0.1.5, also as a recipe | `09580b8c221469b72d92643a44434d1e3a92a1fbdbfc5d37b00525035ae915d1` | `3a9dc2f8…` |
+| `slopfetch` 0.1.6, also as a recipe | `c58cd2276ca343e554320c76497e765e7aefbd67b3c7a2240f4cd4ea92ae68aa` | `3a9dc2f8…` |
 | `slopgfx` 0.1.1, also as a recipe | `54946871ec45c8027b32ae46f28e27ccc253f5d78c6f6911f05a9e5b460a4130` | `3a9dc2f8…` |
+| `slopgfx` 0.1.2, also as a recipe | `d4914348b1b880cb70f3dc6dbf429c0a0acc8a89de9cff4a2bee252041c78234` | `3a9dc2f8…` |
 | `slopinit` 0.1.1, also as a recipe | `3e42bf2d283559e5a83d23dbd642a89e5ab2dcc53ef2e453daabebe542da060f` | `3a9dc2f8…` |
+| `slopinit` 0.1.2, also as a recipe | `0f0c0a13b2336bb76e25f79e27ab03e21cc95bf4cc7a5762c7aae8e2fa467c18` | `3a9dc2f8…` |
 | `slopinstall` 0.1.0, also as a recipe | `e9948c219edd83d959b8a4458b53d8e3e0849b807c61b6aed9a51ca775905d4b` | `3a9dc2f8…` |
 | `slopinstall` 0.2.0, also as a recipe | `9699b6817f8852455b006f4060ae8a7d4dbdd57d343594d34b9066f5b060f518` | `3a9dc2f8…` |
+| `slopinstall` 0.2.1, also as a recipe | `d24e57a81d694d7a45665379de069c73332e15a90d3940eb405bc305262b9ea2` | `3a9dc2f8…` |
 | `sloplibc` 0.1.0, also as a recipe | `923907db84d95f64131ad1219970fa2e70383f8850b239a2507d56a2aa143d7f` | `3a9dc2f8…` |
+| `sloplibc` 0.1.1, also as a recipe | `fd391ab8181f46c1c691490cd7ea49f5fd4938a3c728b364d06dd06cb63fbd27` | `3a9dc2f8…` |
 | `sloplog` 0.1.1, also as a recipe | `dbe03452ad3c80bad71e61209656b371a5767b57424b015de579444f504f13b3` | `3a9dc2f8…` |
+| `sloplog` 0.1.2, also as a recipe | `7083cfc9e0c0fd764337982007d45d58c82a63ef5868248ac7594c643fef1d12` | `3a9dc2f8…` |
 | `sloplogd` 0.1.1, also as a recipe | `4de4021751158856924b83ada6765325f6f36887f485e47fc38d8fa331c6fc56` | `3a9dc2f8…` |
+| `sloplogd` 0.1.2, also as a recipe | `eaffc23675b831d57082022eba37a86fc09029f16ce3f7b583cbbf4b1ef5e41c` | `3a9dc2f8…` |
 | `slopmatrix` 0.1.0, also as a recipe | `67c70cd5866b98ff1c7c03c533b633683df45b35adb4c309a5b04a91cf86b57d` | `3a9dc2f8…` |
 | `slopmatrix` 0.1.1, also as a recipe | `22de5070455e04b9c9ad8a90474d9f071109c060f3e56b0a75e077540ff72004` | `3a9dc2f8…` |
+| `slopmatrix` 0.1.2, also as a recipe | `752a17a197392f317c1b500189e597a8cac0248532a6b43f743769b6ea8de116` | `3a9dc2f8…` |
 | `slopnet` 0.1.1, also as a recipe | `8c4dff241e4d26f474fb812e64b7491d05e3926b9595e09adfced684c937f62f` | `3a9dc2f8…` |
+| `slopnet` 0.1.2, also as a recipe | `44e2533a56a2bec18beee94ed9f664816b8622510c5ea4c90007acc6af7f2200` | `3a9dc2f8…` |
 | `slopsetup` 0.1.0, also as a recipe | `9bb430093cf2b035c74d50d4369e1b2e1416393361d91c04dbde7187fc5f9f8e` | `3a9dc2f8…` |
+| `slopsetup` 0.1.1, also as a recipe | `dc4eb758df60c8094d96784e7a264dac35feb1cec8f6755c0afe5fe93a795bd4` | `3a9dc2f8…` |
 | `slopsh` 0.1.1, also as a recipe | `30378849ca615a72522a8c8d52a1ebbdb49533df6ea4a748d7700daef29f3f42` | `3a9dc2f8…` |
+| `slopsh` 0.1.2, also as a recipe | `c0ed5528a1e40173acf8f252a2a4d7ac6a0cb7b710160e6e02ed5c7df1009cf2` | `3a9dc2f8…` |
 | `slopuser` 0.1.1, also as a recipe | `8b6af7c017798ec0372ade252cca485f6c1434dfba9bcebd6775ff733e9231f7` | `3a9dc2f8…` |
+| `slopuser` 0.1.2, also as a recipe | `b103c84a7d2b8c3f30a582fa777d4ad92c8b77b5980dcd871cbc070f4bf65c9c` | `3a9dc2f8…` |
 | `spam` 0.1.1 | `8a5e5a4534fdaf43da64fdd5776fc203e2b605114cb9e40cbfcc8b60904f476b` | `3a9dc2f8…` |
 | `spam` 0.2.0 | `6c1927cc1e02f8cb67e040f9a769f7368af0dd1e1f5f9ace45b948350352e090` | `3a9dc2f8…` |
 | `spam` 0.2.1 | `a34ffea8b0d228967f1e023122134aae24d3e42fbba77aa00ee6cac3f069d831` | `3a9dc2f8…` |
+| `spam` 0.2.2 | `868d8afc311f366b1f71fabe73915c87ebbe874c6660cde0df62ac225e1917dc` | `3a9dc2f8…` |
 
 `slopfetch` is the first program released from a repository of its own that was made with the
 SDK: the tag `v0.1.3` in [Slopinux/slopfetch](https://github.com/Slopinux/slopfetch). On the day of
@@ -122,6 +139,12 @@ On the same day followed `slopfetch` 0.1.4, then 0.1.5, which counts only the in
 upgraded `slopbox`, `slopcc` and `slopfetch` together and went back, and built all three from their recipes. The
 five tools, the library and `start.o` that `slopcc` made of itself had the bytes of the published package.
 
+On 2026-12-31 came the round made with SDK 5 (D-288): sixteen programs, each from the tag in its own repository, most
+of them with fixes from two tests of the whole system ([#631](https://github.com/Slopinux/slopinux/issues/631)). Their
+recipes take the C library from the package `sloplibc`, whose 0.1.1 had come the evening before. An ordinary user in
+QEMU installed the fifteen that have a recipe from `dev` and built them with `slopcc` 0.1.3. Every program had the bytes
+that a `slopcc` without the library gives (D-261).
+
 `slopcc-bootstrap` is only for building `slopcc`, whose recipe names it. It has the same files, so SPAM
 refuses to install both in one profile. A program built with `cc`:
 
@@ -132,14 +155,15 @@ cc hello.c -o hello
 
 ## Contents of `core`
 
-The packages of the base system and `slopcc` (targets version 9), signed with the publisher key `3a9dc2f8…` and
+The packages of the base system, `slopcc` and `sloplibc` (targets version 10), signed with the publisher key `3a9dc2f8…` and
 there only as binaries: the recipes follow (D-275). Twelve were published as 0.1.0 on 2026-12-26, each
 made from the tag `NAME-v0.1.0` here, commit `9ef32c85`. On 2026-12-28 `slopsetup` and `slopinstall`
 0.1.0 followed, and 0.1.1 of the nine components that had their first release from their own
 repository. On 2026-12-29 came `spam` 0.2.0, `slopdisk` 0.1.0, `slopbox` 0.1.2, `slopuser` 0.1.1 and `slopbase`
 0.1.0, then, after the change of the installer (D-284), `slopinstall` 0.2.0, `spam` 0.2.1 and `slopcc` 0.1.2, and at
-last `slopbox` and `slopcc` 0.1.3. All but the twelve are the same archives as in `dev`. `slopcc` is in no image; a
-user installs it.
+last `slopbox` and `slopcc` 0.1.3. On 2026-12-31 the thirteen programs that were made with SDK 5 followed (D-288),
+and `sloplibc` 0.1.1, which the next `slopcc` needs (D-261). All but the twelve are the same archives as in `dev`.
+`slopcc` and `sloplibc` are in no image; a user installs them.
 
 | Package | Archive SHA-256 |
 |---|---|
@@ -148,32 +172,46 @@ user installs it.
 | `slopbox` 0.1.1 | `e9312032001bf26c49b349cbe4d8917c212d36957d0cf949360567b4484cac39` |
 | `slopbox` 0.1.2 | `a2a75734fc301be50093cf2b47081f1b097412a1a5a5a31d967b512c488825cc` |
 | `slopbox` 0.1.3 | `d914cdf979cec988a0a5b00737b151180cdd500e72d04e94a0412685b03cb635` |
+| `slopbox` 0.1.4 | `091440a404b677e747c536811911bd2901405e7ce136a355f56433836c30f071` |
 | `slopcc` 0.1.2 | `2e21d25085d675a0edbf16e39b9c2f609762bfedd2afc3dd930f9b5814627c27` |
 | `slopcc` 0.1.3 | `cb4afd4e451f0474377e984ad0a7756545f4dc476c75aac6e09325481fb2a081` |
 | `slopctl` 0.1.0 | `a72979ab3907b79d126ba2d97b7c2f67ef7e8b4def6e76474ebc035f158cf97c` |
 | `slopctl` 0.1.1 | `631242e3e4eba9b2c19e8e6a9af40d2cedda96f714b123d73544840c6cacd8fd` |
+| `slopctl` 0.1.2 | `2da34473ff779bd2027ea0ca18f9e1d0d1fc8c5de848cd567b789e41cde4db7e` |
 | `slopdisk` 0.1.0 | `40ec72bd0c1e6ae6886b60fbaf9898d6fd820cf6d7cc2d308726dc32bad3afdd` |
+| `slopdisk` 0.1.1 | `9b3e86a375f20669b1bddc4186757854ecce6cbfbe7e311591cf8d3c8245f2c5` |
 | `slopgfx` 0.1.0 | `565a93bd8b695b9065ad4818ed35c7b55f05071450b11776436cbfa6f0a8d5b7` |
 | `slopgfx` 0.1.1 | `54946871ec45c8027b32ae46f28e27ccc253f5d78c6f6911f05a9e5b460a4130` |
+| `slopgfx` 0.1.2 | `d4914348b1b880cb70f3dc6dbf429c0a0acc8a89de9cff4a2bee252041c78234` |
 | `slopinit` 0.1.0 | `b0d2671e2330029290f43c0300fce9c0a4a229d49aecb76985fa524bae7e04cc` |
 | `slopinit` 0.1.1 | `3e42bf2d283559e5a83d23dbd642a89e5ab2dcc53ef2e453daabebe542da060f` |
+| `slopinit` 0.1.2 | `0f0c0a13b2336bb76e25f79e27ab03e21cc95bf4cc7a5762c7aae8e2fa467c18` |
 | `slopinstall` 0.1.0 | `e9948c219edd83d959b8a4458b53d8e3e0849b807c61b6aed9a51ca775905d4b` |
 | `slopinstall` 0.2.0 | `9699b6817f8852455b006f4060ae8a7d4dbdd57d343594d34b9066f5b060f518` |
+| `slopinstall` 0.2.1 | `d24e57a81d694d7a45665379de069c73332e15a90d3940eb405bc305262b9ea2` |
+| `sloplibc` 0.1.1 | `fd391ab8181f46c1c691490cd7ea49f5fd4938a3c728b364d06dd06cb63fbd27` |
 | `sloplog` 0.1.0 | `7c863e27d536084b06d8ffa8e59a66c3905c8f256bf893b6df33887962bbc4f1` |
 | `sloplog` 0.1.1 | `dbe03452ad3c80bad71e61209656b371a5767b57424b015de579444f504f13b3` |
+| `sloplog` 0.1.2 | `7083cfc9e0c0fd764337982007d45d58c82a63ef5868248ac7594c643fef1d12` |
 | `sloplogd` 0.1.0 | `c3de55d607290503369168a5a56707fba511c119f173f59f34c6043987a3f3a3` |
 | `sloplogd` 0.1.1 | `4de4021751158856924b83ada6765325f6f36887f485e47fc38d8fa331c6fc56` |
+| `sloplogd` 0.1.2 | `eaffc23675b831d57082022eba37a86fc09029f16ce3f7b583cbbf4b1ef5e41c` |
 | `slopnet` 0.1.0 | `8aa65b2da728f94fbeb963faff0569b76fd8581604948242bf356d5df22a32a1` |
 | `slopnet` 0.1.1 | `8c4dff241e4d26f474fb812e64b7491d05e3926b9595e09adfced684c937f62f` |
+| `slopnet` 0.1.2 | `44e2533a56a2bec18beee94ed9f664816b8622510c5ea4c90007acc6af7f2200` |
 | `slopsetup` 0.1.0 | `9bb430093cf2b035c74d50d4369e1b2e1416393361d91c04dbde7187fc5f9f8e` |
+| `slopsetup` 0.1.1 | `dc4eb758df60c8094d96784e7a264dac35feb1cec8f6755c0afe5fe93a795bd4` |
 | `slopsh` 0.1.0 | `4c9f3291350f1b0205ed009d449f69ecfa55601e1c8b674c28a7722df6a58942` |
 | `slopsh` 0.1.1 | `30378849ca615a72522a8c8d52a1ebbdb49533df6ea4a748d7700daef29f3f42` |
+| `slopsh` 0.1.2 | `c0ed5528a1e40173acf8f252a2a4d7ac6a0cb7b710160e6e02ed5c7df1009cf2` |
 | `slopuser` 0.1.0 | `9dfbfdf90ebf5a779ff28fcb8667cb308034e40d2040a6a3d10bc49cc4b232e8` |
 | `slopuser` 0.1.1 | `8b6af7c017798ec0372ade252cca485f6c1434dfba9bcebd6775ff733e9231f7` |
+| `slopuser` 0.1.2 | `b103c84a7d2b8c3f30a582fa777d4ad92c8b77b5980dcd871cbc070f4bf65c9c` |
 | `spam` 0.1.0 | `b89f2b06b35a85c79ef2ca7002b9998d82cb9692bfd2feb88863c5382bc30339` |
 | `spam` 0.1.1 | `8a5e5a4534fdaf43da64fdd5776fc203e2b605114cb9e40cbfcc8b60904f476b` |
 | `spam` 0.2.0 | `6c1927cc1e02f8cb67e040f9a769f7368af0dd1e1f5f9ace45b948350352e090` |
 | `spam` 0.2.1 | `a34ffea8b0d228967f1e023122134aae24d3e42fbba77aa00ee6cac3f069d831` |
+| `spam` 0.2.2 | `868d8afc311f366b1f71fabe73915c87ebbe874c6660cde0df62ac225e1917dc` |
 
 `stage10-firstboot` and `stage10-install` 0.1.0, the old names of `slopsetup` and `slopinstall` (D-279), were there
 too. The owners removed them on 2026-12-28 with `spam repo unpublish`, because nothing uses them. The signed list
@@ -188,6 +226,8 @@ all with `spam upgrade`. On 2026-12-29, with the five new ones, the images passe
 `slopbox`, `slopuser` and `spam`, and `spam bootstrap` filled an empty directory with `slopbase` and its ten packages. Later that day the images of the new
 installer (D-284) were built from a copy of `core` with the last versions, passed their boot tests and installed a
 system. From `core` itself a user upgraded `spam` and `slopinstall`, and a program that its `slopcc` had built ran.
+On 2026-12-31 an installed system in QEMU took all ten new programs from `core` with `spam upgrade` and started again with
+them. With the same packages from a local repository, `spam rollback` led back to the old ones, which also started.
 
 ```sh
 spam repo add core https://spam.piwo.ovh/core --root-sha256 648d15558cb0952f1e836af87016b7a8ec06dd34172dea227b67190c5866804f --ca ~/gts-root-r4.pem
@@ -196,7 +236,7 @@ spam update
 
 ## Contents of `extra`
 
-Programs that are no part of the base system (targets version 3). They are the same archives as in `dev`, each also
+Programs that are no part of the base system (targets version 4). They are the same archives as in `dev`, each also
 as a recipe. To build from a recipe a user also needs `core`, for `slopcc` (D-268). In QEMU a user with both channels
 upgraded `slopfetch` 0.1.4 and built 0.1.5 from its recipe.
 
@@ -204,6 +244,7 @@ upgraded `slopfetch` 0.1.4 and built 0.1.5 from its recipe.
 |---|---|
 | `slopfetch` 0.1.4 | `37d39032aa904fcdacad04169b2aa3c11bf7f06a95132d52a0dc210020644422` |
 | `slopfetch` 0.1.5 | `09580b8c221469b72d92643a44434d1e3a92a1fbdbfc5d37b00525035ae915d1` |
+| `slopfetch` 0.1.6 | `c58cd2276ca343e554320c76497e765e7aefbd67b3c7a2240f4cd4ea92ae68aa` |
 
 ```sh
 spam repo add extra https://spam.piwo.ovh/extra --root-sha256 2890c3ee4bcd0830d4154e4917bc784cab94d57a01de76273f655edf9c2d219d --ca ~/gts-root-r4.pem
@@ -262,9 +303,9 @@ is part of the package. A library's directory also has `NAME-VERSION.tar.gz`, it
 an owner adds to the tag's release page on GitHub (D-254, D-261). A directory with a file
 `TEST-ONLY` is never published here (D-265).
 
-`slophello` releases are built and signed with their package key by GitHub Actions in
-[their own repository](https://github.com/Slopinux/slophello). They reach `dev` only when
-an owner signs the `targets` metadata; the server no longer imports them by itself.
+`slophello` 1.0.0 and 1.0.1 were signed by GitHub Actions in
+[their own repository](https://github.com/Slopinux/slophello), with a key of their own. From 1.0.2 on an owner signs
+its releases like all others.
 
 A release of `slopcc`, from the tag `vX.Y.Z` in its own repository, has such a directory for each of its
 two packages, `release/slopcc` and `release/slopcc-bootstrap`; the second has no `recipe/` (D-255). Sign
