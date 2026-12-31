@@ -213,7 +213,7 @@ def repository_files(image, checkout):
     found = {}
     roots = [IMAGES[image].root, *([stage10.INSTALLED] if image == "installer" else [])]
     for source in [*(file for root in roots for file in stage10.configuration(root).values()),
-                   *scripts()]:
+                   *(stage10.licences().values() if image != "stage6" else ()), *scripts()]:
         name = source.relative_to(ROOT)
         copied = checkout / name
         copied.parent.mkdir(parents=True, exist_ok=True)

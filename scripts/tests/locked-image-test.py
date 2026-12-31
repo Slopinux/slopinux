@@ -661,6 +661,10 @@ def host():
         words = {text.split()[1] for text in path.read_text().splitlines() if text.startswith("kernel ")}
         check(words in (set(), {"vmlinuz", *stage10.NOTICES}),
               f"packages/{path.name} has a kernel without its licence: {words}")
+        # And the licences of the rest (D-294).
+        names = {text.split()[1] for text in path.read_text().splitlines() if text.startswith("file ")}
+        missing = {source.relative_to(ROOT).as_posix() for source in stage10.licences().values()} - names
+        check(not missing, f"packages/{path.name} does not name {missing}")
     refused("installer", "loader BOOTX64.EFI: locked - ", loader=other / "loader")
     refused("installer", "--metadata: No such file", metadata=other / "missing")
     refused("live", "--loader: No such file", loader=other / "missing")
@@ -900,6 +904,12 @@ def media():
                 row = rows.get(f"esp/licenses/linux/{name}")
                 check(row and row["CONTENT"] == hashlib.sha256(content).hexdigest(),
                       f"{report} has not {name} of its kernel: {row}")
+    for report in ("slopinux.img", "slopinux.iso", "slopinux.iso.disk", "slopinux-live.iso"):
+        rows = image_contents.read(out / f"{report}.report")[0]
+        for name, source in stage10.licences().items():
+            row = rows.get(f"esp/licenses/{name}")
+            check(row and row["CONTENT"] == digest(source) and row["SOURCE"] == source.relative_to(ROOT).as_posix(),
+                  f"{report} has not the licence {name}: {row}")
     boot(out / "slopinux.img")
     two_disks(repository, make, locks)
 

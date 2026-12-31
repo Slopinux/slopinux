@@ -311,6 +311,7 @@ one and mark the old one `Superseded by D-NNN`.
 | D-291 | An installed system connects at boot and adds the repository `core` (completes D-284) | project (this file) |
 | D-292 | What the images set for the kernel, and a disk that may have any name | project (this file) |
 | D-293 | Ordinary users may make user namespaces, because `spam build` needs them | project (this file) |
+| D-294 | The images have the licence of everything in them (completes D-289) | project (this file) |
 
 ---
 
@@ -4574,3 +4575,24 @@ one and mark the old one `Superseded by D-NNN`.
   4. A service that runs as root and prepares the sandbox: more code with root's rights than the problem that it solves.
 - **When to look at it again:** if other people than the owner of a computer get accounts on it, or if `spam build` gets
   another sandbox.
+
+## D-294 — The images have the licence of everything in them (completes D-289)
+
+- **Date:** 2026-12-31 · **Status:** ZBager agreed to put the texts on the download page and into the next images
+  (#641). How is proposed for review.
+- **Problem:** the first ISOs have the kernel's licence, but no other. Slopinux is under the MIT licence, whose text has to be in
+  every copy. `spam` contains parts of Rust's libraries `core` and `alloc`. They are not ours, and they are under the
+  MIT licence too, with tables under the licence of Unicode.
+- **Choice:**
+  1. The boot partition of every medium and disk has `licenses/README.txt`, which says what is under which licence,
+     `slopinux/LICENSE`, and `rust/LICENSE-MIT` and `rust/Unicode-3.0.txt`, beside the kernel's `linux/` (D-289).
+  2. The texts of Rust are in `config/slop/licenses/rust/`, as they are in Rust 1.96.0, which `spam` 0.2.2 is built
+     with. Rust offers its libraries under the MIT licence or the Apache licence 2.0, and the shorter one is enough.
+  3. The locks name these files, and `locked-image-test` refuses a committed lock without them.
+- **How to see what is in a program:** the linker map of `spam` names the objects that stay in it. They are from `core` and
+  `alloc`. `compiler_builtins`, which has other licences too, leaves nothing in it.
+- **Alternatives:** the texts only on the website: whoever gets a copy of an ISO would not have them. In each package:
+  right for `spam`, with its next release, but the loader and the settings are in no package, and Live has only
+  programs of the packages.
+- **Limits:** a new Rust in CI, or a second program in Rust in the images, needs a look at these texts again. SlopBoot
+  in Rust (Slopinux/slopboot#2) would be one.
