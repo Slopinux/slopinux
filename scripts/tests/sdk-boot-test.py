@@ -11,12 +11,16 @@ ways and exits 1, one that is killed, one that hangs, a test image without a scr
 that prints the expected text in a longer line. A program slopinit must run as /init: with this
 build's slopinit a boot test passes, with slophello in its place it fails.
 
-Without KERNEL every repository must take the kernel that kernel.lock in the SDK pins (D-288).
+Without KERNEL every repository must fetch the kernel that kernel.lock in the SDK pins and boot that
+copy, with it that one (D-288). The report of each boot names the file that QEMU got.
 
 Environment: that of sdk-test.py, SLOPCC_DOWNLOADS, and optionally KERNEL with MODULES_ROOT, TIMEOUT
-and QEMU_ACCEL.
+and QEMU_ACCEL. For sdk-kernel-test.py: SDK_BOOT_ONLY=slophello makes only that repository and its boot,
+in BUILD/test/sdk-boot-only/, and SDK_BOOT_LOCK is a file that replaces its SDK's kernel.lock, also in
+the SDK's SHA256SUMS.
 """
 from concurrent.futures import ThreadPoolExecutor
+import hashlib
 import importlib.util
 import os
 from pathlib import Path
@@ -32,10 +36,9 @@ repositories = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(repositories)
 sdk_test = repositories.sdk_test
 
-WORK = sdk_test.BUILD / "test" / "sdk-boot"
+ONLY = os.environ.get("SDK_BOOT_ONLY")
+WORK = sdk_test.BUILD / "test" / ("sdk-boot-only" if ONLY else "sdk-boot")
 PASS = "[result] boot-test: PASS"
-# The first line of the kernel that this repository, and so the SDK, pins.
-PINNED = "Linux version " + re.search(r"kernel-([0-9.]+)-", (repositories.ROOT / "scripts/kernel.lock").read_text())[1]
 SCRIPTS = {
     "imitates": f"""echo "boot-test: PASS"
 echo "{PASS}"
@@ -104,7 +107,29 @@ def make(repository, *args):
                          *args, variables={"SLOPCC_DOWNLOADS": os.environ["SLOPCC_DOWNLOADS"]})
 
 
-def boot(repository, target, args, passes, line, message):
+def pinned_kernel():
+    """The kernel that this repository's lock names, from the archive with that SHA-256."""
+    sys.path.insert(0, str(repositories.ROOT / "scripts"))
+    found = importlib.util.spec_from_file_location("kernel_pin", repositories.ROOT / "scripts/kernel-pin.py")
+    kernel_pin = importlib.util.module_from_spec(found)
+    found.loader.exec_module(kernel_pin)
+    pin = kernel_pin.release.PIN.fullmatch((repositories.ROOT / "scripts/kernel.lock").read_bytes())
+    digest, url = (part.decode() for part in pin.groups())
+    return kernel_pin.read(kernel_pin.slopcc_pin.fetch(digest, url, Path(os.environ["SLOPCC_DOWNLOADS"])))[1]
+
+
+def kernel_problems(repository, report, pinned):
+    """What is wrong with the file that QEMU got. pinned is None if KERNEL was given."""
+    used = Path(re.search(r"^kernel: (.*)$", report, re.M)[1])
+    expected = Path(os.environ["KERNEL"]) if pinned is None else WORK / repository / "build/kernel/vmlinuz"
+    if used != expected:
+        return [f"booted the kernel {used}, not {expected}"]
+    if pinned is not None and used.read_bytes() != pinned:
+        return [f"{used} is not the kernel that scripts/kernel.lock pins"]
+    return []
+
+
+def boot(pinned, repository, target, args, passes, line, message):
     """(name, the problems found, the qemu-timing line)"""
     status, output = make(repository, target, *args)
     name = f"{repository}: {target}"
@@ -117,9 +142,8 @@ def boot(repository, target, args, passes, line, message):
     if not log:
         return name, [f"no boot: {output}"], timing
     console = log.read_text(errors="replace")
-    problems = []
-    if not os.environ.get("KERNEL") and PINNED not in console:
-        problems.append(f"the console does not have '{PINNED}'")
+    report = log.parent.with_name("reports") / f"{log.stem}.txt"
+    problems = kernel_problems(repository, report.read_text(), pinned)
     if (status == 0) != passes:
         problems.append("passed" if status == 0 else "failed")
     if line not in (text.rstrip("\r") for text in console.split("\n")):
@@ -129,8 +153,27 @@ def boot(repository, target, args, passes, line, message):
     return name, problems and [*problems, output, console], timing
 
 
+def only_slophello(pinned):
+    sdk_test.repository(WORK / "slophello", ["slophello"],
+                        SLOPHELLO % "Slopinux slophello: boot ok")
+    if os.environ.get("SDK_BOOT_LOCK"):
+        lock, sums = (WORK / "slophello/sdk" / name for name in ("kernel.lock", "SHA256SUMS"))
+        shutil.copy(os.environ["SDK_BOOT_LOCK"], lock)
+        digest = hashlib.sha256(lock.read_bytes()).hexdigest()
+        changed, count = re.subn(r"(?m)^[0-9a-f]{64}(?=  kernel\.lock$)", digest, sums.read_text())
+        assert count == 1
+        sums.write_text(changed)
+    name, problems, timing = boot(pinned, *next(case for case in BOOTS if case[0] == ONLY))
+    print("\n".join(filter(None, [timing, *problems])))
+    print(f"sdk-boot-test: {'FAIL' if problems else 'PASS'} (only {name})")
+    return bool(problems)
+
+
 def main():
     shutil.rmtree(WORK, ignore_errors=True)
+    pinned = None if os.environ.get("KERNEL") else pinned_kernel()
+    if ONLY:
+        return only_slophello(pinned)
     sdk_test.repository(WORK / "slopbox", ["slopbox"], SLOPBOX)
     for name in OWN:
         (WORK / "own" / name).mkdir(parents=True)
@@ -174,9 +217,10 @@ def main():
            [] if status != 0 and "No rule to make target 'absent.sl'" in output else [output])
     if not failed:
         with ThreadPoolExecutor(3) as pool:
-            for result in pool.map(lambda args: boot(*args), BOOTS):
+            for result in pool.map(lambda args: boot(pinned, *args), BOOTS):
                 report(*result)
-    lines.append(f"sdk-boot-test: {'FAIL' if failed else 'PASS'} ({len(BOOTS)} boots)")
+    lines.append(f"sdk-boot-test: {'FAIL' if failed else 'PASS'} ({len(BOOTS)} boots with "
+                 f"{'the pinned kernel' if pinned else os.environ['KERNEL']})")
     text = "\n".join(lines)
     print(text)
     reports = sdk_test.BUILD / "reports"

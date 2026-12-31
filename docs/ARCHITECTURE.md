@@ -907,6 +907,7 @@ Targets, created as the stages need them:
 | `make run-recipe-test` | Run small recipes with the SDK's `run-recipe.py`, and refuse those that make something else (D-280, run by `make check`) | — |
 | `make repository-tests` / `make repository-test-NAME` | Try every component's repository / one at its pinned commit with the SDK made here, and release it there (D-249, D-287, run by `make check`) | — |
 | `make run-test-sdk` | Boot the components in their own repositories and `slophello` from the archive, and boots that must fail (D-240, D-246) | — |
+| `make run-test-sdk-kernel` | Which kernel `run-test-sdk` boots: the pinned one, `KERNEL=FILE`, or none with a broken pin (D-288) | — |
 | `make release-test` | Make `slophello`'s release inputs with `scripts/release.py` and try the release (D-241, run by `make check`) | — |
 | `make component-ci-test` | Compare the shared workflows with `ci.yml` (D-242, run by `make check`) | — |
 | `make run-test-stage6-system` | Boot the root image twice: create bob and a journal record, then log in as bob/alice, check the per-user service and read the record with `sloplog` | 6 |

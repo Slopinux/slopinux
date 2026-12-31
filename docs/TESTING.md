@@ -516,7 +516,8 @@ reports are in `build/source/build/reports/`. A component's own suites run in it
   take minutes and run in its CI. A boot has the time limit of the component's repository, unless
   `TIMEOUT` is given here: 60 s, for `slopuser` 300 s. `sloplibc` has no such script and boots `libc-test`
   with `make run-test-libc`. Without `KERNEL=FILE` here each repository must fetch and boot the kernel that the
-  SDK pins (D-288): the console has to show its version. The two programs of Stage 10 boot twice: alone as PID 1, where they must
+  SDK pins (D-288): the report of the boot has to name the repository's own copy, and that has to be the kernel
+  in the archive that `scripts/kernel.lock` names. The two programs of Stage 10 boot twice: alone as PID 1, where they must
   give up and power off, and with their `boot.sl`. `slophello` must boot as PID 1 from its own directory and
   the unpacked archive. With this build's `slopinit` as the component's program a boot test
   must pass.
@@ -526,6 +527,10 @@ reports are in `build/source/build/reports/`. A component's own suites run in it
   the expected text only as part of a longer line, and `slophello` in the place of
   `slopinit`. A script file that does not exist must
   stop make before a boot. Up to three guests run at a time.
+- `make run-test-sdk-kernel` (the last of `run-tests`) — which kernel `run-test-sdk` boots, only with `slophello`'s
+  repository. It starts the real target here and in the tree with the sources. An ordinary run boots the
+  repository's own copy of the pinned kernel. With a broken `kernel.lock` in the SDK it fails without a boot. With
+  `KERNEL=FILE` it boots that file and fetches nothing. Another kernel with the same version is refused.
 - `make component-ci-test` (part of `check`) — the reusable workflow for components names the
   container image and package snapshot of `ci.yml`, can only read and uses no secret, and
   `sdk-release.yml` publishes only the archive that a successful run of `ci.yml` on main kept
@@ -611,14 +616,14 @@ reports are in `build/source/build/reports/`. A component's own suites run in it
   running at the kill. Boot 4 also logs in as alice and must power off cleanly. The
   exact cut point varies with timing; what the suite does does not. The same scenario
   against an image built without the journal is recorded in D-080.
-- `make run-tests` — runs every QEMU suite (forty-eight: `run-test`,
+- `make run-tests` — runs every QEMU suite (forty-nine: `run-test`,
   `run-test-libc`, `run-test-libc-ubsan`, the five slopinit suites, `run-test-slopsh`,
   `run-test-slopbox-find-race`,
   `run-test-vga`, `run-test-vga-shell`, `run-test-gfx`, `run-test-login`,
   `run-test-login-termios`, `run-test-passwd-lock`, the two
   slopnet suites, `run-test-stage6-disk`,
   `run-test-stage6-system`, `run-test-stage6-packages`, `run-test-stage6-crash`,
-  `run-test-userdb-recovery`, `run-test-sdk`, `run-test-rust`, `run-test-spam-unit`, `run-test-spam-core`,
+  `run-test-userdb-recovery`, `run-test-sdk`, `run-test-sdk-kernel`, `run-test-rust`, `run-test-spam-unit`, `run-test-spam-core`,
   `run-test-spam-sandbox`, `run-test-spam-build`, `run-test-spam-repo`,
   `run-test-spam-http`, `run-test-spam-https`, `run-test-spam-publish`, the three
   UBSan images, and last the slopcc build's twelve: `run-test-libc-slopcc` and

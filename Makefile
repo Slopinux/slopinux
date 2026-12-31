@@ -182,7 +182,7 @@ check: $(if $(wildcard SOURCES),$(SOURCE_CHECKS) .WAIT $(SOURCE_CHECKS_LAST),$(I
 # boots several guests at a time (D-189). The suites that need sources wait for the others, and
 # those of the slopcc build for the other builds' (D-149).
 ifeq ($(wildcard SOURCES),)
-run-tests: $(IMAGE_SUITES) .WAIT source-goals
+run-tests: $(IMAGE_SUITES) .WAIT source-goals .WAIT run-test-sdk-kernel
 else
 run-tests: $(SOURCE_SUITES) .WAIT $(SLOPCC_QEMU_SUITES)
 
