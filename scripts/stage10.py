@@ -350,6 +350,13 @@ def notices(kernel):
             "SOURCE.txt": SOURCE.format(page=page, url=url, digest=digest).encode()}
 
 
+def licences():
+    """{place in licenses/ on the boot partition: its source} of everything but the kernel (D-294)."""
+    texts = ROOT / "config/slop/licenses"
+    return {"slopinux/LICENSE": ROOT / "LICENSE"} | {
+        path.relative_to(texts).as_posix(): path for path in sorted(texts.rglob("*")) if path.is_file()}
+
+
 # What the kernel leaves to a distribution (D-292). As parameters they count before /init starts: nobody can make a
 # link to a file that is not theirs or be led through one in a shared directory, only root sees the kernel's
 # addresses, and everybody may ping.
@@ -378,10 +385,11 @@ def esp(work, kernel, loader, report, initrd=None, *, live=False, startable=True
         entry += f" root=PARTUUID={DISK_ID:08x}-02 rw rootfstype=ext4 rootwait init=/init"
     (files / "slopboot.conf").write_text(entry + "\n", encoding="ascii")
     texts = {f"licenses/linux/{name}": content for name, content in notices(kernel).items()}
-    for name, content in texts.items():
+    ours = {f"licenses/{name}": source for name, source in licences().items()}
+    for name, content in (texts | {name: source.read_bytes() for name, source in ours.items()}).items():
         (files / name).parent.mkdir(parents=True, exist_ok=True)
         (files / name).write_bytes(content)
-    report.tree("esp", files, dict.fromkeys(texts, "the kernel's release") | {
+    report.tree("esp", files, dict.fromkeys(texts, "the kernel's release") | ours | {
         f"EFI/BOOT/{loader_name}": "SlopBoot", "vmlinuz": "the kernel", "initrd.gz": "initrd/"},
         modes=False)
     for path in files.rglob("*"):

@@ -51,5 +51,5 @@ None recorded besides *Known problems* above.
 
 1. SlopBoot: review. It was due before the first ISOs were published and is still open.
 2. Live: physical console compatibility.
-3. Media: review of the release inputs and of the terms for passing them on. Also due before the first ISOs, and still open.
+3. Media: review of the release inputs and of the terms for passing them on. Also due before the first ISOs. An agent made it on 2026-12-31 (#641): the licences of Slopinux and of Rust were missing (D-294). An owner has to confirm it.
 4. `slopinux.img` with the layout of an installed disk, from the same template and packages.

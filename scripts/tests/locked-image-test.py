@@ -661,6 +661,10 @@ def host():
         words = {text.split()[1] for text in path.read_text().splitlines() if text.startswith("kernel ")}
         check(words in (set(), {"vmlinuz", *stage10.NOTICES}),
               f"packages/{path.name} has a kernel without its licence: {words}")
+        # And the licences of the rest (D-294).
+        names = {text.split()[1] for text in path.read_text().splitlines() if text.startswith("file ")}
+        missing = {source.relative_to(ROOT).as_posix() for source in stage10.licences().values()} - names
+        check(not missing, f"packages/{path.name} does not name {missing}")
     refused("installer", "loader BOOTX64.EFI: locked - ", loader=other / "loader")
     refused("installer", "--metadata: No such file", metadata=other / "missing")
     refused("live", "--loader: No such file", loader=other / "missing")
@@ -689,12 +693,14 @@ def host():
     checkout = scratch / "checkout"
     for name in ("config", "packages", "scripts"):
         shutil.copytree(ROOT / name, checkout / name)
+    shutil.copy(ROOT / "LICENSE", checkout)
     locks.program, locks.out = checkout / "scripts/locked_image.py", checkout / "build/out"
     locks.out.mkdir(parents=True)
     locks.build("stage6")
     check(digest(locks.out / image.name) == normal, "a copy of the checkout gives another image")
     (tools / "xorriso").write_text(xorriso)
     for names, path in ((("live",), "gfx/bin/load-gpu-modules"), (("live",), "live/motd"),
+                        (("disk", "installer", "live"), "licenses/rust/LICENSE-MIT"),
                         (("installer",), "medium/install"),
                         (("disk", "installer"), "installed/first-boot"),
                         (("installer",), "installed/passwd.conf"),
@@ -900,6 +906,12 @@ def media():
                 row = rows.get(f"esp/licenses/linux/{name}")
                 check(row and row["CONTENT"] == hashlib.sha256(content).hexdigest(),
                       f"{report} has not {name} of its kernel: {row}")
+    for report in ("slopinux.img", "slopinux.iso", "slopinux.iso.disk", "slopinux-live.iso"):
+        rows = image_contents.read(out / f"{report}.report")[0]
+        for name, source in stage10.licences().items():
+            row = rows.get(f"esp/licenses/{name}")
+            check(row and row["CONTENT"] == digest(source) and row["SOURCE"] == source.relative_to(ROOT).as_posix(),
+                  f"{report} has not the licence {name}: {row}")
     boot(out / "slopinux.img")
     two_disks(repository, make, locks)
 
