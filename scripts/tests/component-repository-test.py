@@ -70,13 +70,15 @@ PINS = source_tree.read(ROOT / "releases/sources.lock")
 FULL = "slopbox"
 SLOPCC = "slopcc@>=0.1.2"  # what the recipes of the programs use; the C library is in the package sloplibc
 # suites: targets that must pass, beside `all` and `release`. all: False if `make all` would build the same
-# again and takes long. recipe-suite: what tests the program of the recipe.
+# again and takes long. recipe-suite: what tests the program of the recipe. one-source: the recipe names
+# the only source file.
 SETTINGS = {
     "slopbox": {"suites": [], "recipe-suite": "slopbox-test"},
     "slopcrypto": {"suites": ["slopcrypto-test-run", "slopcrypto-rust-test-run"]},
     "slopctl": {"suites": ["slopctl-test", "slopctl-test-ubsan"]},
     "slopgfx": {"suites": ["slopgfx-test-quick", "slopgfx-program-test"],
                 "recipe-suite": "slopgfx-program-test"},
+    "slophello": {"suites": ["slophello-test"], "recipe-suite": "slophello-test", "one-source": True},
     "slopinit": {"suites": ["logfwd-test-run", "slopinit-test-run"]},
     "sloplibc": {"suites": ["math-consts-check", "resolv-unit", "rust-test-run"]},
     "sloplog": {"suites": [], "recipe-suite": "sloplog-test"},
@@ -289,13 +291,14 @@ def test_use(work, component, lists):
     check("updated from 0.0.0 and rolled back" in output, output)
     payload = out / "build/release/tree/payload"
     programs = sorted(contents(payload))  # each with its directory, such as bin/slopbox
-    package = tomllib.loads((ROOT / "packages/base.toml").read_text())[component]
+    packages = tomllib.loads((ROOT / "packages/base.toml").read_text())
+    package = packages.get(component, {"programs": [f"bin/{component}"]})  # slophello is in no image
     check(ordinary(payload, programs) and programs == sorted(package["programs"]),
           f"the release has other programs than the package made here: {programs}")
     check((out / "build/release/TEST-ONLY").exists() == package.get("test-only", False),
           "only one of the release and packages/base.toml says that the package is only for tests")
     if (out / "recipe/build.sh.in").exists():
-        test_recipe(work, programs, lists.get("recipe-suite"))
+        test_recipe(work, programs, lists.get("recipe-suite"), lists.get("one-source", False))
     else:
         check("which has no recipe" in output and "without a recipe" in output, output)
 
@@ -668,11 +671,12 @@ def run_recipe(work, source, added=None):
     check(result.returncode == 0, f"the recipe does not build: {result.stdout}")
 
 
-def test_recipe(work, programs, suite):
+def test_recipe(work, programs, suite, one_source):
     """The recipe's programs, built with slopcc, pass the suite in the place of the ordinary
     ones. The library is GCC's build of it, beside a slopcc that has none. A source file that the recipe does not name must
     be in the program too. Without a suite, for a program that may not run on this host, only
-    that is tested. programs are places in the package."""
+    that is tested. programs are places in the package. With one_source there must be only that file, so that
+    a second one is noticed here."""
     out, recipe = work / "repository", work / "recipe"
     tools, library = recipe / "deps/slopcc", recipe / "deps/sloplibc"
     (tools / "bin").mkdir(parents=True)
@@ -690,9 +694,12 @@ def test_recipe(work, programs, suite):
     check(modes(recipe / "build") == payload,
           f"the recipe installs {modes(recipe / 'build')}, the package has {payload}")
 
-    check(any(b"a file added later" in (recipe / "build" / place).read_bytes()
-              for place in programs),
-          "the recipe does not compile every source file")
+    if one_source:
+        found = [path.name for path in (out / work.name).rglob("*.c")]
+        check(found == [f"{work.name}.c"], f"the recipe compiles only {work.name}.c, and there is {found}")
+    else:
+        check(any(b"a file added later" in (recipe / "build" / place).read_bytes() for place in programs),
+              "the recipe does not compile every source file")
     if not suite:
         return
 

@@ -77,7 +77,7 @@ the one place where the source is changed, also if there is already a copy elsew
 
 | Repository | Holds | Today in | Edit it in | Together with | Used by | State |
 |---|---|---|---|---|---|---|
-| `slophello` | program | `slophello/` | its own repository | nothing | Stage 1 image, the Rust package's test image, SDK, compiler and SPAM tests | has its repository; 1.0.2 is published in `dev` |
+| `slophello` | program | its own repository | its own repository | nothing | Stage 1 image, the Rust package's test image, SDK, compiler and SPAM tests | moved: 1.0.2 is published in `dev`; the tree with the sources takes it from its pinned commit |
 | `slopfetch` | program, only a SPAM package (D-268) | its own repository | its own repository | nothing | no image | moved: 0.1.6 is published in `dev` and `extra`; no files here any more |
 | `slopmatrix` | program, only a SPAM package | its own repository | its own repository | nothing | no image | made there; 0.1.2 is published in `dev` |
 | `slopbox` | program; its commands are links to it | its own repository | its own repository | nothing | images, SDK | moved: 0.1.4 is published in `dev` and `core` |
@@ -144,7 +144,6 @@ repositories. `LICENSE` stays so. Every other one goes when its condition is met
 
 | Copy | In | Goes when |
 |---|---|---|
-| `slophello/` here, which only follows its own repository | `slophello` | the Stage 1 image, the Rust package's test image and the tests here take it from a pinned release |
 | `slophello/slophello.c`, `spam/recipes/slophello` | `spam`, `slopcc` | they pin the release 1.0.2, the first made with the SDK |
 | the files of `sloplibc` in `slopcc`'s package | `slopcc` | `slopcc` depends on the package `sloplibc`: step 4 of D-261 ([#523](https://github.com/Slopinux/slopinux/issues/523)) |
 

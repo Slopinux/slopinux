@@ -41,8 +41,9 @@ COMPONENTS := releases login-images slopinit-selftest stage10
 else
 # The directories that come from the components' repositories, then those of this one.
 SOURCE_COMPONENTS := sloplibc slopcrypto slopauth slopuser slopinit slopctl sloplogd sloplog slopbox \
-                     slopgfx slopnet slopsh sloptls spam test-crash-writer test-journal-record slopsetup
-COMPONENTS := sources $(SOURCE_COMPONENTS) slophello login-images slopinit-selftest slopcc-build rust-port
+                     slopgfx slopnet slopsh sloptls spam test-crash-writer test-journal-record slopsetup \
+                     slophello
+COMPONENTS := sources $(SOURCE_COMPONENTS) login-images slopinit-selftest slopcc-build rust-port
 endif
 
 # What the main targets run, `all`, `check` and `run-tests`. The directories of this repository add to:

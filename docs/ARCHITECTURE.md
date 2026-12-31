@@ -1216,7 +1216,6 @@ scripts/     build helpers: environment check, ELF audit, initramfs, QEMU runner
 <directory>/vars.mk, rules.mk   the directory's part of the build (§8)
 slopcc-build/  rules for the components as compiled by the pinned slopcc (D-253, D-278)
 rust-port/   the optional Rust package (D-167)
-slophello/   the test program of the Stage 1 image
 slopinit-selftest/  the image that tests slopinit with the programs of many components (D-274)
 login-images/  the images that test the console login with the programs of many components (D-282)
 stage10/     rules of the bootable media

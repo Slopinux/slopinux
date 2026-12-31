@@ -100,6 +100,9 @@ Edit a row only when a component's state changes.
 
 ### slophello
 
+[Its own repository](https://github.com/Slopinux/slophello) has the program and its host test. Here is the Stage 1
+image with it (`make run-test`).
+
 - **State:** SYSTEM-TESTED
 - **Implemented:** banner, `--fail` exit variant, PID 1 power-off
 - **Builds:** ok 2026-12-02
