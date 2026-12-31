@@ -133,7 +133,8 @@ SLOPB_LINK_journal_fuzz_debug = $(JOURNAL_FUZZ_DEBUG_OBJ) $(JOURNAL_FUZZ_DEBUG_I
                                 $(SLOPLIBC_START) $(SLOPLIBC_DEBUG_LIB)
 SLOPB_LINK_slopinit_test = $(SLOPINIT_TEST_OBJS) $(SLOPB_SL)
 SLOPB_LINK_logfwd_test = $(LOGFWD_TEST_OBJ) $(LOGFWD_TEST_IMPL) $(OBJ)/slopinit/util.o \
-                         $(OBJ)/slopinit/supervise.o $(OBJ)/slopinit/service.o $(SLOPB_SL)
+                         $(OBJ)/slopinit/supervise.o $(OBJ)/slopinit/service.o $(OBJ)/slopinit/power.o \
+                         $(SLOPB_SL)
 SLOPB_LINK_slopinit_selftest = $(SLOPINIT_SELFTEST_OBJ) $(SLOPINIT_CONTROL_MESSAGES) $(SLOPB_SL)
 SLOPB_LINK_slopinit_control_test = $(SLOPINIT_CONTROL_TEST_OBJS) $(SLOPB_SL)
 SLOPB_LINK_slopctl_at_path = $(SLOPCTL_AT_PATH_OBJ) $(SLOPB_SL)

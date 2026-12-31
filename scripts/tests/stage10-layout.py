@@ -56,6 +56,7 @@ class Layout(unittest.TestCase):
                              {"logger.conf", "shell.conf", "terminals.conf", "welcome.conf"})
             self.assertIn("tty = tty1", (enabled / "shell.conf").read_text())
             self.assertIn("arg = /bin/live-session", (enabled / "shell.conf").read_text())
+            self.assertEqual((tree / "bin/slopui").readlink(), Path("slopgfx"))
             session = (tree / "bin/live-session").read_text()
             self.assertIn("if ! slopgfx desktop --live terminal 2>/run/live-desktop-started/error", session)
             self.assertIn("Retry: slopgfx desktop --live terminal", session)
@@ -119,7 +120,7 @@ class Layout(unittest.TestCase):
                     binaries = work / "bin"
                     binaries.mkdir()
                     for name in ("slopinit slopctl sloplogd sloplog slopbox slopsh getty login "
-                                 "passwd slopuser slopnet spam slopsetup").split():
+                                 "passwd slopuser slopnet spam login-verify slopsetup").split():
                         (binaries / name).touch(mode=0o777)
                     for source in stage10.configuration(stage10.DISK).values():
                         path = work / source.relative_to(stage10.ROOT)

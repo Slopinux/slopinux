@@ -116,10 +116,12 @@ GNU_LD_OWN = {"__bss_start", "_edata", "_end"}
 # `static const char *const fmt` in libc-test-time.c (default and debug-allocator build).
 # Since 14j also: `static const char *const rwx` (slopbox/common.c), `static const unsigned
 # long four_p[5]` (fe25519.c), `static const char *const base_r` (slopcrypto's Ed25519
-# test) and an 8-byte constant pointer of slopgfx's test.
+# test) and an 8-byte constant pointer of slopgfx's test. And `form` and `usage`, two constant pointers in
+# slopbox/system.c.
 FOLDED = {("tests/sloplibc/libc-test-time.o", 8): 1,
           ("tests-debug/sloplibc/libc-test-time.o", 8): 1,
           ("slopbox/common.o", 8): 1,
+          ("slopbox/system.o", 8): 2,
           ("slopcrypto/src/fe25519.o", 40): 1,
           ("tests/slopcrypto/slopcrypto-test-ed25519.o", 8): 1,
           ("tests/slopgfx/gfx-test.o", 8): 1}
@@ -189,9 +191,12 @@ GCC_CALLS = {"sloplibc/src/netdb.o": {"memset"},
              "slopsh/script.o": {"memset"},
              "slopgfx/channel.o": {"memset"},
              "slopgfx/desktop.o": {"memset"},
+             "slopgfx/files.o": {"memset"},
+             "slopgfx/greeter.o": {"memset"},
              "slopgfx/peer.o": {"memset"},
              "slopgfx/pty.o": {"memset"},
              "slopgfx/seat.o": {"memset"},
+             "tests/slopgfx/files-test.o": {"memset"},  # it includes files.c
              "tests/slopgfx/lifecycle.o": {"memset"},
              "tests/slopinit/service-test.o": {"memcpy"}}
 OBJECT, FUNC, SECTION, FILE, TLS = 1, 2, 3, 4, 6  # STT_*

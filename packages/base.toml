@@ -57,7 +57,7 @@ programs = ["libexec/slopinstall"]
 # bootstrap DIR slopbase` installs all of it. `make check` compares the list with the programs of the disk
 # image. A change of it needs a new version, and a published number is never used again.
 [slopbase]
-version = "0.1.0"
+version = "0.1.1"
 description = "The base system of an installed disk"
 programs = []
 runtime = ["slopbox", "slopctl", "slopinit", "sloplog", "sloplogd", "slopnet", "slopsetup", "slopsh",

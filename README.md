@@ -53,8 +53,8 @@ flips and `slopgfx bench --kms` for a 10-second drag benchmark (D-182, D-183).
 Use `slopgfx desktop --control 1 'slopui press counter/main/increment'`
 to increment the rear counter from slopsh without changing focus
 ([script controls](https://github.com/Slopinux/slopgfx/blob/main/docs/slopgfx/README.md#script-a-counter)).
-Click X to close a demo, press Esc to exit or F2 to
-exit to tty2 (Alt-F1 returns to tty1). slopinit mounts `/proc`,
+Click X to close a demo, press Ctrl-Alt-Backspace or F2 to
+return to the console. slopinit mounts `/proc`,
 `/sys`, `/dev`, `/run` and `/tmp`, starts units from `/etc/slop/services`, and offers
 `slopctl list/status/start/stop/restart/reload/enable/disable/poweroff/reboot` and a
 disk-backed journal queried with `sloplog [-u NAME] [-i IDENT] [-n N] [-f]`
@@ -182,7 +182,7 @@ Choose a session at the SlopBoot menu:
 
 | Key | Session |
 |---|---|
-| **G** | Slopgfx desktop with a slopsh terminal (uid 65534). Esc or F2 closes the desktop and returns to the root console on tty1. |
+| **G** | Slopgfx desktop with a slopsh terminal (uid 65534). F2 or Ctrl-Alt-Backspace closes the desktop and returns to the root console on tty1. |
 | **T**, **Enter**, or wait 8 seconds | Text console on tty1. |
 | **V** | Text console with verbose kernel messages. |
 

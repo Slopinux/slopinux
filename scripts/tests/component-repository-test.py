@@ -68,7 +68,7 @@ source_tree = load("source_tree", ROOT / "scripts/source-tree.py")
 slopcc_pin = load("slopcc_pin", ROOT / "scripts/slopcc-pin.py")
 PINS = source_tree.read(ROOT / "releases/sources.lock")
 FULL = "slopbox"
-SLOPCC = "slopcc@>=0.1.2,<0.2.0"  # with the C library, and what the recipes use
+SLOPCC = "slopcc@>=0.1.2"  # what the recipes of the programs use; the C library is in the package sloplibc
 # suites: targets that must pass, beside `all` and `release`. all: False if `make all` would build the same
 # again and takes long. recipe-suite: what tests the program of the recipe.
 SETTINGS = {
@@ -301,20 +301,17 @@ def test_use(work, component, lists):
 
 
 def test_dependencies(component, recipe):
-    """What the recipe asks for. One that takes the C library from slopcc's package and is forgotten in
-    step 3 of D-261 fails when slopcc no longer has it; recipe-compiler-test tries what SLOPCC means."""
-    step = re.search(r"\n  3\. New releases of every recipe .*?\((.*?)\)",
-                     (ROOT / "docs/DECISIONS.md").read_text(), re.S)
-    check(step, "docs/DECISIONS.md has no step 3 of D-261")
+    """What the recipe asks for. None may take the C library from slopcc's package, which will not have it
+    from 0.2.0 on (D-261); recipe-compiler-test tries what SLOPCC means."""
     script = (recipe / "build.sh.in").read_text()
     build = tomllib.loads((recipe / "package.toml.in").read_text())["dependencies"]["build"]
     asks = {entry.partition("@")[0] for entry in build}
     uses = set(re.findall(r"/deps/([a-z0-9-]+)", script))
     check(uses == asks, f"the recipe uses {sorted(uses)} and asks for {sorted(asks)}")
-    if re.search(r"/deps/slopcc/(lib|include)\b", script):
-        check(f"`{component}`" in step[1], f"step 3 of D-261 does not name {component}, whose recipe takes "
-                                           "the C library from slopcc")
-        check(SLOPCC in build, f"the recipe takes the C library from slopcc, but asks for {build}, not {SLOPCC}")
+    check(not re.search(r"/deps/slopcc(-bootstrap)?/(lib|include)\b", script),
+          "the recipe takes the C library from slopcc's package and not from sloplibc's (D-261)")
+    if component not in PACKAGED:  # a library has its own reasons for the version of the compiler
+        check(SLOPCC in build and "sloplibc" in asks, f"the recipe asks for {build}, not {SLOPCC} and sloplibc")
 
 
 def test_library_package(component, payload, output):
@@ -673,19 +670,19 @@ def run_recipe(work, source, added=None):
 
 def test_recipe(work, programs, suite):
     """The recipe's programs, built with slopcc, pass the suite in the place of the ordinary
-    ones. The library is GCC's build of it. A source file that the recipe does not name must
+    ones. The library is GCC's build of it, beside a slopcc that has none. A source file that the recipe does not name must
     be in the program too. Without a suite, for a program that may not run on this host, only
     that is tested. programs are places in the package."""
     out, recipe = work / "repository", work / "recipe"
-    tools = recipe / "deps/slopcc"
+    tools, library = recipe / "deps/slopcc", recipe / "deps/sloplibc"
     (tools / "bin").mkdir(parents=True)
-    (tools / "lib").mkdir()
+    (library / "lib").mkdir(parents=True)
     for name in ("slopcc", "slopas", "slopld", "sloparc"):
         (tools / "bin" / name).symlink_to(
             BUILD / "slopcc-packages/packages/slopcc/payload/bin" / name)
     for name in ("start.o", "libsloplibc.a"):
-        (tools / "lib" / name).symlink_to(BUILD / "sdk/lib" / name)
-    (tools / "include").symlink_to(BUILD / "sdk/include")
+        (library / "lib" / name).symlink_to(BUILD / "sdk/lib" / name)
+    (library / "include").symlink_to(BUILD / "sdk/include")
     if "/deps/slopcrypto/" in (out / "recipe/build.sh.in").read_text():
         (recipe / "deps/slopcrypto").symlink_to(crypto_package(work))
     run_recipe(work, out / "build/release/recipe", f"{work.name}/added.c")

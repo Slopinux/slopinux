@@ -1,16 +1,19 @@
 # slopsh-version: 1
 # The network at boot (D-291). Only slopnet reads the files in /etc/slop/slopnet: it checks all of them, and what it
 # refuses gets neither an address nor DHCP. Its messages are in the journal: sloplog -u network
+#
+# After an error here slopinit does not start this again, because the file would still be wrong. What
+# another try can change is tried again here.
 if ! plan=$(slopnet up -n); then
     echo "Nothing was configured. Correct the file, then: slopctl start network"
-    exit 0  # another try would only say the same
+    exit 1
 fi
 interface=
 while read -r step name _; do
     [ "$step" = dhcp ] || continue
     if [ -n "$interface" ]; then
         echo "DHCP is possible on one interface only, not on $interface and $name."
-        exit 0
+        exit 1
     fi
     interface=$name
 done <<END
@@ -26,6 +29,16 @@ if [ -z "$interface" ]; then
     exit 0
 fi
 until [ -e "/sys/class/net/$interface" ]; do
+    # Linux gives some USB cards and phones this name instead. A file for it would say something else.
+    if [ "$interface" = eth0 ] && [ -e /sys/class/net/usb0 ] && [ ! -e /etc/slop/slopnet/usb0.conf ]; then
+        interface=usb0
+        break
+    fi
     sleep 10
 done
-exec slopnet dhcp
+# To stop the service slopinit sends SIGTERM to both programs. slopnet then removes its address, and only
+# after that this script ends.
+trap 'exit 0' TERM
+until slopnet dhcp "$interface"; do
+    sleep 10
+done

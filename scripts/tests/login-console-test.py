@@ -273,6 +273,9 @@ def check_current_session_result(label, data, ok, uid):
           data.get("open_dev_tty_isatty") == "1")
 
 
+ends = []
+
+
 def request_witness(console):
     """Request a witness for just the next getty invocation."""
     done, out = shell_command(console, b"touch /tmp/tty-next && printf '%s-%s\\n' next ready",
@@ -282,15 +285,22 @@ def request_witness(console):
 
 
 def end_session(console, command, reason, status):
-    """Only the wait status between this command and the next prompt counts."""
-    mark = len(console.output)
+    """While somebody uses the console, PID 1 writes only into the journal, which root reads later."""
+    # Each start of getty shows one prompt. So this is the number of the end that comes now.
+    ends.append((reason, status, console.output.count(PROMPT) - 1))
     console.type(command + b"\n")
-    prompted = console.wait_for(PROMPT, 20)
-    check(f"{reason} returns to the login prompt", prompted)
-    exits = re.findall(rb"slopinit: getty exited \(status ([0-9]+)\)",
-                       console.output[mark:console.seen])
-    check(f"PID 1 reports status {status} after {reason}",
-          prompted and exits == [str(status).encode()])
+    check(f"{reason} returns to the login prompt", console.wait_for(PROMPT, 20))
+
+
+def check_ends(console):
+    """What the journal says about the end of each getty: exactly one line for each."""
+    prompts = console.output.count(PROMPT)
+    done, out = shell_command(console, b"sloplog -u slopinit -n 200 | grep -F 'getty exited'", b"gettyends")
+    said = re.findall(rb"slopinit: getty exited \(([a-z0-9 ]+)\)", out) if done else []
+    check("PID 1 reports one end of getty for each prompt", len(said) == prompts - 1)
+    for reason, status, number in ends:
+        check(f"PID 1 reports {status} after {reason}",
+              number < len(said) and said[number].decode() == status)
 
 
 def check_hangup(console, old_session, reason, uid):
@@ -309,8 +319,8 @@ def check_hangup(console, old_session, reason, uid):
     check_current_session_result(f"new session after {reason}", cur, cur_ok and read_ok, uid)
     check(f"session changed after {reason}", cur.get("session") not in (None, "-1", old_session))
     console.read(0.1)
-    check(f"PID 1 logs orphan reaping after {reason}",
-          b"slopinit: reaped orphan" in console.output[mark:])
+    check(f"PID 1 writes no line about orphans after {reason}",
+          b"orphan pid" not in console.output[mark:])
 
 
 def run_marked(console, command, marker, timeout=120):
@@ -582,7 +592,7 @@ def run(make):
 
         # logout ends the shell; getty restarts and the login prompt returns.
         request_witness(console)
-        end_session(console, b"logout", "logout", 0)
+        end_session(console, b"logout", "logout", "status 0")
 
         failed, _ = login(console, b"alice", b"newsecret")
         check("the new password is accepted", failed is None)
@@ -595,8 +605,9 @@ def run(make):
         if not done or not match or int(match.group(1)) <= 1:
             raise RuntimeError("could not identify the shell before SIGKILL")
         # A shell that is itself the leader dies by signal 9. A supervising
-        # login exits with code 137, encoded in the high byte by waitpid.
-        status = 9 if match.group(1).decode() == second_session else (128 + 9) << 8
+        # login exits with code 137.
+        leads = match.group(1).decode() == second_session
+        status = "killed by signal 9" if leads else f"status {128 + 9}"
         request_witness(console)
         end_session(console, b"/bin/kill -9 $$", "shell SIGKILL", status)
 
@@ -610,7 +621,8 @@ def run(make):
         # With a supervising login, only root can signal the session leader.
         # The witnesses still run as uid 1000 in this guest.
         leader = arm_witness(console)
-        end_session(console, b"/bin/kill -9 " + leader.encode(), "session leader SIGKILL", 9)
+        end_session(console, b"/bin/kill -9 " + leader.encode(), "session leader SIGKILL",
+                    "killed by signal 9")
         # Refuse the old password on a getty without a pending witness.
         failed, _ = login(console, b"alice", b"secret")
         check("the old password is rejected after the change", failed is True)
@@ -620,7 +632,8 @@ def run(make):
             return 1
         check_hangup(console, leader, "session leader SIGKILL", "0")
         check("getty prompts are not overwritten by unarmed witness exits",
-              PROMPT + b"slopinit: reaped orphan" not in console.output)
+              PROMPT + b"slopinit:" not in console.output)
+        check_ends(console)
 
         # The shipped iteration count: the fixtures and the hash passwd just wrote.
         hashes = shadow_hashes(console) or {}

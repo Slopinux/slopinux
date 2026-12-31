@@ -79,10 +79,10 @@ def main():
         "etc/slop/services/available", "etc/slop/services/enabled",
     }
     commands = {
-        "base64", "cat", "chmod", "chown", "cp", "cut", "date", "df", "dmesg",
+        "base64", "cat", "chmod", "chown", "clear", "cp", "cut", "date", "df", "dmesg",
         "echo", "env", "find", "grep", "head", "hexdump", "id", "kill", "ln",
         "ls", "mkdir", "mount", "mv", "printf", "ps", "pwd", "readlink", "rm",
-        "rmdir", "seq", "sleep", "sort", "stat", "strings", "tail", "tee",
+        "rmdir", "seq", "sleep", "sort", "stat", "strings", "sync", "tail", "tee",
         "touch", "umount", "uname", "uniq", "wc", "whoami", "xxd",
     }
     expected.update(f"bin/{command}" for command in commands)

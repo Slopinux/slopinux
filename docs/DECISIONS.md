@@ -4512,7 +4512,9 @@ one and mark the old one `Superseded by D-NNN`.
      only. The packages are checked with the keys of `core`, whatever a server or certificate says.
   2. The service `network` applies the files in `/etc/slop/slopnet`: with `slopnet up`, and with `slopnet dhcp` for the
      interface that has `method = dhcp`, which is `eth0`. Only slopnet reads the files. The service asks for the plan of
-     `slopnet up -n`, so files that slopnet refuses give no address and no DHCP. Without the card it waits.
+     `slopnet up -n`, so files that slopnet refuses give no address and no DHCP. The service is then `failed` and
+     is not started again (#633). Without the card it waits. If there is no `eth0` but a `usb0`, as some USB cards and
+     phones are called, it gets the address (#634), unless there is a file for it.
   3. The service `core-repository` runs `spam repo add` with the arguments in `/etc/slop/core-repository` until it works,
      with pauses of up to about a minute, and then never again: `/var/lib/slop/core-added` stays. Whoever
      removes `core` does not get it back. SPAM continues from what it trusted during the installation, so a server cannot

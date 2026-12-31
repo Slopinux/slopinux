@@ -64,12 +64,13 @@ class Placed(NamedTuple):
 UNITS = "etc/slop/services"
 BASE_PROGRAMS = "slopctl sloplogd sloplog slopbox slopsh getty login passwd slopuser"
 SLOPBOX_LINKS = """
-    base64 cat chmod chown cp cut date df dmesg echo env find grep head hexdump id kill ln ls
-    mkdir mount mv printf ps pwd readlink rm rmdir seq sleep sort stat strings tail tee touch
+    base64 cat chmod chown clear cp cut date df dmesg echo env find grep head hexdump id kill ln ls
+    mkdir mount mv printf ps pwd readlink rm rmdir seq sleep sort stat strings sync tail tee touch
     umount uname uniq wc whoami xxd""".split()
-# BASE_COMMANDS in release.py, a part of the SDK, has these already. They come into the images with
-# the releases of slopbox and slopgfx that have them (D-288).
-COMING_COMMANDS = {"clear", "slopui", "sync"}
+# What BASE_COMMANDS in release.py, a part of the SDK, has already, but no image yet, because the program's
+# release is still to come (D-288). Nothing now.
+COMING_COMMANDS = set()
+SECOND_NAMES = {"slopui": "slopgfx"}  # commands that are a link to a program, in the images that have it
 DIRECTORIES = ("bin", "dev", "proc", "sys", "run", "tmp", "home", "root", "var/log/slop",
                "var/lib/slop", UNITS + "/available", UNITS + "/enabled")
 # Directories and programs are 0755 and other files 0644, except:
@@ -93,7 +94,8 @@ STAGE6 = Image(
     modes={"bin/passwd": 0o4755, "home/alice": 0o700, "home/alice/userdemo.fifo": 0o600})
 DISK = Image(
     init="slopsetup",  # it puts slopinit in the place of /init when the accounts are made
-    programs="slopinit " + BASE_PROGRAMS + " slopnet spam",
+    # `slopgfx login`, from a package that is installed later, starts login-verify (D-239).
+    programs="slopinit " + BASE_PROGRAMS + " slopnet spam login-verify",
     units=("services-stage6/available/logger.conf", "services-vga-login/available/getty-vga.conf",
            "installed/getty-serial.conf", "installed/terminals.conf"),
     files={FIRST_BOOT: "installed/first-boot", "etc/slop/serial-login": "installed/serial-login"} | COMMON,
@@ -166,6 +168,7 @@ def prepare_tree(image, tree, binaries, *, installed=False, modules=None):
     files = {path: program(name, binaries, installed) for path, name in names.items()}
     programs, linked = set(files), {}
     links = {f"bin/{name}": "slopbox" for name in SLOPBOX_LINKS}
+    links |= {f"bin/{name}": program for name, program in SECOND_NAMES.items() if program in image.programs.split()}
     if init != "init":
         links |= {"init": f"/{FIRST_BOOT_LINK}", FIRST_BOOT_LINK: Path(FIRST_BOOT).name}
     if image.linked:
@@ -356,11 +359,13 @@ SETTINGS = ("sysctl.fs.protected_hardlinks=1 sysctl.fs.protected_symlinks=1 sysc
 DISK_ID = 0x51090151
 
 
-def esp(work, kernel, loader, report, initrd=None, *, live=False):
+def esp(work, kernel, loader, report, initrd=None, *, live=False, startable=True):
+    """startable: else the loader has another name, and slopinstall gives it the right one as its last step."""
     kernel = Path(kernel)
     files = work / "fat"
     (files / "EFI/BOOT").mkdir(parents=True)
-    shutil.copyfile(loader, files / "EFI/BOOT/BOOTX64.EFI")
+    loader_name = "BOOTX64.EFI" if startable else "BOOTX64.NEW"
+    shutil.copyfile(loader, files / "EFI/BOOT" / loader_name)
     shutil.copyfile(kernel, files / "vmlinuz")
     title = "Slopinux Live" if live else ("Slopinux Installer" if initrd else "Slopinux")
     if initrd:
@@ -377,7 +382,7 @@ def esp(work, kernel, loader, report, initrd=None, *, live=False):
         (files / name).parent.mkdir(parents=True, exist_ok=True)
         (files / name).write_bytes(content)
     report.tree("esp", files, dict.fromkeys(texts, "the kernel's release") | {
-        "EFI/BOOT/BOOTX64.EFI": "SlopBoot", "vmlinuz": "the kernel", "initrd.gz": "initrd/"},
+        f"EFI/BOOT/{loader_name}": "SlopBoot", "vmlinuz": "the kernel", "initrd.gz": "initrd/"},
         modes=False)
     for path in files.rglob("*"):
         os.utime(path, (FAT_EPOCH, FAT_EPOCH))
@@ -408,7 +413,7 @@ def mbr(root_size):
 def disk(work, build, kernel, loader, profile=None, *, name="slopinux.img", root=DISK, size=256):
     """size: of the root filesystem, in MiB."""
     report = Report(build, profile)
-    fat = esp(work, kernel, loader, report)
+    fat = esp(work, kernel, loader, report, startable=name != TEMPLATE)
     root = rootfs(root, size, work, build, report)
     image = work / name
     with image.open("xb") as out:

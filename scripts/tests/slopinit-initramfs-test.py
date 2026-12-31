@@ -64,10 +64,10 @@ def main():
     entries = list_archive(archive)
 
     commands = {
-        "base64", "cat", "chmod", "chown", "cp", "cut", "date", "df", "dmesg",
+        "base64", "cat", "chmod", "chown", "clear", "cp", "cut", "date", "df", "dmesg",
         "echo", "env", "find", "grep", "head", "hexdump", "id", "kill", "ln",
         "ls", "mkdir", "mount", "mv", "printf", "ps", "pwd", "readlink", "rm",
-        "rmdir", "seq", "sleep", "sort", "stat", "strings", "tail", "tee",
+        "rmdir", "seq", "sleep", "sort", "stat", "strings", "sync", "tail", "tee",
         "touch", "umount", "uname", "uniq", "wc", "whoami", "xxd",
     }
     expected = {

@@ -25,7 +25,7 @@ the medium are the packages of the lock too.
 | partition 1, FAT | SlopBoot, its configuration and the kernel, with its licence and the address of its source in `licenses/linux/` (D-289). In no package, so `spam upgrade` does not change them |
 | partition 2, ext4 | the template, and then the packages of `slopbase` in `/var/lib/spam` |
 | `/init` | until the accounts are made: a script that asks on both consoles and starts `slopsetup` (D-290) |
-| `/init`, `/bin/NAME` | links into the default SPAM profile. An upgrade or rollback changes the programs that are used; `/init` counts at the next boot |
+| `/init`, `/bin/NAME` | links into the default SPAM profile. An upgrade or rollback changes the programs that are used; `/init` counts at the next boot. `/bin/login-verify` is one of them, for `slopgfx login` when `slopgfx` is installed later |
 | `/bin/ls` and the like | links to `/bin/slopbox` |
 | `/bin/passwd` | a set-user-ID copy that the service `passwd` makes at boot, when the package `slopuser` is another one than at the last boot |
 | `getty` on `tty1` and `ttyS0` | the services `getty-vga` and `getty-serial`. Without a serial port the second one only waits |
@@ -40,9 +40,12 @@ the kernel leaves to a distribution (D-292).
 
 | File in `/etc/slop` | What for |
 |---|---|
-| `slopnet/eth0.conf` | `method = dhcp`, or [a fixed address](https://github.com/Slopinux/slopnet/blob/main/docs/slopnet/README.md#files) |
+| `slopnet/eth0.conf` | `method = dhcp`, or [a fixed address](https://github.com/Slopinux/slopnet/blob/main/docs/slopnet/README.md#files). It also counts for `usb0`, if there is no `eth0` and no `usb0.conf` |
 | `core-repository` | what `spam repo add` gets. The service tries until it works, and `/run/add-core` has the last error |
 | `gts-root-r4.pem` | the certificate for `spam.piwo.ovh` |
+
+If a file in `slopnet` has a mistake, the service `network` is `failed` and is not tried again. `sloplog -u network` says
+why. After the correction: `slopctl start network`.
 
 It adds `core` only once. By hand it is `. /etc/slop/core-repository` and then `spam repo add "$@"`.
 
