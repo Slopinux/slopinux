@@ -9,7 +9,7 @@ only a commit that is not there.
 
 OUT is then a copy of this repository's files as they are now, changes that are not committed included,
 with the files of the components beside them: all but those that every repository has for itself, which
-are the ones at its top and in docs/, recipe/ and .github/. OUT/SOURCES names the components and their
+are the ones at its top and in docs/ and .github/. A component's recipe/ is OUT/recipes/NAME/. OUT/SOURCES names the components and their
 commits. The Makefile looks for that file and builds from the sources where it is.
 
 A file of a component that is here too comes from here if both are the same, and otherwise stops the
@@ -32,7 +32,7 @@ ROOT = Path(__file__).resolve().parents[1]
 MARK = "SOURCES"
 LINK = "link"
 LINE = re.compile(r"([0-9a-f]{40}) (https://[!-~]+/([a-z0-9-]+)\.git)")
-OWN = ("docs/", "recipe/", ".github/")
+OWN = ("docs/", ".github/")
 
 
 def refuse(message):
@@ -75,13 +75,14 @@ def component(name, commit, url, store):
     files = {}
     with tarfile.open(fileobj=io.BytesIO(archive.stdout), mode="r:") as tar:
         for member in tar:
-            if member.isdir() or "/" not in member.name or member.name.startswith(OWN):
+            path = re.sub("^recipe/", f"recipes/{name}/", member.name)
+            if member.isdir() or "/" not in path or path.startswith(OWN):
                 continue
             if member.issym():
-                files[member.name] = LINK, os.fsencode(member.linkname)
+                files[path] = LINK, os.fsencode(member.linkname)
             else:
                 mode = 0o755 if member.mode & 0o100 else 0o644
-                files[member.name] = mode, tar.extractfile(member).read()
+                files[path] = mode, tar.extractfile(member).read()
     return files
 
 

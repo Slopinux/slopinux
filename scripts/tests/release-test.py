@@ -1,9 +1,8 @@
 #!/usr/bin/env python3
 """scripts/release.py makes slophello's release as slophello's own repository will (D-241).
 
-BUILD/test/release/NAME are copies of such a repository: the source, the recipe files of
-tests/release/slophello/, the built program and release.py as sdk/release.py.
-Checks what `prepare` writes, that two directories give the same bytes, a whole trial
+BUILD/test/release/NAME are copies of such a repository: the source, its recipe,
+the built program and release.py as sdk/release.py. Checks what `prepare` writes, that two directories give the same bytes, a whole trial
 release with an update and a rollback, and that wrong inputs and wrong results of SPAM are
 refused with a message that names them. The recipes of the components here must ask for what they
 use, and D-261 must name those that change with the package of sloplibc. A library's release is its source archive, and for
@@ -101,7 +100,7 @@ def spy(fault=""):
 def component(name, program=b""):
     """A repository of slophello, with program at the end of the built file."""
     top = WORK / name
-    shutil.copytree(ROOT / "tests/release/slophello", top / "recipe")
+    shutil.copytree(ROOT / "recipes/slophello", top / "recipe")
     for directory in ("slophello", "sdk", "build/bin"):
         (top / directory).mkdir(parents=True)
     shutil.copyfile(ROOT / "LICENSE", top / "LICENSE")
@@ -409,16 +408,17 @@ def test_without_recipe():
 
 
 def test_recipes():
-    """The recipes here ask for exactly the packages that they use. component-repository-test.py checks
-    those of the components."""
-    scripts = sorted(ROOT.glob("tests/release/*/build.sh.in"))
-    check(scripts, "there is no recipe in tests/release/")
+    """The recipes of the components ask for exactly the packages that they use."""
+    scripts = sorted(ROOT.glob("recipes/*/build.sh.in"))
+    check(len(scripts) > 10, f"only {len(scripts)} recipes in recipes/")
     for script in scripts:
         build = tomllib.loads(script.with_name("package.toml.in").read_text())["dependencies"]["build"]
         asks = {entry.partition("@")[0] for entry in build}
         uses = set(re.findall(r"/deps/([a-z0-9-]+)", script.read_text()))
         check(uses == asks, f"{script} uses {sorted(uses)} and asks for {sorted(asks)}")
-        check("slopcc@>=0.1.2" in build, f"{script} asks for {build}")
+        # The first slopcc that finds the package sloplibc is 0.1.2 (D-261).
+        check(all(re.fullmatch(r"slopcc@(>=)?0\.(1\.[2-9]|[2-9]\.\d+)", entry) for entry in build
+                  if entry.partition("@")[0] == "slopcc"), f"{script} asks for {build}")
 
 
 def library(name, headers, recipe=True):

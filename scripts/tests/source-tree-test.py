@@ -143,7 +143,8 @@ def main():
         "Makefile": "component:\n", "docs/one/STATUS.md": "\n", "recipe/build.sh": "\n",
         ".github/workflows/component.yml": "\n"})
     two = commit(WORK / "two.git", {"two/two.h": "two\n"})
-    first = {"one/main.c": "one\n", "tests/one/run": "#!/bin/sh\n", "tests/one/link": "-> run"}
+    first = {"one/main.c": "one\n", "tests/one/run": "#!/bin/sh\n", "tests/one/link": "-> run",
+             "recipes/one/build.sh": "\n"}
 
     def expected(*parts):
         files = {"releases/sources.lock": LOCK.read_text()}

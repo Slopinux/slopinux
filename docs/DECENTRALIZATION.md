@@ -7,11 +7,14 @@ written here. Anything later needs a separate decision.
 
 "Phase" means a step of this plan. "Stage" keeps its meaning from [ROADMAP.md](ROADMAP.md).
 
-**All phases are done since 2026-12-31.** Every program and library has its repository and is released from
-there. The images are built from the published packages, and the first ISOs are on the
-[website](https://slopinux.github.io/download/). This file stays as the reference for how a component is made,
-changed and released. What is left is small: [two copies of a test program](#copies-that-exist-only-for-the-move),
-and a package of `sloptls`, which comes with the optional Rust package.
+**Done on 2026-12-31: every phase meets its "Done when".** Every program and library has its repository and is
+released from there. The images are built from the published packages, and the first ISOs are on the
+[website](https://slopinux.github.io/download/). [The last copies](#copies-that-exist-only-for-the-move) that were
+only for the move are gone. This file stays as the reference for how a component is made, changed and released.
+
+Two things are not part of a "Done when" and stay open: `slopcc`'s own tests compile the other components at an
+older commit ([phase 3C](#phase-3--tools-for-separate-projects-and-pilots)), and `sloptls` has no package yet, because
+only the optional Rust package will need one.
 
 ## Why
 
@@ -147,14 +150,19 @@ An agent may change this order if a dependency asks for it, and says so in the p
 
 ### Copies that exist only for the move
 
-The components' sources are gone here: the images take released
-programs, and what needs sources gets them from the pinned commits (D-287). These files are still in two
-repositories. `LICENSE` stays so. Every other one goes when its condition is met:
+There are none any more. The images take released programs, and what needs sources gets them from the pinned
+commits (D-287). The last ones went on 2026-12-31: `spam` and `slopcc` fetch what their tests need of `slophello`
+from its release and check the SHA-256 (`slophello.sums`), and the tests here use the recipe of its repository.
 
-| Copy | In | Goes when |
-|---|---|---|
-| `slophello/slophello.c`, a small program for their tests | `spam`, `slopcc` | they take it from the release 1.0.2 |
-| `spam/recipes/slophello` | `slopcc` | the same |
+On that day all files over 120 bytes of this repository and of the 24 of programs, libraries and tools were
+compared by content. Equal in two of them are only:
+
+- `LICENSE`, and what every repository needs of its own: its pins and the line that calls the shared CI;
+- `as_elf.py`, `elfread.py` and `linkmap.py`, helpers of tests, in `slopcc` and in `tests/slopcc-build/` (D-255);
+- two small test files for a guest, an account and the unit of the journal, in `slopnet` and here.
+
+`Makefile`, `AGENTS.md`, `CLAUDE.md` and `CONTRIBUTING.md` of the components are written from
+`scripts/component-repository/`, and each has its own names in them.
 
 ## Phase 0 — shared files and measurements
 
@@ -349,9 +357,9 @@ SDK, the generator and the shared CI too.
 
 **3B, `slopfetch`.** It has its own repository with its history. Its first release from there,
 0.1.3, was installed from `dev` and built from the recipe in QEMU. It is in no image (D-268), so its
-files here were removed directly after that. Still open: the second release, which tests update and
-rollback, as for every component.
-[Moving a component](#moving-a-component) has the state and the steps.
+files here were removed directly after that. Its later releases, 0.1.4 to 0.1.6, changed nothing here but the
+record. Update and rollback were tried in QEMU with the published packages
+([LIVE-REPO.md](spam/LIVE-REPO.md#contents-of-dev)). [Moving a component](#moving-a-component) has the steps.
 
 **3C, `slopcc`.** Approved by the owner on 2026-12-23. It came before `slopfetch`'s second release,
 because twelve recipes needed a new `slopcc` first (D-277). Every suite keeps running in one place,
