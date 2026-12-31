@@ -181,23 +181,26 @@ slopcc-packages: $(SLOPCC_PACKAGES)/SHA256SUMS
 $(SLOPCC_PACKAGES)/SHA256SUMS: slopcc-pin
 	@$(PYTHON) -B scripts/slopcc-pin.py $(SLOPCC_LOCK) "$(SLOPCC_DOWNLOADS)" $(SLOPCC_PACKAGES)
 
-# slophello's package and recipe. It is compiled and linked as the recipe does it, and audited
-# before it is packaged.
+# slophello's package and recipe, that of release-test. It is compiled and linked as the recipe does it,
+# with the C library of the package sloplibc, and audited before it is packaged. The suite in the image
+# compiles slophello.c too, but with commands of its own, in the top directory of the source.
 slophello-package: $(SLOPHELLO_PACKAGE)/build/release/SHA256SUMS
-$(SLOPHELLO_PACKAGE)/build/release/SHA256SUMS: $(SLOPCC_PACKAGES)/SHA256SUMS slophello/slophello.c \
-        LICENSE $(wildcard spam/recipes/slophello/*) scripts/release.py $(ELF_AUDIT)
+$(SLOPHELLO_PACKAGE)/build/release/SHA256SUMS: $(SLOPCC_PACKAGES)/SHA256SUMS $(SLOPLIBC_RELEASE)/package.toml \
+        slophello/slophello.c LICENSE $(wildcard tests/release/slophello/*) scripts/release.py $(ELF_AUDIT)
 	@rm -rf $(SLOPHELLO_PACKAGE)
-	@mkdir -p $(SLOPHELLO_PACKAGE)
+	@mkdir -p $(SLOPHELLO_PACKAGE)/slophello
 	@cp LICENSE slophello/slophello.c $(SLOPHELLO_PACKAGE)
-	@slopcc=$(SLOPCC_PACKAGES)/packages/slopcc/payload && cd $(SLOPHELLO_PACKAGE) && \
-	    $$slopcc/bin/slopcc -c -I$$slopcc/include -o slophello.o slophello.c && \
-	    $$slopcc/bin/slopld -static -Map=slophello.map -o slophello $$PWD/slophello.o \
-	        $$slopcc/lib/start.o $$slopcc/lib/libsloplibc.a
+	@cp slophello/slophello.c $(SLOPHELLO_PACKAGE)/slophello
+	@tools=$(SLOPCC_PACKAGES)/packages/slopcc/payload/bin && libc=$(SLOPLIBC_RELEASE)/payload && \
+	    cd $(SLOPHELLO_PACKAGE) && \
+	    $$tools/slopcc -c -I$$libc/include -o slophello.o slophello/slophello.c && \
+	    $$tools/slopld -static -Map=slophello.map -o slophello.elf $$PWD/slophello.o \
+	        $$libc/lib/start.o $$libc/lib/libsloplibc.a
 	@$(BUILD_STEP) $(LOGS)/audit-slophello-package.log $(PYTHON) $(ELF_AUDIT) \
-	    --map $(SLOPHELLO_PACKAGE)/slophello.map $(SLOPHELLO_PACKAGE)/slophello
+	    --map $(SLOPHELLO_PACKAGE)/slophello.map $(SLOPHELLO_PACKAGE)/slophello.elf
 	@cd $(SLOPHELLO_PACKAGE) && $(PYTHON) $(CURDIR)/scripts/release.py prepare \
-	    $(CURDIR)/spam/recipes/slophello $(SLOPHELLO_PACKAGE_VERSION) build/release \
-	    --sources LICENSE slophello.c --programs bin/slophello=slophello
+	    $(CURDIR)/tests/release/slophello $(SLOPHELLO_PACKAGE_VERSION) build/release \
+	    --sources LICENSE slophello.c slophello/slophello.c --programs bin/slophello=slophello.elf
 
 # Every make that uses SLOPB looks at the tools, but writes the record, and so makes SLOPB
 # again, only when they have changed.
@@ -279,7 +282,6 @@ slopcc-pinned-test: $(SLOPB_AUDITS) $(SLOPCC_INITRAMFS) $(SLOPCC_PACKAGES)/SHA25
 	    $(PYTHON) -B tests/slopcc-build/pinned_test.py
 
 # The tree of sloplibc's package as it is in its release (D-261, D-287).
-SLOPLIBC_RELEASE := $(BUILD)/sloplibc-release
 $(SLOPLIBC_RELEASE)/package.toml: slopcc-build/sloplibc.lock scripts/released-programs.py
 	@rm -rf $(SLOPLIBC_RELEASE)
 	@$(PYTHON) -B scripts/released-programs.py --tree $< "$(SLOPCC_DOWNLOADS)" $(SLOPLIBC_RELEASE)
@@ -320,10 +322,10 @@ $(SLOPCC_LIBC_TEST_DEBUG_INITRAMFS): $(SLOPB_AUDITS) scripts/make-initramfs.sh s
 # Deadline: D-081's rule over the slowest measured TCG run (TESTING.md): 4 x 98 s -> 420 s.
 SLOPCC_PACKAGE_INITRAMFS := $(BUILD)/slopcc-package-initramfs.cpio
 
-# sloplibc's package from its release, but with GCC's build of the library: the release has
-# the same bytes as the one inside slopcc's package (D-280), and the suite has to see which of the two a
-# program was linked with. Beside it slophello from the compiler in slopcc's package with that library,
-# which is what a recipe that uses both packages must give.
+# sloplibc's package from its release, but with GCC's build of the library, so that the suite sees whether
+# a program was linked with this one and not with that of the release, which slophello's package has.
+# Beside it slophello from slopcc with this library, which is what a recipe that uses both packages
+# must give.
 SLOPLIBC_PACKAGE := $(BUILD)/sloplibc-package
 $(SLOPLIBC_PACKAGE)/slophello: $(SLOPLIBC_RELEASE)/package.toml $(SLOPCC_PACKAGES)/SHA256SUMS \
         $(LIBDIR)/start.o $(SLOPLIBC_LIB) slophello/slophello.c

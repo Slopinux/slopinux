@@ -15,7 +15,7 @@ spam install slophello
 
 ## Contents of `dev`
 
-Checked with a `spam` client on 2026-12-31 (targets version 21). `community` is empty.
+Checked with a `spam` client on 2026-12-31 (targets version 22). `community` is empty.
 
 | Package | Archive SHA-256 | Publisher key |
 |---|---|---|
@@ -26,8 +26,10 @@ Checked with a `spam` client on 2026-12-31 (targets version 21). `community` is 
 | `slopcc` 0.1.1, the first with `cc` | `2bcd47c6bdab241df30f297fa2e6825feceddeee3c5eafe61a1b857a41899e5d` | `3a9dc2f8…` |
 | `slopcc` 0.1.2, also as a recipe | `2e21d25085d675a0edbf16e39b9c2f609762bfedd2afc3dd930f9b5814627c27` | `3a9dc2f8…` |
 | `slopcc` 0.1.3, also as a recipe | `cb4afd4e451f0474377e984ad0a7756545f4dc476c75aac6e09325481fb2a081` | `3a9dc2f8…` |
+| `slopcc` 0.2.0, also as a recipe, without the C library | `aa17716defe8f76d156a49df48993b49b17e8d9a8031028cbd8ba94ec2c5c78e` | `3a9dc2f8…` |
 | `slopcc-bootstrap` 0.1.0 | `39cec91f583079ee5c35ee57115ea21b18bdcf2ef4c51db305f4a5742e0fd475` | `3a9dc2f8…` |
 | `slopcc-bootstrap` 0.1.1 | `a080beb560de083bf418ca2193c4fa5b9212fb916124c715bdb04ad84426319b` | `3a9dc2f8…` |
+| `slopcc-bootstrap` 0.1.2 | `21644f19353696f9e6b3e0eaebe4563b8a5cd3545784c02b94f659f50f39d803` | `3a9dc2f8…` |
 | `slopbase` 0.1.0, without files | `5816929faff785447bf67f1320b43d0228636ded0ef1c529ef34358519f1d976` | `3a9dc2f8…` |
 | `slopbox` 0.1.1, also as a recipe | `e9312032001bf26c49b349cbe4d8917c212d36957d0cf949360567b4484cac39` | `3a9dc2f8…` |
 | `slopbox` 0.1.2, also as a recipe | `a2a75734fc301be50093cf2b47081f1b097412a1a5a5a31d967b512c488825cc` | `3a9dc2f8…` |
@@ -145,7 +147,12 @@ recipes take the C library from the package `sloplibc`, whose 0.1.1 had come the
 QEMU installed the fifteen that have a recipe from `dev` and built them with `slopcc` 0.1.3. Every program had the bytes
 that a `slopcc` without the library gives (D-261).
 
-`slopcc-bootstrap` is only for building `slopcc`, whose recipe names it. It has the same files, so SPAM
+Then `slopcc` 0.2.0, whose package has only the programs: `sloplibc` brings the library (D-261). An ordinary user in
+QEMU upgraded 0.1.3 to it, which installed `sloplibc` too, and went on with `cc`. They built it from its recipe, and the
+five programs had the bytes of the published ones. `slopfetch`, `slophello` and `slopsh` from their recipes had the
+expected bytes too. An old recipe that names `/deps/slopcc/lib` has to ask for `slopcc@<0.2.0` from now on.
+
+`slopcc-bootstrap` is only for building `slopcc`, whose recipe names it. It has the same programs, so SPAM
 refuses to install both in one profile. A program built with `cc`:
 
 ```sh
@@ -155,14 +162,14 @@ cc hello.c -o hello
 
 ## Contents of `core`
 
-The packages of the base system, `slopcc` and `sloplibc` (targets version 10), signed with the publisher key `3a9dc2f8…` and
+The packages of the base system, `slopcc` and `sloplibc` (targets version 11), signed with the publisher key `3a9dc2f8…` and
 there only as binaries: the recipes follow (D-275). Twelve were published as 0.1.0 on 2026-12-26, each
 made from the tag `NAME-v0.1.0` here, commit `9ef32c85`. On 2026-12-28 `slopsetup` and `slopinstall`
 0.1.0 followed, and 0.1.1 of the nine components that had their first release from their own
 repository. On 2026-12-29 came `spam` 0.2.0, `slopdisk` 0.1.0, `slopbox` 0.1.2, `slopuser` 0.1.1 and `slopbase`
 0.1.0, then, after the change of the installer (D-284), `slopinstall` 0.2.0, `spam` 0.2.1 and `slopcc` 0.1.2, and at
 last `slopbox` and `slopcc` 0.1.3. On 2026-12-31 the thirteen programs that were made with SDK 5 followed (D-288),
-and `sloplibc` 0.1.1, which the next `slopcc` needs (D-261). All but the twelve are the same archives as in `dev`.
+`sloplibc` 0.1.1, and last `slopcc` 0.2.0, which needs it (D-261). All but the twelve are the same archives as in `dev`.
 `slopcc` and `sloplibc` are in no image; a user installs them.
 
 | Package | Archive SHA-256 |
@@ -175,6 +182,7 @@ and `sloplibc` 0.1.1, which the next `slopcc` needs (D-261). All but the twelve 
 | `slopbox` 0.1.4 | `091440a404b677e747c536811911bd2901405e7ce136a355f56433836c30f071` |
 | `slopcc` 0.1.2 | `2e21d25085d675a0edbf16e39b9c2f609762bfedd2afc3dd930f9b5814627c27` |
 | `slopcc` 0.1.3 | `cb4afd4e451f0474377e984ad0a7756545f4dc476c75aac6e09325481fb2a081` |
+| `slopcc` 0.2.0 | `aa17716defe8f76d156a49df48993b49b17e8d9a8031028cbd8ba94ec2c5c78e` |
 | `slopctl` 0.1.0 | `a72979ab3907b79d126ba2d97b7c2f67ef7e8b4def6e76474ebc035f158cf97c` |
 | `slopctl` 0.1.1 | `631242e3e4eba9b2c19e8e6a9af40d2cedda96f714b123d73544840c6cacd8fd` |
 | `slopctl` 0.1.2 | `2da34473ff779bd2027ea0ca18f9e1d0d1fc8c5de848cd567b789e41cde4db7e` |

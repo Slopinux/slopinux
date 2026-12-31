@@ -3549,7 +3549,7 @@ one and mark the old one `Superseded by D-NNN`.
   - `run-test-slopcc-package` tries the change twice: with the library that `slopcc`'s package has
     now, and with the package that `sloplibc`'s own repository prepares. So the library compiled by
     GCC works in recipes and profiles, and the rollback too. It uses `slophello` and a small
-    program. Steps 1 to 5 are not done.
+    program. All five steps are done since 2026-12-31, when `slopcc` 0.2.0 was published.
   - `sloptls` still has no package, although D-258 wants one for every library. A compiled Rust
     library works only with the `rustc` that made it, so the owners should decide whether its
     package holds the source or waits.
