@@ -4589,6 +4589,9 @@ one and mark the old one `Superseded by D-NNN`.
   2. The texts of Rust are in `config/slop/licenses/rust/`, as they are in Rust 1.96.0, which `spam` 0.2.2 is built
      with. Rust offers its libraries under the MIT licence or the Apache licence 2.0, and the shorter one is enough.
   3. The locks name these files, and `locked-image-test` refuses a committed lock without them.
+  4. `mkfs.fat` writes a small program into the boot sector of the partition and into its copy. It says that the disk is
+     not bootable. UEFI never starts it, and `mkfs.fat` is under the GPL. `stage10.py` overwrites it with zeros, so there
+     is no question about its licence.
 - **How to see what is in a program:** the linker map of `spam` names the objects that stay in it. They are from `core` and
   `alloc`. `compiler_builtins`, which has other licences too, leaves nothing in it.
 - **Alternatives:** the texts only on the website: whoever gets a copy of an ISO would not have them. In each package:

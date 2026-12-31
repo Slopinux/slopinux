@@ -118,6 +118,18 @@ class Layout(unittest.TestCase):
             (kernel.parent / "pinned").unlink()
             self.assertEqual(stage10.notices(kernel), {})
 
+    def test_no_boot_program(self):
+        """Only the program of mkfs.fat goes from the boot sector and its copy (D-294)."""
+        with tempfile.TemporaryDirectory(dir=stage10.ROOT / "build") as tmp:
+            fat = Path(tmp) / "fat"
+            before = bytearray(b"\xff" * 512 * 8)
+            before[50:52] = before[6 * 512 + 50:6 * 512 + 52] = (6).to_bytes(2, "little")
+            fat.write_bytes(before)
+            stage10.no_boot_program(fat)
+            for sector in (0, 6):
+                before[sector * 512 + 90:sector * 512 + 510] = bytes(420)
+            self.assertEqual(fat.read_bytes(), before)
+
     def test_root_tree(self):
         build = stage10.ROOT / "build"
         build.mkdir(exist_ok=True)

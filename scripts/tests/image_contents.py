@@ -97,6 +97,17 @@ def directory(top, modes=True):
     return found
 
 
+def boot_program(image, offset):
+    """Whether the FAT partition there has a program in its boot sector or in the copy of it (D-294)."""
+    with open(image, "rb") as file:
+        file.seek(offset)
+        sectors = file.read(64 * 512)
+    copy = int.from_bytes(sectors[50:52], "little") * 512
+    if not copy or sectors[510:512] != b"\x55\xaa" or sectors[:512] != sectors[copy:copy + 512]:
+        raise AssertionError(f"{image} has no boot sector with a copy at {offset}")
+    return any(sectors[90:510])
+
+
 def contents(image, name, disk=None):
     """{path in the report: (type, mode, content)} of the image, which is called `name`. The
     template of the disk in the installer is written to the file `disk`."""
@@ -121,6 +132,8 @@ def contents(image, name, disk=None):
             (work / "esp").mkdir()
             run("mcopy", "-s", "-i", fat, "::/*", work / "esp")
             parts["esp"] = directory(work / "esp", modes=False)
+            if boot_program(*((image, MIB) if fat == f"{image}@@1M" else (fat, 0))):
+                raise AssertionError(f"{name} has a program in the boot sector of its FAT partition")
         if name.endswith(".iso"):
             with gzip.open(work / "esp/initrd.gz") as packed:
                 (work / "initrd").write_bytes(packed.read())
