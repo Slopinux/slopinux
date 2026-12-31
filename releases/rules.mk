@@ -2,10 +2,10 @@
 
 .PHONY: released-programs released-programs-test released-records-check packages \
     base-commands-test stage6-packages-test locked-image-test source-tree source-tree-test \
-    source-programs source-goals net-kernel-selection-force
+    source-programs source-goals net-kernel-selection-force run-test-sdk-kernel
 
 ALL_TARGETS += $(BASE_PACKAGES_AUDITS)
-KERNEL_USERS += $(if $(filter run-%,$(SOURCE_GOALS)),source-goals)
+KERNEL_USERS += $(if $(filter run-%,$(SOURCE_GOALS)),source-goals) run-test-sdk-kernel
 IMAGE_CHECKS += released-programs-test released-records-check base-commands-test \
     stage6-packages-test locked-image-test source-tree-test
 
@@ -84,10 +84,19 @@ $(TEST_PROGRAMS:%=$(BUILD)/.audit-%): $(BUILD)/.audit-%: $(BIN)/%
 $(SLOPSH_SMOKE): source-tree
 	@test -f $@
 
+# SDK_KERNEL says whether the user gave the kernel: there KERNEL is set either way.
 source-goals: source-programs
-	$(in_source) KERNEL="$(abspath $(KERNEL))" $(SOURCE_GOALS)
+	$(in_source) KERNEL="$(abspath $(KERNEL))" \
+	    SDK_KERNEL="$(if $(PINNED_KERNEL),,$(abspath $(KERNEL)))" $(SOURCE_GOALS)
 
 $(filter-out check run-tests,$(SOURCE_GOALS)): source-goals
+
+# Which kernel run-test-sdk boots, started here and in the tree with the sources (D-288). It runs both, so
+# nothing else may run in that tree meanwhile.
+run-test-sdk-kernel: source-programs
+	@$(if $(PINNED_KERNEL),BUILD="$(BUILD)" MAKE="$(MAKE_COMMAND)" SOURCE="$(SOURCE)" \
+	    PINNED="$(PINNED_KERNEL)" $(PYTHON) -B scripts/tests/sdk-kernel-test.py,\
+	    echo "run-test-sdk-kernel: SKIP: it is about the pinned kernel, and KERNEL names another one")
 
 # ---------------------------------------------------------------------------
 # The network drivers of the kernel that is booted

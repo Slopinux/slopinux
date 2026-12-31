@@ -21,9 +21,9 @@ OUT/toolchain.mk    the tools, the flags, the kernel to boot and the rule for Ru
 OUT/SHA256SUMS      the SHA-256 of every other file
 
 and the scripts in SCRIPTS: slopcc-build.py and slopcc-record.sh build slopcc with itself (D-255),
-slopcc-pin.py and run-recipe.py make a library's package with its recipe (D-280). Every file is a
-copy, and the output depends only on the contents of the files and on which of them are
-executable.
+slopcc-pin.py and run-recipe.py make a library's package with its recipe (D-280), and kernel-pin.py
+fetches the kernel of the boot tests (D-288). Every file is a copy, and the output depends only on the
+contents of the files and on which of them are executable.
 """
 import hashlib
 import os
@@ -36,7 +36,8 @@ SCRIPTS = ("sdk.mk", "component.mk", "toolchain.mk", "build-step.sh", "elf-audit
            "analyze.sh", "ubsan-check.sh", "hostcaps.py",
            "run-qemu.sh", "qemu-accel.sh", "kernel-version.py", "kernel-module.py",
            "make-initramfs.sh", "mkcpio.py", "dnsserver.py", "release.py", "slopcc-build.py",
-           "slopcc-record.sh", "slopcc-pin.py", "run-recipe.py")
+           "slopcc-record.sh", "slopcc-pin.py", "run-recipe.py", "kernel-pin.py", "kernel.lock",
+           "file_set.py")
 
 
 def main():

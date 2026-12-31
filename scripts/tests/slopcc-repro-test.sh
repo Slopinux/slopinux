@@ -118,9 +118,15 @@ for f in slopcc-initramfs.cpio slopcc-slopinit-initramfs.cpio slopcc-login-initr
     compare_pair "$f" "$B1/$f" "$B2/$f"
 done
 
-cmp -s "$B1/slop/bin/slophello" \
-    "$B1/slophello-package/build/release/tree/payload/bin/slophello" ||
-    fail "slophello in its package is not the slopcc build's"
+# The two commands of slophello's recipe give the slopcc build's slophello. The one in its package has the
+# library that the pinned slopcc brings, which can be older than sloplibc/ here (until D-261 step 4).
+tools=$B1/slopcc-packages/packages/slopcc/payload/bin
+if ! "$tools/slopcc" -c -Isloplibc/include -o "$TMP/slophello.o" slophello/slophello.c ||
+        ! "$tools/slopld" -static -o "$TMP/slophello" "$TMP/slophello.o" \
+            "$B1/slop/obj/sloplibc/arch/x86_64/start.o" "$B1/slop/lib/libsloplibc.a" ||
+        ! cmp -s "$B1/slop/bin/slophello" "$TMP/slophello"; then
+    fail "the commands of slophello's recipe do not give the slopcc build's slophello"
+fi
 
 if [ "$failures" -eq 0 ]; then
     result=PASS
@@ -131,7 +137,7 @@ fi
     echo "test: reproducibility of the slopcc build of sloplibc"
     echo "when: $stamp"
     echo "builds: $B1, $B2"
-    echo "checks: slop/ start.o, libsloplibc.a, libsloplibc-debug.a, libc-test, libc-test-debug and the two slopcc-libc-test initramfs archives; since 14j libslopcrypto.a, libslopauth.a, the $slop_programs component programs of slop/bin and the five slopcc component images; since 14k the UBSan start.o, the four UBSan archives and the four UBSan images; since 14n the SHA256SUMS of slophello's package are byte-identical; its slophello is the slopcc build's"
+    echo "checks: slop/ start.o, libsloplibc.a, libsloplibc-debug.a, libc-test, libc-test-debug and the two slopcc-libc-test initramfs archives; since 14j libslopcrypto.a, libslopauth.a, the $slop_programs component programs of slop/bin and the five slopcc component images; since 14k the UBSan start.o, the four UBSan archives and the four UBSan images; since 14n the SHA256SUMS of slophello's package are byte-identical; the commands of its recipe give the slopcc build's slophello"
     echo "result: $result"
     if [ -s "$NOTES" ]; then
         sed 's/^/failure: /' "$NOTES"

@@ -3,7 +3,8 @@
 
 `make check` runs it twice, in this repository and in the tree with the sources, and it checks what
 the tree has. From make's database: no target of CI has a suite twice. In this repository, `make
-check` and `make run-tests` run what is in the other tree after everything else. There, `make check` ends
+check` and `make run-tests` run what is in the other tree after everything else, only
+run-test-sdk-kernel comes after that. There, `make check` ends
 with the one suite that needs a quiet machine, and `make check-components` has such suites after a
 .WAIT and nothing else beside them. From
 .github/workflows/ci.yml: `make check` has a job as the ordinary user and one as root, and `make
@@ -30,6 +31,8 @@ JOBS = ((CHECK, "slop"), (CHECK, "root"), (COMPONENTS, "root"), (TESTS, "slop"),
 # The targets of this tree, and how many suites each has at least.
 SUITES = {CHECK: 30, COMPONENTS: 60, TESTS: 12} if SOURCES else {CHECK: 30, TESTS: 9}
 IN_SOURCES = "source-goals"  # what runs the same target there
+AFTER_IT = "run-test-sdk-kernel"  # it starts a make there itself, so it must be alone
+ENDS = {CHECK: [".WAIT", IN_SOURCES], TESTS: [".WAIT", IN_SOURCES, ".WAIT", AFTER_IT]}
 LAST = "repository-test-slopsh"
 QUIET = {"slopsh-test", "slopsh-test-ubsan", "spam-http-run", "spam-https-run"}
 MEDIA_SUITES = {"run-test-stage10", "run-test-live", "run-test-locked-media", "run-test-medium"}
@@ -94,8 +97,8 @@ def check(rules, workflow):
             problems.append(f"only {len(suites)} suites in {target}")
         for p in sorted({p for p in suites if suites.count(p) > 1}):
             problems.append(f"{p} is in {target} more than once")
-        if not SOURCES and rules.get(target, [])[-2:] != [".WAIT", IN_SOURCES]:
-            problems.append(f"{target} does not run the suites that need sources, after the others")
+        if not SOURCES and rules.get(target, [])[-len(ENDS[target]):] != ENDS[target]:
+            problems.append(f"{target} does not end with {' '.join(ENDS[target])}")
     if SOURCES:
         if rules.get(CHECK, [])[-2:] != [".WAIT", LAST]:
             problems.append(f"{CHECK} does not run {LAST} after the others")
@@ -144,6 +147,7 @@ def self_test(rules, workflow):
                        {target: [p for p in rules[target] if p != IN_SOURCES]} for target in SUITES}
         broken |= {f"{target} with {IN_SOURCES} beside others":
                        {target: [p for p in rules[target] if p != ".WAIT"]} for target in SUITES}
+        broken |= {f"no {AFTER_IT}": {TESTS: rules[TESTS][:-2]}}
         broken |= {f"no {suite}": {MEDIA: sorted(MEDIA_SUITES - {suite})} for suite in MEDIA_SUITES}
     missed = [name for name, change in broken.items() if not check({**rules, **change}, workflow)]
     for target, user in () if SOURCES else JOBS:

@@ -101,16 +101,8 @@ def collect(root, devices, epoch):
                 add(name, stat.S_IFLNK | 0o777, os.fsencode(target), 0)
             elif stat.S_ISREG(st.st_mode):
                 try:
-                    fd = os.open(child.path, os.O_RDONLY | os.O_NOFOLLOW)
-                    try:
-                        data = b""
-                        while True:
-                            chunk = os.read(fd, 65536)
-                            if not chunk:
-                                break
-                            data += chunk
-                    finally:
-                        os.close(fd)
+                    with open(os.open(child.path, os.O_RDONLY | os.O_NOFOLLOW), "rb") as file:
+                        data = file.read()
                 except OSError as exc:
                     fail(f"cannot read {child.path}: {exc}")
                 add(name, stat.S_IFREG | (st.st_mode & 0o7777), data, 0)

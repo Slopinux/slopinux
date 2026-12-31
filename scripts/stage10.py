@@ -67,6 +67,9 @@ SLOPBOX_LINKS = """
     base64 cat chmod chown cp cut date df dmesg echo env find grep head hexdump id kill ln ls
     mkdir mount mv printf ps pwd readlink rm rmdir seq sleep sort stat strings tail tee touch
     umount uname uniq wc whoami xxd""".split()
+# BASE_COMMANDS in release.py, a part of the SDK, has these already. They come into the images with
+# the releases of slopbox and slopgfx that have them (D-288).
+COMING_COMMANDS = {"clear", "slopui", "sync"}
 DIRECTORIES = ("bin", "dev", "proc", "sys", "run", "tmp", "home", "root", "var/log/slop",
                "var/lib/slop", UNITS + "/available", UNITS + "/enabled")
 # Directories and programs are 0755 and other files 0644, except:
@@ -481,18 +484,7 @@ def packed(work, tree, report):
     """The tree as a compressed initramfs."""
     report.add("initrd/dev/console", "device", 0o600, "5:1")
     archive, initrd = work / "initrd", work / "initrd.gz"
-    # mkcpio.py of SDK 4 copies all that it has of a file for every 64 KiB more. That takes minutes for
-    # the disk image on a busy computer, so large files are read here and only added there.
-    large = [path for path in tree.rglob("*") if path.is_file(follow_symlinks=False)
-             and path.stat().st_size > 16 * MIB]
-    read = [(path.relative_to(tree).as_posix(), path.stat().st_mode, path.read_bytes()) for path in large]
-    for path in large:
-        path.unlink()
-    entries = mkcpio.collect(tree, [("dev/console", 0o600, 5, 1)], 0)
-    for entry in read:
-        mkcpio.add_entry(entries, *entry)
-    entries.sort(key=lambda entry: entry["name"].encode())
-    mkcpio.write_archive(entries, str(archive), 0)
+    mkcpio.write_archive(mkcpio.collect(tree, [("dev/console", 0o600, 5, 1)], 0), str(archive), 0)
     with archive.open("rb") as src, gzip.GzipFile(str(initrd), "wb", mtime=0) as out:
         shutil.copyfileobj(src, out, MIB)
     return initrd

@@ -922,12 +922,48 @@ if args[1] == "create":
     refused("is another package", OUT, SPY, "--previous", old / "build/other")
 
 
+def test_beside():
+    """A package that needs another one to run, as slopcc 0.2.0 will need sloplibc (D-261)."""
+    headers = {"a.h": b""}
+    other = library("beside-library", headers)
+    status, output = prepare_library(other, "0.1.0", headers)
+    check(status == 0, output)
+    top, alone = component("beside"), component("beside-alone")
+    manifest = top / "recipe/package.toml.in"
+    text = manifest.read_text()
+    check(text.count("runtime = []") == 1, f"the manifest of slophello: {text}")
+    manifest.write_text(text.replace("runtime = []", 'runtime = ["sloplib"]'))
+    for where, version, out in ((top, "1.0.1", "build/previous"), (top, "1.0.2", OUT), (alone, "1.0.2", OUT)):
+        status, output = prepare(where, version, out)
+        check(status == 0, output)
+
+    def attempt(message, *args, fault="", status=1, where=top):
+        spy(fault)
+        before = tree(where)
+        result, output = release(where, "try", OUT, SPY, *args)
+        check(result == status and message in output, f"expected {message!r}, exit {result}:\n{output}")
+        check(tree(where) == before, "files left behind or changed")
+
+    beside = ("--beside", other / OUT)
+    attempt("verified, with sloplib 0.1.0, updated from 1.0.1 and rolled back",
+            "--previous", "build/previous", *beside, status=0)
+    attempt("spam install failed")
+    attempt("the same package twice: slophello sloplib sloplib", *beside, other / OUT)
+    attempt("should be installed, but it is [('slophello', '1.0.2')]", *beside, where=alone)
+    attempt("include/a.h is not installed as it was prepared", *beside, fault="""
+if args[0] == "list":
+    pathlib.Path(args[-2], "profiles/default/current/tree/include/a.h").unlink()
+""")
+    (other / OUT / "tree/payload/include/a.h").write_bytes(b"x")
+    attempt("its files are not those of its SHA256SUMS", *beside)
+
+
 def main():
     shutil.rmtree(WORK, ignore_errors=True)
     HOME.mkdir(parents=True)
     for test in (test_prepare, test_prepare_refusals, test_source, test_remove,
                  test_without_recipe, test_recipes, test_library, test_library_refusals, test_program_release,
-                 test_component_release, test_try):
+                 test_component_release, test_try, test_beside):
         try:
             test()
         except AssertionError as error:

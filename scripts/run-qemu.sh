@@ -10,7 +10,7 @@
 # kernel-version.py beside itself.
 #
 # BUILD, KERNEL, INITRAMFS, TIMEOUT and PYTHON come from the Makefile. KERNEL has no
-# default here: toolchain.mk holds the only one (D-010). The accelerator comes from
+# default here: the Makefile and sdk.mk have it (D-283, D-288). The accelerator comes from
 # qemu-accel.sh (KVM when usable, TCG otherwise, QEMU_ACCEL forces it;
 # D-081) and is printed in run mode and recorded in the test-mode report. Test mode
 # also prints and records one "qemu-timing: accel=A duration=Ns deadline=Ns LABEL"

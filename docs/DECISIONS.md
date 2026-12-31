@@ -305,6 +305,7 @@ one and mark the old one `Superseded by D-NNN`.
 | D-285 | A component may consist of `slopsh` scripts (completes D-240, D-265) | project (this file) |
 | D-286 | The tests here take released programs from GitHub release pages, pinned by SHA-256 (completes D-278, D-284) | project (this file) |
 | D-287 | Two trees: images take the components' released programs, and what needs sources is built from their pinned commits (completes D-258, D-286) | project (this file) |
+| D-288 | SDK 5 and one round of releases: a pinned kernel for the components, and recipes that use the package `sloplibc` (completes D-261, D-283; replaces D-010) | project (this file) |
 | D-289 | The ISOs are on the website, and the kernel's licence goes with them (completes D-250, D-284) | project (this file) |
 | D-290 | The installer and the installed system use the screen and the serial console (changes D-228, D-284) | project (this file) |
 | D-291 | An installed system connects at boot and adds the repository `core` (completes D-284) | project (this file) |
@@ -3515,15 +3516,15 @@ one and mark the old one `Superseded by D-NNN`.
      profile it is refused beside the old `slopcc`, which has these files itself.
   3. New releases of every recipe that names `/deps/slopcc/lib` or `/deps/slopcc/include`
      (`slophello`, `slopfetch`, `slopbox`, `slopsh`, `slopgfx`, `slopnet`,
-     `slopsetup`, `slopinstall`, `test-journal-record`, `test-crash-writer`,
-     `sloplogd`, `sloplog`, `slopinit`, `slopctl`, `slopuser`):
+     `slopsetup`, `slopdisk`, `test-journal-record`, `test-crash-writer`,
+     `sloplogd`, `sloplog`, `slopinit`, `slopctl`, `slopuser`, `slopmatrix`):
      `build = ["slopcc@>=0.1.2", "sloplibc"]` and `/deps/sloplibc/...`, the paths and the
      dependencies in one change, not before `sloplibc` is in the channel. The limit `<0.2.0` of
      D-277 goes in the same change. They work with the old and the new `slopcc`.
      `split-test.py` then has to run each recipe with a `slopcc` that has only `bin/` and
      with the library beside it. `release-test` fails if a recipe is missing in this list.
   4. `slopcc` 0.2.0 without `include/` and `lib/`, with `runtime = ["sloplibc"]`. Before it,
-     `release.py try` must be able to publish a dependency beside the package, and
+     `release.py try` must be able to publish a dependency beside the package (it can since SDK 5, D-288), and
      `make-slopcc-packages.py` and `run-test-slopcc-package` must expect the new layout. Recipes
      from before step 3 fail from then on with a missing file, unless they ask for `slopcc@<0.2.0`,
      as twelve do (D-277). So a 0.1 release has to stay in the channel.
@@ -4280,7 +4281,7 @@ one and mark the old one `Superseded by D-NNN`.
   5. CI does not install Arch's kernel any more.
 - **Not changed:** `toolchain.mk` keeps `/boot/vmlinuz-linux-zen`, because the SDK has it too: another default there
   needs a new number of the SDK (D-280). So the components' own repositories still boot the build host's kernel.
-  The next number after 4 can bring the lock and the program to them.
+  The next number after 4 can bring the lock and the program to them. (Done with number 5, D-288.)
 - **Alternatives:** building the kernel here: about 5 minutes, more tools, and a copy of what
   Slopinux/kernel does. A submodule, as for SlopBoot: the same, and the images would not have the released file.
   Fetching it when `$(KERNEL)` is expanded: no list of rules, but `make -n` would download too.
@@ -4288,7 +4289,7 @@ one and mark the old one `Superseded by D-NNN`.
   repository, and `kernel-module-test` has stand-ins for them. For the graphics modules (`load-gpu-modules`, and
   `/lib/modules` of the Live image) no test is left; they matter only for `KERNEL=FILE` with a modular kernel.
   Whether such a kernel is still to be tested is open. It has not run on real hardware. The kept
-  download has a name that begins with `slopcc-`, because `fetch()` gives it. Changing that would change the SDK.
+  download has a name that begins with `slopcc-`, because `fetch()` gives it. Changing that would change the SDK. (Done, D-288.)
 
 ---
 
@@ -4403,6 +4404,48 @@ one and mark the old one `Superseded by D-NNN`.
   first build here needs the network, once for each release and commit. An SDK is made from pinned commits, and
   `released_inputs.py` compares these.
 - **Limits:** a pinned commit is not signed, just as `release.tar`; the reviewed locks decide.
+
+## D-288 — SDK 5 and one round of releases: a pinned kernel for the components, and recipes that use the package `sloplibc` (completes D-261, D-283; replaces D-010)
+
+- **Date:** 2026-12-29 · **Status:** the owner (ZBager) approved the number 5 and the one round; the details are
+  proposed for review.
+- **Problem:**
+  1. 16 recipes still take the C library out of `slopcc`'s package. Step 3 of D-261 needs a release of each.
+     `released_inputs.py` also wants every package of an image made with the newest SDK. Two rounds would
+     make an owner tag and sign everything twice.
+  2. The components' own repositories boot the kernel of the build host (D-010), so their CI tests with another
+     kernel than the images have (D-283).
+  3. `release.py try` installs one package alone. `slopcc` 0.2.0 will need `sloplibc` to run (step 4 of D-261).
+- **Choice, SDK 5:**
+  1. `kernel.lock`, `kernel-pin.py` and `file_set.py` are in the SDK. `make run-tests` in a component's
+     repository fetches the kernel that the lock pins and boots it, as here. `KERNEL=FILE` takes another
+     one. A new kernel reaches the components with the next number.
+  2. `release.py try --beside OTHER...` publishes other prepared packages first. SPAM must install exactly
+     these with the one that is tried.
+  3. `sloplibc` is 0.1.1, with `EXDEV` and four more names.
+  4. A download is kept as `build/downloads/SHA256`. Before, a kernel had a name that began with `slopcc-`.
+  5. `mkcpio.py` reads a file at once. It copied all that it had for every 64 KiB, which took minutes for the disk
+     image of the installer.
+  6. `BASE_COMMANDS` in `release.py` has `clear` and `sync` of `slopbox` and `slopui` of `slopgfx`, which come with this
+     round. The list is in the SDK, so one that has them later would need another number. Until the images here
+     have them, `COMING_COMMANDS` in `stage10.py` names them.
+  7. The kernel is 7.4-2, with drivers for the disks and network cards of VMware, Hyper-V and older virtual
+     machines. `kernel.lock` is in the SDK, so a later pin would need another number too.
+- **Choice, the round.** Nothing of it is merged, tagged or published before the first real images exist,
+  because `released_inputs.py` compares their packages with the newest SDK and `sloplibc`:
+  1. `sloplibc` 0.1.1. It is published in `dev` before the rest, because a lock here may only name a published
+     release. Then the SDK.
+  2. One pull request for each component, with the new SDK, the recipe of step 3 of D-261 and the next
+     version. All tags are set together, and all packages are signed together.
+  3. One pull request here that pins these releases. `slopbase` gets a new version too.
+  4. `slopcc` 0.2.0 without its copy of the library.
+- **Changed test:** until then the pinned `slopcc` has an older `sloplibc` than this tree. So `slopcc-libc-repro` cannot
+  compare the program in `slophello`'s package with the slopcc build's any more. It runs the two commands of the
+  recipe with the library of that build.
+- **Alternatives:** the recipes first with SDK 3 and 4, then a new SDK: two rounds. Only the lock in the SDK and the
+  program in each repository: a copy in 17 places.
+- **Limits:** CI still installs Arch's kernel for the components, because a pull request can have an older SDK. `sloptls`
+  stays with its SDK: its release is only source, and the archive is the same.
 
 ---
 

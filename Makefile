@@ -27,8 +27,7 @@ SLOPLIBC_CANDIDATE :=
 SLOPCRYPTO_INCLUDE := slopcrypto/include
 INCLUDES   := -I$(SLOPLIBC_INCLUDE) -Isloplibc/arch/x86_64 -Islopinit -Isloplogd
 # The kernel of the images and of every QEMU suite is the release that scripts/kernel.lock pins
-# (D-283). KERNEL=FILE takes another one. toolchain.mk, which the SDK shares, has the build host's
-# kernel as its default, so this comes first.
+# (D-283). KERNEL=FILE takes another one.
 KERNEL ?= $(BUILD_ABS)/kernel/vmlinuz
 include scripts/toolchain.mk
 
@@ -183,7 +182,7 @@ check: $(if $(wildcard SOURCES),$(SOURCE_CHECKS) .WAIT $(SOURCE_CHECKS_LAST),$(I
 # boots several guests at a time (D-189). The suites that need sources wait for the others, and
 # those of the slopcc build for the other builds' (D-149).
 ifeq ($(wildcard SOURCES),)
-run-tests: $(IMAGE_SUITES) .WAIT source-goals
+run-tests: $(IMAGE_SUITES) .WAIT source-goals .WAIT run-test-sdk-kernel
 else
 run-tests: $(SOURCE_SUITES) .WAIT $(SLOPCC_QEMU_SUITES)
 

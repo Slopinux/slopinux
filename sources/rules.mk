@@ -330,10 +330,12 @@ run-recipe-test: sdk
 	@BUILD="$(BUILD)" $(PYTHON) -B scripts/tests/run-recipe-test.py
 
 # Boot tests as a component's repository runs them, and what must make them fail (D-240). Without a
-# TIMEOUT here, each has the one of its repository.
+# TIMEOUT or a KERNEL here, each has the one of its repository: the SDK's kernel.lock names the kernel (D-288).
+# The make of the images sets SDK_KERNEL, because it gives every suite here its own kernel as KERNEL.
+SDK_KERNEL = $(if $(PINNED_KERNEL),,$(KERNEL))
 run-test-sdk: sdk-archive
 	@BUILD="$(BUILD)" ARCHIVE="$(SDK_ARCHIVE)" MAKE="$(MAKE_COMMAND)" CC="$(CC)" LD="$(LD)" \
-	    PYTHON="$(PYTHON)" RUSTC="$(RUSTC)" KERNEL="$(KERNEL)" \
+	    PYTHON="$(PYTHON)" RUSTC="$(RUSTC)" KERNEL="$(SDK_KERNEL)" \
 	    TIMEOUT="$(call qemu_timeout,)" $(PYTHON) scripts/tests/sdk-boot-test.py
 
 # The check of what the released packages were made from (D-259), in small repositories.

@@ -324,8 +324,8 @@ QEMU loads the same file with `-kernel -initrd` for the test images.
 the bzImage header by `scripts/kernel-version.py`. A missing or unset kernel fails with a message
 naming `KERNEL=`.
 
-A component's repository still boots the kernel of the build host by default,
-`/boot/vmlinuz-linux-zen` (D-010), because `toolchain.mk` in the SDK says so.
+A component's repository boots the same kernel from SDK 5 on: the SDK has the lock and the program
+(D-288). With an older SDK it still boots the build host's `/boot/vmlinuz-linux-zen` (D-010).
 
 ## 4. Toolchain
 
@@ -763,7 +763,7 @@ by themselves; for any other one use `make source-tree && make -C build/source T
 `build/downloads/`, so only a new pin needs the network.
 
 To try a component in the images before its release, copy its `build/release/release.tar` or CI's file to
-`build/downloads/slopcc-SHA256.tar` and write that SHA-256 into `releases/programs.lock`. The line in
+`build/downloads/SHA256` and write that SHA-256 into `releases/programs.lock`. The line in
 `releases/sources.lock` can name any commit that the repository on GitHub has. `make check` refuses to
 merge a version without a record in `packages/released.txt`.
 
@@ -907,6 +907,7 @@ Targets, created as the stages need them:
 | `make run-recipe-test` | Run small recipes with the SDK's `run-recipe.py`, and refuse those that make something else (D-280, run by `make check`) | — |
 | `make repository-tests` / `make repository-test-NAME` | Try every component's repository / one at its pinned commit with the SDK made here, and release it there (D-249, D-287, run by `make check`) | — |
 | `make run-test-sdk` | Boot the components in their own repositories and `slophello` from the archive, and boots that must fail (D-240, D-246) | — |
+| `make run-test-sdk-kernel` | Which kernel `run-test-sdk` boots: the pinned one, `KERNEL=FILE`, or none with a broken pin (D-288) | — |
 | `make release-test` | Make `slophello`'s release inputs with `scripts/release.py` and try the release (D-241, run by `make check`) | — |
 | `make component-ci-test` | Compare the shared workflows with `ci.yml` (D-242, run by `make check`) | — |
 | `make run-test-stage6-system` | Boot the root image twice: create bob and a journal record, then log in as bob/alice, check the per-user service and read the record with `sloplog` | 6 |

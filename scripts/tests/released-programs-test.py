@@ -223,7 +223,7 @@ def main():
         pin = re.fullmatch(r"[0-9a-f]{64} https://github\.com/Slopinux/([a-z0-9-]+)/releases/download/"
                            r"v([0-9.]+)/release\.tar", line)
         # A test-only package is in no channel (D-243), so nothing records it.
-        check(pin and (pin.groups() in published or packages[pin[1]].get("test-only")),
+        check(pin and (pin.groups() in published or packages.get(pin[1], {}).get("test-only")),
               f"a lock names no published release: {line}")
     text = (ROOT / "releases/vars.mk").read_text().replace("\\\n", " ")
     named = re.search(r"^RELEASED := (.*)$", text, re.MULTILINE)[1].split()

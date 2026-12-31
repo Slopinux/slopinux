@@ -200,12 +200,10 @@ def write(work, component):
     git(out, "-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "--quiet",
         "--message", f"{component} with the SDK of this tree")
     if (out / "slopcc.release").exists():
-        # tests/slopcc-build/pin_test.py is about the download. The SDK's script looks for the file in
-        # build/downloads/, and the one that sloplibc 0.1.0 has itself in build/.
+        # tests/slopcc-build/pin_test.py is about the download.
         sha256, url = (out / "slopcc.release").read_text().split()
         (out / "build/downloads").mkdir(parents=True)
-        for name in ("slopcc-release.tar", f"downloads/slopcc-{sha256}.tar"):
-            (out / "build" / name).write_bytes(slopcc_pin.fetch(sha256, url, DOWNLOADS))
+        (out / "build/downloads" / sha256).write_bytes(slopcc_pin.fetch(sha256, url, DOWNLOADS))
     return out
 
 
@@ -218,7 +216,7 @@ def components():
 
 def make(out, *args, **options):
     """A component without Rust sources must not need rustc. The kernel is a stand-in, because
-    only its drivers are used; without KERNEL a repository takes the build host's."""
+    only its drivers are used; without KERNEL a repository fetches the one that the SDK pins."""
     rust = any((out / out.parent.name).rglob("*.rs"))
     kernel = [f"{name}={value}" for name, value in KERNEL.items()]
     return sdk_test.make(out, *(() if rust else ("RUSTC=/no/rustc",)), *kernel, *args, **USER,

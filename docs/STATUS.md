@@ -116,8 +116,7 @@ Shared build, test, CI and image issues. Component issues are in the component's
 - A UBSan trap reports nothing beyond SIGILL; find the check that fired with `objdump -d`
   at the faulting address (D-017).
 - The kernel, Linux 7.4 (D-283), has run only in QEMU, not on real hardware. The components' own
-  repositories still test with the build host's kernel, because the SDK's `toolchain.mk` has it as
-  the default. That changes with the next number of the SDK after 4.
+  repositories test with it from SDK 5 on (D-288), and with the build host's kernel before.
 - `scripts/released_inputs.py` refuses packages whose SDK has another `scripts/toolchain.mk`, `sloplibc` or `slopcrypto`
   than the newest one. With the releases of 2026-12-29 it refuses none for locks written from `core`. A new number of the
   SDK can change that again. `sloptls` 0.1.0 can stay with SDK 2: its release is only source, and the archive is the

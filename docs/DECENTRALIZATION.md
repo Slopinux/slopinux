@@ -86,7 +86,7 @@ the one place where the source is changed, also if there is already a copy elsew
 | `spam` | program | its own repository | its own repository | nothing; links `sloptls` | images, SDK | moved (D-254): 0.2.1 is published in `dev` and `core`, without a recipe (D-167) |
 | `sloptls` | library (Rust) | its own repository | its own repository | nothing | `spam` | moved as source: 0.1.0 is [released](https://github.com/Slopinux/sloptls/releases/tag/v0.1.0), which `spam`'s repository pins. Its package follows together with the optional Rust package, because a compiled Rust library works only with the `rustc` that made it (D-266) |
 | `slopcc` | the compiler: `slopcc`, `slopas`, `slopld`, `sloparc`, `cc` and the library that they share (D-266) | its own repository | its own repository | nothing | recipes, users; `slopcc-build/` here, which pins its release (D-278) | moved: 0.1.3 is published in `dev` and `core`; no files here any more; `sloplibc`'s files in its package and the second package `slopcc-bootstrap` are transitional |
-| `sloplibc` | library, `start.o`, headers, Rust interface | its own repository | its own repository | nothing | every program, SDK, `slopcc`'s package | moved (D-260): 0.1.0 is published in `dev`, and its source is [released](https://github.com/Slopinux/sloplibc/releases/tag/v0.1.0) for programs that pin it. `slopcc` compiles its package with the recipe (sloplibc-001 there; D-266, items 8 and 9). [D-261](DECISIONS.md) has the order in which `slopcc` starts to use its package ([#523](https://github.com/Slopinux/slopinux/issues/523)) |
+| `sloplibc` | library, `start.o`, headers, Rust interface | its own repository | its own repository | nothing | every program, SDK, `slopcc`'s package | moved (D-260): 0.1.1 is published in `dev`, and its source is [released](https://github.com/Slopinux/sloplibc/releases/tag/v0.1.1) for programs that pin it. `slopcc` compiles its package with the recipe (sloplibc-001 there; D-266, items 8 and 9). [D-261](DECISIONS.md) has the order in which `slopcc` starts to use its package ([#523](https://github.com/Slopinux/slopinux/issues/523)) |
 | `slopcrypto` | library, header, Rust interface | its own repository | its own repository | nothing | `sloptls`, `spam`, the account programs, SDK | moved (D-263) on 2026-12-28. `slopcc` compiles its package with the recipe (slopcrypto-001 there; D-266, items 8 and 9): 0.1.0 is published in `dev`, and its source is [released](https://github.com/Slopinux/slopcrypto/releases/tag/v0.1.0) for programs that pin it |
 | `slopnet` | program | its own repository | its own repository | nothing | images, SDK | moved: 0.1.1 is published in `dev` and `core` |
 | `slopinit` | program | its own repository | its own repository | nothing but two headers: its own `slopinit/include/slopinit.h`, which `slopctl` uses, and `sloplogd.h`, which its repository pins (D-272) | images, SDK | moved (D-274): 0.1.1 is published in `dev` and `core` |
@@ -99,7 +99,7 @@ the one place where the source is changed, also if there is already a copy elsew
 | `slopdisk` | program: prepares an empty disk for `slopinstall` (D-284) | its own repository | its own repository | nothing | installer | made there; 0.1.0 is published in `dev` and `core` |
 | `test-journal-record` | test program; never published in an official channel; until 2026-12-28 `stage6-journal-record` (D-279) | its own repository | its own repository | `sloplogd`: `sloplogd.h`, which its repository pins (D-272) | Stage 6 image, its tests | moved (D-265) on 2026-12-28: 0.1.0 is [released](https://github.com/Slopinux/test-journal-record/releases/tag/v0.1.0) |
 | `test-crash-writer` | test program; never published in an official channel; until 2026-12-28 `stage6-crash-writer` (D-279) | its own repository | its own repository | nothing | Stage 6 image, its tests | moved (D-265) on 2026-12-28: 0.1.0 is [released](https://github.com/Slopinux/test-crash-writer/releases/tag/v0.1.0) |
-| `kernel` | configuration and build scripts; no SPAM package | own repository | its own repository | nothing | images | exists (D-257); its release v7.4-1 of 2026-12-28 is the kernel of the images and of the QEMU suites here (D-283) |
+| `kernel` | configuration and build scripts; no SPAM package | own repository | its own repository | nothing | images | exists (D-257); its release v7.4-2 is the kernel of the images and of the QEMU suites here (D-283) |
 | `slopboot` | the boot loader; no SPAM package | own repository | its own repository | nothing | images | exists |
 
 The two test programs of Stage 6 get a repository each too. `test-only` stays in their entries in
@@ -221,7 +221,7 @@ still make development images from the released programs in `build/bin/`. Only a
 
 1. **Owner:** publish a release of [Slopinux/kernel](https://github.com/Slopinux/kernel) (D-257).
    **Agent:** then a pull request here that writes its SHA-256 and address into `scripts/kernel.lock`
-   (D-283). **Owner:** merge it. Done for v7.4-1.
+   (D-283). **Owner:** merge it. Done for v7.4-1 and v7.4-2.
 2. **Owner:** publish the packages of the images in `core`, each from its own release ([step
    4](#moving-a-component)), because all must be in the one repository that the images use (D-256). For a new
    version of `slopbase`, the only package made here, [set its tag](#the-tag-of-a-package-made-here) and check
@@ -333,8 +333,9 @@ one is [`sdk-2`](https://github.com/Slopinux/slopinux/releases/tag/sdk-2), of 20
 refuses incomplete answers in its test image, and `sloplibc` with the debug allocator in `sdk/test/`, for
 `sloplogd` (D-273). The newest is [`sdk-4`](https://github.com/Slopinux/slopinux/releases/tag/sdk-4), of
 2026-12-28: it makes a library's package with its recipe (D-280), knows programs in `libexec/` (D-281) and
-takes a component that is only a `slopsh` script (D-285). `slophello`'s own repository uses the SDK, the
-generator and the shared CI too.
+takes a component that is only a `slopsh` script (D-285). Number 5 is not published yet: it boots the pinned
+kernel, has `sloplibc` 0.1.1 and starts one round of releases (D-288). `slophello`'s own repository uses the
+SDK, the generator and the shared CI too.
 
 **3B, `slopfetch`.** It has its own repository with its history. Its first release from there,
 0.1.3, was installed from `dev` and built from the recipe in QEMU. It is in no image (D-268), so its

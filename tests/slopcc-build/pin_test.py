@@ -205,7 +205,7 @@ def main():
 
     digest, _ = LOCK.read_text().split()
     check(released_inputs.PIN.fullmatch(LOCK.read_bytes()), f"{LOCK} has another form")
-    real = (Path(os.environ["SLOPCC_DOWNLOADS"]) / f"slopcc-{digest}.tar").read_bytes()
+    real = (Path(os.environ["SLOPCC_DOWNLOADS"]) / digest).read_bytes()
     with tarfile.open(fileobj=io.BytesIO(real)) as tar:
         files = {member.name.removeprefix("release/"): (member.mode, tar.extractfile(member).read())
                  for member in tar if member.isfile()}
@@ -303,7 +303,7 @@ def main():
     check(unpacked() == there(files), "a refused download changed what was unpacked")
     pin("one.tar", real)
     good(files, "after the refused downloads", 0)
-    kept = DOWNLOADS / f"slopcc-{sha(real)}.tar"
+    kept = DOWNLOADS / sha(real)
     kept.write_bytes(real[:-1])
     shutil.rmtree(OUT)
     good(files, "a damaged file from an earlier download", 1)

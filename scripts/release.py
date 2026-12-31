@@ -31,11 +31,13 @@ release.py remove OUT...
   Removes what an earlier `prepare` or `source` wrote, or a stopped one. Each OUT must be a
   directory below build/ that is reached without a link, or not be there.
 
-release.py try OUT SPAM [--previous OLD]
+release.py try OUT SPAM [--previous OLD] [--beside OTHER...]
   Makes a whole release of OUT with the program SPAM, in a directory below build/ that is
   removed at the end: keys, signed archives, a repository, a client that installs the
   package. OLD is prepared like OUT, from an earlier version: the client then updates from
   it and goes back to it. The package slopcc-bootstrap has no recipe (D-219).
+  Each OTHER is prepared like OUT too, such as the release/ in another component's release.tar. It
+  is in the repository before OUT, and SPAM must install it with OUT, which needs it at run time.
 
 It never signs a real release: an owner does that with `spam package`. It uses nothing else
 of its repository, so that the SDK can hold a copy. slopcc-pin.py and run-recipe.py, which are
@@ -77,14 +79,14 @@ BASE_COMMANDS = {command: package for package, commands in (
     ("slopctl", "slopctl"),
     ("sloplogd", "sloplogd"),
     ("sloplog", "sloplog"),
-    ("slopbox", "slopbox base64 cat chmod chown cp cut date df dmesg echo env find grep head "
-                "hexdump id kill ln ls mkdir mount mv printf ps pwd readlink rm rmdir seq "
-                "sleep sort stat strings tail tee touch umount uname uniq wc whoami xxd"),
+    ("slopbox", "slopbox base64 cat chmod chown clear cp cut date df dmesg echo env find grep "
+                "head hexdump id kill ln ls mkdir mount mv printf ps pwd readlink rm rmdir seq "
+                "sleep sort stat strings sync tail tee touch umount uname uniq wc whoami xxd"),
     ("slopsh", "slopsh"),
     ("slopuser", "getty login login-verify slopuser"),
     ("slopnet", "slopnet"),
     ("spam", "spam"),
-    ("slopgfx", "slopgfx"),
+    ("slopgfx", "slopgfx slopui"),
     (None, "passwd live-session load-gpu-modules"),
 ) for command in commands.split()}
 
@@ -413,21 +415,26 @@ def attempt(args):
     releases = [prepared(args.previous), release] if args.previous else [release]
     if len({name for _, name, _ in releases}) != 1:
         refuse(f"{args.previous} is another package")
+    beside = [prepared(out) for out in args.beside]
+    names = [name for _, name, _ in (release, *beside)]
+    if len(set(names)) != len(names):
+        refuse(f"the same package twice: {' '.join(names)}")
     if not args.spam.is_file():
         refuse(f"{args.spam}: no such program")
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))  # removes the directory too
     Path("build").mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="release-try-", dir="build") as directory:
-        trial(Path(directory).resolve(), args.spam.resolve(), releases)
+        trial(Path(directory).resolve(), args.spam.resolve(), releases, beside)
     fetched = "recipe fetched" if (release[0] / "recipe").exists() else "without a recipe"
     print(f"release.py: {release[1]} {release[2]}: signed twice with the same result, "
           f"published, {fetched}, package installed and verified"
+          + "".join(f", with {name} {version}" for _, name, version in beside)
           + (f", updated from {releases[0][2]} and rolled back" if args.previous else "")
           + ("; only for tests, never publish it officially"
              if (args.out / TEST_ONLY).exists() else ""))
 
 
-def trial(scratch, program, releases):
+def trial(scratch, program, releases, beside):
     keys, repository, state = scratch / "keys", scratch / "repository", scratch / "state"
     expires = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() + 86400))
     client = ("--root", state)
@@ -450,13 +457,17 @@ def trial(scratch, program, releases):
         return archives
 
     def installed(release, name, version):
-        """The client has this release's package, whole and unchanged, and nothing else."""
+        """The client has this release's package and those beside it, whole and unchanged, and
+        nothing else."""
         spam("verify", name, *client)
-        found = [(p["name"], p["version"]) for p in spam("list", *client)]
-        if found != [(name, version)]:
-            refuse(f"{name} {version} should be installed, but it is {found}")
-        there = entries(state / "profiles/default/current/tree")
-        expected = entries(release / "tree/payload")
+        found = sorted((p["name"], p["version"]) for p in spam("list", *client))
+        if found != sorted([(name, version), *(other[1:] for other in beside)]):
+            refuse(" and ".join(f"{name} {version}" for _, name, version in
+                                ((release, name, version), *beside))
+                   + f" should be installed, but it is {found}")
+        there, expected = entries(state / "profiles/default/current/tree"), {}
+        for out in (release, *(other[0] for other in beside)):
+            expected |= entries(out / "tree/payload")
         for path in sorted(there.keys() | expected.keys()):
             if there.get(path) != expected.get(path):
                 refuse(f"{path} is not installed as it was prepared")
@@ -471,14 +482,19 @@ def trial(scratch, program, releases):
         *(word for role in ROLES
           for word in ("--role-key", f"{role}={keys / role}.pub", *signing[role])))["root_sha256"])
 
+    def publish(archives):
+        spam("repo", "publish", repository, *archives, *anchor,
+             "--publisher-key", keys / "package.pub",
+             *(word for role in ROLES[1:] for word in signing[role]))
+
+    for release, name, _ in beside:
+        publish(sign(release, scratch / "beside" / name))
     for release, name, version in releases:
         archives, again = (sign(release, scratch / version / n) for n in ("first", "second"))
         for one, other in zip(archives, again):
             if one.name != other.name or one.read_bytes() != other.read_bytes():
                 refuse(f"{one.name} is different when it is signed again")
-        spam("repo", "publish", repository, *archives, *anchor,
-             "--publisher-key", keys / "package.pub",
-             *(word for role in ROLES[1:] for word in signing[role]))
+        publish(archives)
         if state.exists():
             spam("update", *client)
             spam("upgrade", name, *client)
@@ -526,6 +542,8 @@ def main():
     action.add_argument("spam", type=Path, help="the spam program")
     action.add_argument("--previous", type=Path, metavar="OLD",
                         help="the same, of an earlier version")
+    action.add_argument("--beside", type=Path, nargs="+", default=[], metavar="OTHER",
+                        help="the same, of a package that SPAM must install with it")
     args = parser.parse_args()
     args.run(args)
 

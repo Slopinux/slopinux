@@ -110,7 +110,7 @@ class Layout(unittest.TestCase):
         build = stage10.ROOT / "build"
         build.mkdir(exist_ok=True)
         commands = [name for name, package in release.BASE_COMMANDS.items()
-                    if package == "slopbox" and name != "slopbox"]
+                    if package == "slopbox" and name != "slopbox" and name not in stage10.COMING_COMMANDS]
         for mask, builder in ((0o077, 0o022), (0o002, 0o022), (0o022, 0o077), (0o022, 0o002)):
             with self.subTest(source=oct(mask), builder=oct(builder)), tempfile.TemporaryDirectory(dir=build) as tmp:
                 work = Path(tmp)

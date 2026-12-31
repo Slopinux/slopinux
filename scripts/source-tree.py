@@ -33,8 +33,6 @@ MARK = "SOURCES"
 LINK = "link"
 LINE = re.compile(r"([0-9a-f]{40}) (https://[!-~]+/([a-z0-9-]+)\.git)")
 OWN = ("docs/", "recipe/", ".github/")
-# sloplibc 0.1.0 has the script that sdk-4 took over from it (D-280); its next release has not.
-OLD = {"scripts/run-recipe.py"}
 
 
 def refuse(message):
@@ -77,8 +75,7 @@ def component(name, commit, url, store):
     files = {}
     with tarfile.open(fileobj=io.BytesIO(archive.stdout), mode="r:") as tar:
         for member in tar:
-            if member.isdir() or "/" not in member.name or member.name.startswith(OWN) \
-                    or member.name in OLD:
+            if member.isdir() or "/" not in member.name or member.name.startswith(OWN):
                 continue
             if member.issym():
                 files[member.name] = LINK, os.fsencode(member.linkname)
