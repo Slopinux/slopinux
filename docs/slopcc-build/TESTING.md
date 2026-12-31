@@ -32,9 +32,9 @@ make fetches nothing when that file has the right sum.
   `tests/slopcc-build/recipe_compiler_test.py`) — the recipe of every component that builds with
   `slopcc`, as its release has it. With a local repository that has only stand-ins for 0.1.0 and
   0.1.1, `spam build` must refuse it before anything is fetched or run. With the pinned
-  package and a 0.2.0 beside them, which is that package without the C library, SPAM must take 0.2.0 and the
-  released `sloplibc`, and `slopsh` must build the recipe with the files that SPAM unpacked. With the pinned
-  `slopcc` it must give the same programs. A recipe without the limit must get
+  package beside them SPAM must take that one and the released `sloplibc`, and `slopsh` must build the recipe
+  with the files that SPAM unpacked. With a `slopcc` that has the library in its own package too, as before
+  0.2.0, it must give the same programs. A recipe without the limit must get
   0.1.1, so the test can fail. `spam
   build` runs without its sandbox here. About 5 s. As root only the build of the recipes is
   tested, because `spam build` refuses root.
@@ -65,24 +65,21 @@ make fetches nothing when that file has the right sum.
 - `make run-test-slopcc-package` (part of `make run-tests`, its last suite; Stage 8 #14n,
   D-219, README §20) — `spam-build-selftest` as PID 1, on an image that
   holds the packages and recipes of the pinned release and `slophello`'s, which `make
-  slophello-package` makes with the pinned tools. As uid 1000, with the real sandbox and a local
+  slophello-package` makes with the pinned tools and the released `sloplibc`. As uid 1000, with the real sandbox and a local
   test repository: `spam build` builds slopcc from source with the starting package, the
   result is published, and a second recipe builds `slophello` with it, which is installed
   and run. Every entry of both packages must be that of the prepared ones, byte for byte, and
-  a changed byte in each of the six required files must be found. The published starting
+  a changed byte in each of the four tools must be found. The published starting
   tools end with one zero byte more than the released ones, so a recipe that copies them fails;
   one that does is built too and must be told apart. Last, `slopcc` is installed and its
   `cc` builds a C program (slopcc-001): it runs, nothing else is left behind, and it is
-  byte for byte what the installed `slopcc` and `slopld` make. Then the same files are
-  published as two packages, `sloplibc` and a `slopcc` 0.2.0 that needs it (D-261): `sloplibc` is
-  refused beside the old `slopcc`, a recipe builds with `cc` in the sandbox, and after an upgrade
-  and after the rollback `cc` gives the same program. A recipe
-  that asks for `slopcc@>=0.1.2,<0.2.0` still builds with the older one (D-277). The same follows
-  with the package of `sloplibc`'s release, in which GCC's build takes the place of the library, because the released
-  one is the same as that in `slopcc`'s package: a recipe with `cc` and one
-  with the paths of D-261's step 3 must give the `slophello` that the same compiler and library
-  give outside, after the upgrade `cc` must link the new library, and after the rollback the old
-  one. All of these programs run. 105 checks. It has no default-build twin (`NO_TWIN` in
+  byte for byte what the installed `slopcc` and `slopld` make. The library comes from the package
+  `sloplibc` (D-261): SPAM refuses to install or use `slopcc` before that is in the repository, and
+  brings it along afterwards. GCC's build takes the place of the released library there, so the suite sees which of
+  them a program has. For a user who still has a `slopcc` with the library, made by the test, `sloplibc` is
+  refused beside it, `spam upgrade` changes both packages together, the rollback goes back, and
+  `cc` gives the same program each time. A recipe
+  that asks for `slopcc@>=0.1.2,<0.2.0` still builds with the older one (D-277). 86 checks. It has no default-build twin (`NO_TWIN` in
   `run-test-images-test.py`).
 - `make slopcc-libc`, `make slopcc-build-check-test`, `make slopcc-libc-test`,
   `make slopcc-libc-compare`, `make slopcc-libc-compare-test` (all part of `make check`;

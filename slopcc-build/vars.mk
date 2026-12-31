@@ -5,7 +5,9 @@
 # The release of slopcc that slopcc.lock pins (D-278), unpacked by scripts/slopcc-pin.py.
 SLOPCC_LOCK      := slopcc-build/slopcc.lock
 SLOPCC_PACKAGES  := $(BUILD)/slopcc-packages
-# slophello's package and recipe, made with that slopcc (D-219), in release/.
+# sloplibc's package as it is in the release that sloplibc.lock pins (D-261).
+SLOPLIBC_RELEASE := $(BUILD)/sloplibc-release
+# slophello's package and recipe, made with both (D-219), in release/.
 SLOPHELLO_PACKAGE         := $(BUILD)/slophello-package
 SLOPHELLO_PACKAGE_VERSION := 0.1.0
 

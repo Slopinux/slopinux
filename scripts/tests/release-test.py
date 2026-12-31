@@ -172,7 +172,7 @@ def test_prepare():
     check(data["package"] == {
         "name": "slophello", "version": "1.0.1", "description": "The first Slopinux program",
         "license": "MIT", "maintainer": "Slopinux", "architecture": ["x86_64"]}
-        and data["dependencies"] == {"runtime": [], "build": ["slopcc"], "optional": []},
+        and data["dependencies"] == {"runtime": [], "build": ["slopcc@>=0.1.2", "sloplibc"], "optional": []},
         f"the manifest changed: {data}")
 
     packed = written["recipe/sources/slophello-1.0.1.tar.gz"][1]
@@ -391,7 +391,7 @@ def test_without_recipe():
     text = text[:text.index("[source]")]
     manifest.write_text(text)
     refused("names a recipe, but there are no --sources")  # its build dependency
-    manifest.write_text(text.replace('build = ["slopcc"]', "build = []"))
+    manifest.write_text(text.replace('build = ["slopcc@>=0.1.2", "sloplibc"]', "build = []"))
     for version, out in (("1.0.0", "build/previous"), ("1.0.1", OUT)):
         status, output = prepare(top, version, out, sources=())
         check(status == 0 and "which has no recipe" in output, output)
@@ -411,14 +411,14 @@ def test_without_recipe():
 def test_recipes():
     """The recipes here ask for exactly the packages that they use. component-repository-test.py checks
     those of the components."""
-    scripts = sorted(ROOT.glob("spam/recipes/*/build.sh.in"))
-    check(scripts, "there is no recipe in spam/recipes/")
+    scripts = sorted(ROOT.glob("tests/release/*/build.sh.in"))
+    check(scripts, "there is no recipe in tests/release/")
     for script in scripts:
         build = tomllib.loads(script.with_name("package.toml.in").read_text())["dependencies"]["build"]
         asks = {entry.partition("@")[0] for entry in build}
         uses = set(re.findall(r"/deps/([a-z0-9-]+)", script.read_text()))
         check(uses == asks, f"{script} uses {sorted(uses)} and asks for {sorted(asks)}")
-        check("slopcc" in build, f"{script} asks for {build}")
+        check("slopcc@>=0.1.2" in build, f"{script} asks for {build}")
 
 
 def library(name, headers, recipe=True):

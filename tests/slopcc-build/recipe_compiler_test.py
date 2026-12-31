@@ -3,13 +3,13 @@
 
 The recipes are those of the releases that releases/programs.lock pins, if they name /deps/slopcc.
 In a local repository that has only the slopcc of before that, 0.1.0 and 0.1.1, `spam build` must
-refuse each before anything is fetched or run. With a 0.2.0 without the library beside them, as D-261 plans
-it, SPAM must take that one and the pinned package of sloplibc, and the recipe must build with the files
-that SPAM unpacked. It must then give the same programs with the slopcc that slopcc-build/slopcc.lock pins.
-A recipe that asks for slopcrypto gets a package made here from slopcrypto's recipe. The build command is
-spam-build-fixture, SPAM with a stand-in for the sandbox that runs no script; slopsh runs the script then,
-as in component-repository-test.py. 0.2.0 is the pinned slopcc without lib/ and include/. The packages 0.1.0
-and 0.1.1 are made here and have only a text in them.
+refuse each before anything is fetched or run. With the slopcc that slopcc-build/slopcc.lock pins beside
+them, which has no library, SPAM must take that one and the pinned package of sloplibc, and the recipe must
+build with the files that SPAM unpacked. With a slopcc that has the library too, as before 0.2.0, it must
+give the same programs. A recipe that asks for slopcrypto gets a package made here from slopcrypto's recipe.
+The build command is spam-build-fixture, SPAM with a stand-in for the sandbox that runs no script; slopsh runs
+the script then, as in component-repository-test.py. The packages 0.1.0 and 0.1.1 are made here and have only
+a text in them.
 
 As root only the last part runs, with the prepared package: `spam build` refuses root (D-112).
 
@@ -39,7 +39,7 @@ WORK = BUILD / "test/slopcc/recipe-compiler"
 PREPARED = BUILD / "slopcc-packages/packages/slopcc"
 SLOPLIBC = Path(os.environ["SLOPLIBC_TREE"])
 ROLES = ("root", "targets", "snapshot", "timestamp")
-OLD, WITHOUT_LIBRARY = ("0.1.0", "0.1.1"), "0.2.0"
+OLD = ("0.1.0", "0.1.1")
 checks = 0
 
 
@@ -83,22 +83,28 @@ def released():
     return found
 
 
-def compiler(version):
-    """The tree of slopcc's package with another version: the programs alone, or a text in their place."""
+def older(version):
+    """The tree of slopcc's package with another version and a text in the place of the programs."""
     tree = WORK / "packages" / version
     (tree / "payload").mkdir(parents=True)
     text = (PREPARED / "package.toml").read_text()
     new, count = re.subn(r'(?m)^version = ".*"$', f'version = "{version}"', text)
     check(count == 1, f"the manifest of slopcc has {count} versions")
-    if version == WITHOUT_LIBRARY:
-        shutil.copytree(PREPARED / "payload/bin", tree / "payload/bin")
-        new, count = re.subn(r"(?m)^runtime = \[\]$", 'runtime = ["sloplibc"]', new)
-        check(count == 1, "the manifest of slopcc has other dependencies")
-    else:
-        (tree / "payload/bin").mkdir()
-        (tree / "payload/bin/slopcc").write_text(f"stands for slopcc {version}\n")
+    new, count = re.subn(r'(?m)^runtime = \["sloplibc"\]$', "runtime = []", new)
+    check(count == 1, "the manifest of slopcc has other dependencies than sloplibc")
+    (tree / "payload/bin").mkdir()
+    (tree / "payload/bin/slopcc").write_text(f"stands for slopcc {version}\n")
     (tree / "package.toml").write_text(new)
     return tree
+
+
+def with_library():
+    """The files of the pinned slopcc and of sloplibc together, as in slopcc's package before 0.2.0."""
+    both = WORK / "with-library/payload"
+    shutil.copytree(PREPARED / "payload", both)
+    check([path.name for path in both.iterdir()] == ["bin"], "slopcc's package has more than programs")
+    shutil.copytree(SLOPLIBC / "payload", both, dirs_exist_ok=True)
+    return both
 
 
 def package(tree):
@@ -163,18 +169,19 @@ def main():
     names = sorted(recipes)
     check(len(names) >= 13, f"only {names} are built with slopcc")
     root = os.geteuid() == 0
-    packages = {"slopcc": compiler(WITHOUT_LIBRARY), "sloplibc": SLOPLIBC,
+    packages = {"slopcc": PREPARED, "sloplibc": SLOPLIBC,
                 "slopcrypto": crypto(repositories.crypto_package(WORK))}
     shown = {name: tree / "payload" for name, tree in packages.items()}
     if not root:
         for key in ("package", *ROLES):
             spam("key", "generate", WORK / "keys" / key)
-        old = [package(compiler(version)) for version in OLD]
+        old = [package(older(version)) for version in OLD]
         signed = {name: package(tree) for name, tree in packages.items()}
         before = client("before", [*old, signed["sloplibc"], signed["slopcrypto"]])
-        after = client("after", [*old, package(PREPARED), *signed.values()])
+        after = client("after", [*old, *signed.values()])
         shown = {name: after / "store" / repositories.digest(path) / "root" for name, path in signed.items()}
 
+    both = with_library()
     for name, (recipe, places) in recipes.items():
         asks = {ask.partition("@")[0] for ask in
                 tomllib.loads((recipe / "package.toml").read_text())["dependencies"]["build"]}
@@ -186,7 +193,7 @@ def main():
                   f"{name} is not refused with slopcc {' and '.join(OLD)}: {output}")
             output, found = build(recipe, after)
             check(found == {ask: shown[ask] for ask in asks}, f"{name} gets {found}: {output}")
-        for compilers in (shown["slopcc"], PREPARED / "payload"):
+        for compilers in (shown["slopcc"], both):
             work = WORK / name / compilers.parent.name
             (work / "recipe/deps").mkdir(parents=True)
             for ask in asks:
@@ -196,7 +203,7 @@ def main():
             check(repositories.modes(work / "recipe/build") == dict.fromkeys(places, "0755"),
                   f"the recipe of {name} installs {sorted(built)}")
             check(built == repositories.contents(WORK / name / shown["slopcc"].parent.name / "recipe/build"),
-                  f"{name} is another program with the pinned slopcc")
+                  f"{name} is another program with a slopcc that has the library")
 
     if not root:  # Without the requirement the old one is taken, and this test would notice it.
         plain = shutil.copytree(recipes[names[0]][0], WORK / "plain/recipe")

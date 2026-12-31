@@ -52,7 +52,7 @@ Edit a row only when a component's state changes.
 | slopcrypto | UNIT-TESTED | [its own repository](https://github.com/Slopinux/slopcrypto/blob/main/docs/slopcrypto/STATUS.md) |
 | sloptls | UNIT-TESTED | [its own repository](https://github.com/Slopinux/sloptls/blob/main/docs/sloptls/STATUS.md) |
 | slopnet | SYSTEM-TESTED | [its own repository](https://github.com/Slopinux/slopnet/blob/main/docs/slopnet/STATUS.md) |
-| slopcc | UNIT-TESTED | [its own repository](https://github.com/Slopinux/slopcc/blob/main/docs/slopcc/STATUS.md); 0.1.3 is pinned here ([tests](slopcc-build/TESTING.md)) |
+| slopcc | UNIT-TESTED | [its own repository](https://github.com/Slopinux/slopcc/blob/main/docs/slopcc/STATUS.md); 0.2.0 is pinned here ([tests](slopcc-build/TESTING.md)) |
 | slopauth | SYSTEM-TESTED | [slopuser's repository](https://github.com/Slopinux/slopuser/blob/main/docs/slopauth/STATUS.md) |
 | slopuser | SYSTEM-TESTED | [its own repository](https://github.com/Slopinux/slopuser/blob/main/docs/slopuser/STATUS.md) |
 | getty/login | SYSTEM-TESTED | [its own repository](https://github.com/Slopinux/slopuser/blob/main/docs/slopuser/STATUS.md) |
@@ -204,8 +204,7 @@ Shared build, test, CI and image issues. Component issues are in the component's
 9. Port `scripts/dev-container/` to `main` so the emulated setup of D-070 is reproducible.
 10. Stage 10 media: [stage10](stage10/STATUS.md#next-tasks).
 11. A repository for every program and library (D-258): every component has moved and is released from its
-    own repository. This one uses the released programs and the pinned sources (D-287). Next come
-    `slopcc`'s package without the library ([#523](https://github.com/Slopinux/slopinux/issues/523)) and
+    own repository. This one uses the released programs and the pinned sources (D-287). Next comes
     publishing the first images, whose locks are in `packages/` ([steps](DECENTRALIZATION.md#the-first-released-images)).
 
 Separate track, owner request 2026-12-14: [Rust host](rust-port/STATUS.md#next-tasks).

@@ -85,8 +85,8 @@ the one place where the source is changed, also if there is already a copy elsew
 | `slopgfx` | program; `slopui` is a link to it | its own repository | its own repository | nothing; starts `login-verify` | images | moved: 0.1.2 is published in `dev` and `core`. `run-test-gfx` here boots the released program, so before a release it has to be run with the candidate in `releases/programs.lock` |
 | `spam` | program | its own repository | its own repository | nothing; links `sloptls` | images, SDK | moved (D-254): 0.2.2 is published in `dev` and `core`, without a recipe (D-167) |
 | `sloptls` | library (Rust) | its own repository | its own repository | nothing | `spam` | moved as source: 0.1.0 is [released](https://github.com/Slopinux/sloptls/releases/tag/v0.1.0), which `spam`'s repository pins. Its package follows together with the optional Rust package, because a compiled Rust library works only with the `rustc` that made it (D-266) |
-| `slopcc` | the compiler: `slopcc`, `slopas`, `slopld`, `sloparc`, `cc` and the library that they share (D-266) | its own repository | its own repository | nothing | recipes, users; `slopcc-build/` here, which pins its release (D-278) | moved: 0.1.3 is published in `dev` and `core`; no files here any more; `sloplibc`'s files in its package and the second package `slopcc-bootstrap` are transitional |
-| `sloplibc` | library, `start.o`, headers, Rust interface | its own repository | its own repository | nothing | every program, SDK, `slopcc`'s package | moved (D-260): 0.1.1 is published in `dev` and `core`, and its source is [released](https://github.com/Slopinux/sloplibc/releases/tag/v0.1.1) for programs that pin it. `slopcc` compiles its package with the recipe (sloplibc-001 there; D-266, items 8 and 9). [D-261](DECISIONS.md) has the order in which `slopcc` starts to use its package ([#523](https://github.com/Slopinux/slopinux/issues/523)) |
+| `slopcc` | the compiler: `slopcc`, `slopas`, `slopld`, `sloparc`, `cc` and the library that they share (D-266) | its own repository | its own repository | nothing | recipes, users; `slopcc-build/` here, which pins its release (D-278) | moved: 0.2.0 is published in `dev` and `core`; no files here any more. It takes the C library from the package `sloplibc` (D-261); the second package `slopcc-bootstrap` is transitional |
+| `sloplibc` | library, `start.o`, headers, Rust interface | its own repository | its own repository | nothing | every program, SDK, the package `slopcc` | moved (D-260): 0.1.1 is published in `dev` and `core`, and its source is [released](https://github.com/Slopinux/sloplibc/releases/tag/v0.1.1) for programs that pin it. `slopcc` compiles its package with the recipe (sloplibc-001 there; D-266, items 8 and 9). `slopcc` uses its package since 0.2.0 ([D-261](DECISIONS.md), [#523](https://github.com/Slopinux/slopinux/issues/523)) |
 | `slopcrypto` | library, header, Rust interface | its own repository | its own repository | nothing | `sloptls`, `spam`, the account programs, SDK | moved (D-263) on 2026-12-28. `slopcc` compiles its package with the recipe (slopcrypto-001 there; D-266, items 8 and 9): 0.1.0 is published in `dev`, and its source is [released](https://github.com/Slopinux/slopcrypto/releases/tag/v0.1.0) for programs that pin it |
 | `slopnet` | program | its own repository | its own repository | nothing | images, SDK | moved: 0.1.2 is published in `dev` and `core` |
 | `slopinit` | program | its own repository | its own repository | nothing but two headers: its own `slopinit/include/slopinit.h`, which `slopctl` uses, and `sloplogd.h`, which its repository pins (D-272) | images, SDK | moved (D-274): 0.1.2 is published in `dev` and `core` |
@@ -145,7 +145,6 @@ repositories. `LICENSE` stays so. Every other one goes when its condition is met
 | Copy | In | Goes when |
 |---|---|---|
 | `slophello/slophello.c`, `spam/recipes/slophello` | `spam`, `slopcc` | they pin the release 1.0.2, the first made with the SDK |
-| the files of `sloplibc` in `slopcc`'s package | `slopcc` | `slopcc` depends on the package `sloplibc`: step 4 of D-261 ([#523](https://github.com/Slopinux/slopinux/issues/523)) |
 
 ## Phase 0 — shared files and measurements
 
@@ -461,7 +460,7 @@ released again:
 
 | Fix in | Packages |
 |---|---|
-| `sloplibc` | all that have programs, `slopcc-bootstrap` too; `slopcc` also carries the library for the programs it builds |
+| `sloplibc` | all that have programs, `slopcc-bootstrap` too, and `sloplibc` itself for the programs that users build |
 | `slopcrypto` | `slopuser`, `spam` |
 | `sloptls` | `spam` |
 
