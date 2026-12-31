@@ -15,7 +15,7 @@ spam install slophello
 
 ## Contents of `dev`
 
-Checked with a `spam` client on 2026-12-31 (targets version 22). `community` is empty.
+Checked with a `spam` client on 2026-12-31 (targets version 23). `community` is empty.
 
 | Package | Archive SHA-256 | Publisher key |
 |---|---|---|
@@ -31,6 +31,7 @@ Checked with a `spam` client on 2026-12-31 (targets version 22). `community` is 
 | `slopcc-bootstrap` 0.1.1 | `a080beb560de083bf418ca2193c4fa5b9212fb916124c715bdb04ad84426319b` | `3a9dc2f8…` |
 | `slopcc-bootstrap` 0.1.2 | `21644f19353696f9e6b3e0eaebe4563b8a5cd3545784c02b94f659f50f39d803` | `3a9dc2f8…` |
 | `slopbase` 0.1.0, without files | `5816929faff785447bf67f1320b43d0228636ded0ef1c529ef34358519f1d976` | `3a9dc2f8…` |
+| `slopbase` 0.1.1, without files | `2615453facd644b9659aa1bb546a7884483f04a6aa0ce998e87ba675cf45b5b3` | `3a9dc2f8…` |
 | `slopbox` 0.1.1, also as a recipe | `e9312032001bf26c49b349cbe4d8917c212d36957d0cf949360567b4484cac39` | `3a9dc2f8…` |
 | `slopbox` 0.1.2, also as a recipe | `a2a75734fc301be50093cf2b47081f1b097412a1a5a5a31d967b512c488825cc` | `3a9dc2f8…` |
 | `slopbox` 0.1.3, also as a recipe | `d914cdf979cec988a0a5b00737b151180cdd500e72d04e94a0412685b03cb635` | `3a9dc2f8…` |
@@ -162,19 +163,20 @@ cc hello.c -o hello
 
 ## Contents of `core`
 
-The packages of the base system, `slopcc` and `sloplibc` (targets version 11), signed with the publisher key `3a9dc2f8…` and
+The packages of the base system, `slopcc` and `sloplibc` (targets version 12), signed with the publisher key `3a9dc2f8…` and
 there only as binaries: the recipes follow (D-275). Twelve were published as 0.1.0 on 2026-12-26, each
 made from the tag `NAME-v0.1.0` here, commit `9ef32c85`. On 2026-12-28 `slopsetup` and `slopinstall`
 0.1.0 followed, and 0.1.1 of the nine components that had their first release from their own
 repository. On 2026-12-29 came `spam` 0.2.0, `slopdisk` 0.1.0, `slopbox` 0.1.2, `slopuser` 0.1.1 and `slopbase`
 0.1.0, then, after the change of the installer (D-284), `slopinstall` 0.2.0, `spam` 0.2.1 and `slopcc` 0.1.2, and at
 last `slopbox` and `slopcc` 0.1.3. On 2026-12-31 the thirteen programs that were made with SDK 5 followed (D-288),
-`sloplibc` 0.1.1, and last `slopcc` 0.2.0, which needs it (D-261). All but the twelve are the same archives as in `dev`.
+`sloplibc` 0.1.1, `slopcc` 0.2.0, which needs it (D-261), and `slopbase` 0.1.1. All but the twelve are the same archives as in `dev`.
 `slopcc` and `sloplibc` are in no image; a user installs them.
 
 | Package | Archive SHA-256 |
 |---|---|
 | `slopbase` 0.1.0 | `5816929faff785447bf67f1320b43d0228636ded0ef1c529ef34358519f1d976` |
+| `slopbase` 0.1.1 | `2615453facd644b9659aa1bb546a7884483f04a6aa0ce998e87ba675cf45b5b3` |
 | `slopbox` 0.1.0 | `c926d4d6e139143c05901181b5eb143910b46bd208d547591865cd86e2909d52` |
 | `slopbox` 0.1.1 | `e9312032001bf26c49b349cbe4d8917c212d36957d0cf949360567b4484cac39` |
 | `slopbox` 0.1.2 | `a2a75734fc301be50093cf2b47081f1b097412a1a5a5a31d967b512c488825cc` |
