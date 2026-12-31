@@ -544,7 +544,7 @@ reports are in `build/source/build/reports/`. A component's own suites run in it
   The test breaks each of these rules in copies of the three files and must notice it.
   The workflows themselves run only on GitHub.
 - `make release-test` (part of `check`) — `scripts/release.py` in copies of a repository of
-  `slophello`, with the recipe files in `tests/release/slophello/` (D-241). The inputs made in
+  `slophello`, with its own recipe (D-241). The inputs made in
   two directories, with other modes, times and umask, must be the same and have exactly the
   expected files, modes and manifest. Then a trial release: signed, published, installed, updated
   and rolled back. SPAM runs behind a script that notes every key: each must be one of the

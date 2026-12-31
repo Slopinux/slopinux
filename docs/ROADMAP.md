@@ -909,8 +909,8 @@ are separate milestones.
    checksums and release notes with owner approval. Real x86_64 hardware
    remains a long-term goal.
 
-Building the images from SPAM packages is planned in
-[DECENTRALIZATION.md](DECENTRALIZATION.md).
+The images are built from SPAM packages ([DECENTRALIZATION.md](DECENTRALIZATION.md)). The first installer and Live
+ISO are on the [website](https://slopinux.github.io/download/) since 2026-12-31. They are not a stable release.
 
 ## Stage 11 — Structured slopsh
 

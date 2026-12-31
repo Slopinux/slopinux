@@ -7,6 +7,15 @@ written here. Anything later needs a separate decision.
 
 "Phase" means a step of this plan. "Stage" keeps its meaning from [ROADMAP.md](ROADMAP.md).
 
+**Done on 2026-12-31: every phase meets its "Done when".** Every program and library has its repository and is
+released from there. The images are built from the published packages, and the first ISOs are on the
+[website](https://slopinux.github.io/download/). [The last copies](#copies-that-exist-only-for-the-move) that were
+only for the move are gone. This file stays as the reference for how a component is made, changed and released.
+
+Two things are not part of a "Done when" and stay open: `slopcc`'s own tests compile the other components at an
+older commit ([phase 3C](#phase-3--tools-for-separate-projects-and-pilots)), and `sloptls` has no package yet, because
+only the optional Rust package will need one.
+
 ## Why
 
 - A program change should not need edits to files that every other change also edits.
@@ -26,8 +35,11 @@ conflicts before and 1 of 3 after, only in `docs/DECISIONS.md` (two branches had
 number) and `docs/STATUS.md`. #475 and #476 edited no shared file. #476, a change of `slopsh`,
 also edited `slopcc/vars.mk`, because `slopcc`'s build repeats how `slopsh`'s fault test is
 linked. Joining the three branches of #484, which all changed the build itself, still gave
-conflicts in the Makefile's target lists and the shared documents. Three merges are few, so
-measure once more when the components have moved.
+conflicts in the Makefile's target lists and the shared documents.
+
+Measured once more on 2026-12-31, when everything had moved, with all merges in the same way: 409 of the 566
+merges from 2026-12-08 to 2026-12-21 had conflicts, and 1 of the 11 since the old copies were removed on
+2026-12-29, in `docs/DECISIONS.md`.
 
 Counted on 2026-12-23, commits since 2026-12-08 that change a component's code or tests, and
 how many of them also change another component: slopcc 525 and 2, spam 286 and 10, slopgfx
@@ -138,13 +150,19 @@ An agent may change this order if a dependency asks for it, and says so in the p
 
 ### Copies that exist only for the move
 
-The components' sources are gone here: the images take released
-programs, and what needs sources gets them from the pinned commits (D-287). These files are still in two
-repositories. `LICENSE` stays so. Every other one goes when its condition is met:
+There are none any more. The images take released programs, and what needs sources gets them from the pinned
+commits (D-287). The last ones went on 2026-12-31: `spam` and `slopcc` fetch what their tests need of `slophello`
+from its release and check the SHA-256 (`slophello.sums`), and the tests here use the recipe of its repository.
 
-| Copy | In | Goes when |
-|---|---|---|
-| `slophello/slophello.c`, `spam/recipes/slophello` | `spam`, `slopcc` | they pin the release 1.0.2, the first made with the SDK |
+On that day all files over 120 bytes of this repository and of the 24 of programs, libraries and tools were
+compared by content. Equal in two of them are only:
+
+- `LICENSE`, and what every repository needs of its own: its pins and the line that calls the shared CI;
+- `as_elf.py`, `elfread.py` and `linkmap.py`, helpers of tests, in `slopcc` and in `tests/slopcc-build/` (D-255);
+- two small test files for a guest, an account and the unit of the journal, in `slopnet` and here.
+
+`Makefile`, `AGENTS.md`, `CLAUDE.md` and `CONTRIBUTING.md` of the components are written from
+`scripts/component-repository/`, and each has its own names in them.
 
 ## Phase 0 — shared files and measurements
 
@@ -199,7 +217,7 @@ the disk that the installer installs and of the installer, from the packages (D-
 item 3 exists and is tested with keys made by the test (D-250). Item 4 is done: every build
 writes `IMAGE.report` beside the image, and that of the installer also a report of the disk
 that it installs, `slopinux.iso.disk.report` (D-251). The first real locks are in
-`packages/` since 2026-12-29. Still open for phase 2: publishing the images. The next section has the steps.
+`packages/` since 2026-12-29, and the images are published since 2026-12-31. The next section has the steps.
 
 Done when: every program in a released image comes from a verified package, all four images
 pass their QEMU suites, and a missing package stops the build.
@@ -215,8 +233,8 @@ nine packages 0.1.1 from the components' own repositories, and on 2026-12-29 fiv
 packages any more. The same day the server signed the metadata for the installer (D-284), and `packages/` got the
 three locks and that file, `packages/medium.tar`. They were written in a container with the package snapshot of CI.
 On 2026-12-31 they were written again, after the round of releases made with SDK 5 (D-288) and with new metadata.
-An installer from them installs until 2027-01-31. No image is published yet, and `make image`, `iso` and `live-iso`
-still make development images from the released programs in `build/bin/`. Only an owner signs, publishes and merges:
+An installer from them installs until 2027-01-31. The website offers the installer and the Live ISO of these locks since
+that day (D-289), from the merge commit of #639. `make image`, `iso` and `live-iso` make development images from the released programs in `build/bin/`. Only an owner signs, publishes and merges:
 
 1. **Owner:** publish a release of [Slopinux/kernel](https://github.com/Slopinux/kernel) (D-257).
    **Agent:** then a pull request here that writes its SHA-256 and address into `scripts/kernel.lock`
@@ -285,6 +303,7 @@ still make development images from the released programs in `build/bin/`. Only a
 7. **Agent:** a pull request in [slopinux.github.io](https://github.com/Slopinux/slopinux.github.io) that pins the
    merged commit and the SHA-256 of the two ISOs. Its CI builds them again and publishes them only if they are the
    same (D-289). **Owner:** merge it, after the two reviews that [stage10](stage10/STATUS.md) still names.
+   The first ISOs were published on 2026-12-31 without them. Both are still to be done.
 
 For an update, publish the new packages and repeat steps 3 to 7. A new kernel, loader or tool
 and a changed file of `config/slop` or of the scripts in the locks need them too.
@@ -339,9 +358,9 @@ SDK, the generator and the shared CI too.
 
 **3B, `slopfetch`.** It has its own repository with its history. Its first release from there,
 0.1.3, was installed from `dev` and built from the recipe in QEMU. It is in no image (D-268), so its
-files here were removed directly after that. Still open: the second release, which tests update and
-rollback, as for every component.
-[Moving a component](#moving-a-component) has the state and the steps.
+files here were removed directly after that. Its later releases, 0.1.4 to 0.1.6, changed nothing here but the
+record. Update and rollback were tried in QEMU with the published packages
+([LIVE-REPO.md](spam/LIVE-REPO.md#contents-of-dev)). [Moving a component](#moving-a-component) has the steps.
 
 **3C, `slopcc`.** Approved by the owner on 2026-12-23. It came before `slopfetch`'s second release,
 because twelve recipes needed a new `slopcc` first (D-277). Every suite keeps running in one place,
@@ -521,11 +540,14 @@ where again only an owner merges, tags, signs and publishes:
    only when the fixed version is published; then clients can still build the recipes, although
    the message says that they cannot.
 7. **Owner:** say in the announcement who has to do what:
-   - The programs of an installed image are fixed by a new image. They are not installed packages,
+   - **A system installed from the ISO:** `spam update` and `spam upgrade` as `root`, then a restart. `/init` and the
+     programs in `/bin` are links into the packages, and `/bin/passwd` is renewed at the next start (D-284). Until
+     the restart PID 1 and the running services are still the old programs. The kernel is in no package.
+   - **`slopinux.img` and Live** are fixed by a new image. Their programs are not installed packages,
      so `spam upgrade` does not change them and `spam check` does not warn about them. For
      logins, `spam install NAME` puts the fixed program before the one in `/bin`, with `--system`
      for all users; `/init`, the services, the login and `passwd` stay those of the image (D-243).
-   - `spam update` and `spam upgrade` fix the packages that somebody installed.
+   - `spam update` and `spam upgrade` also fix the packages that users installed for themselves.
    - Programs that users compiled themselves must be compiled again with the new `slopcc`.
 
 ## What this repository takes from the components
@@ -560,8 +582,8 @@ there calls `make source-tree` and works in `build/source`.
   repository. Never weaken the ELF audit to make a split work.
 - Keep every existing test. A moved test keeps its cases and pass criteria.
 - Agents hold no signing keys and publish nothing. ZBager signs for `core` (D-275).
-- Nobody has installed Slopinux yet, so these phases need no migration of installed
-  systems.
+- The ISOs are public since 2026-12-31, so there can be installed systems. Before a release, try `spam upgrade`
+  and `spam rollback` on a system that was installed from the present ISO.
 - Remove old sources only after every user of them has switched and a full build passes
   without them.
 - Stop and ask the owner if a file's origin is unknown, a test would be lost, permissions

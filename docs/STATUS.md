@@ -204,7 +204,9 @@ Shared build, test, CI and image issues. Component issues are in the component's
 9. Port `scripts/dev-container/` to `main` so the emulated setup of D-070 is reproducible.
 10. Stage 10 media: [stage10](stage10/STATUS.md#next-tasks).
 11. A repository for every program and library (D-258): every component has moved and is released from its
-    own repository. This one uses the released programs and the pinned sources (D-287). Next comes
-    publishing the first images, whose locks are in `packages/` ([steps](DECENTRALIZATION.md#the-first-released-images)).
+    own repository. This one uses the released programs and the pinned sources (D-287). The first ISOs, from the
+    locks in `packages/`, are on the [website](https://slopinux.github.io/download/) since 2026-12-31. The installer
+    works until 2027-01-31, so new metadata, locks and ISOs are needed before that day
+    ([steps](DECENTRALIZATION.md#the-first-released-images)).
 
 Separate track, owner request 2026-12-14: [Rust host](rust-port/STATUS.md#next-tasks).

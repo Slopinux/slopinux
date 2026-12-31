@@ -37,7 +37,8 @@ repositories, [slopinstall](https://github.com/Slopinux/slopinstall) and
 - **State:** SYSTEM-TESTED
 - **Implemented:** UEFI disk and first-boot accounts (D-228), the installer from packages with the template of the disk and the renewal of `/bin/passwd` at boot (D-284); these and Live also from a lock file (D-250), each with a report of its contents, the installer also with one of the disk that it installs (D-251)
 - **Real locks:** `packages/disk.lock`, `installer.lock` and `live.lock` of 2026-12-31, from the packages of `core` that were made with SDK 5; the installer from them installs until 2027-01-31
-- **Missing:** stable release; publishing the images
+- **Published:** the installer and the Live ISO of the locks of 2026-12-31, on the [website](https://slopinux.github.io/download/) (D-289). **They were published without the two reviews in *Next tasks* below**, of SlopBoot and of the release inputs with their terms of redistribution. Only the kernel's licence and source are settled (D-289)
+- **Missing:** stable release
 - **Builds:** `image`, `iso`; `image-locks`, `locked-images`
 - **Tests:** `run-test-medium` 266 checks, `run-test-stage10`, `run-test-locked-media` 140 checks and `locked-image-test` 477 checks PASS 2026-12-31 (KVM), with `slopdisk` 0.1.1, `slopinstall` 0.2.1 and `spam` 0.2.2. The images from the real locks, 2026-12-31 (KVM): `stage10-test` and `live-iso-test` PASS, a second build on another file system gave the same bytes, and a system installed from the ISO added `core` over the network, installed `slopcc` and `slopgfx` from it, built a program, and was repaired from the Live ISO after `slopinit` had been removed
 - **Known problems:** the installer: only an empty disk, no way to update the kernel, no boot entry for the packages before an upgrade. `slopinux.img` still has copies of the programs in `/bin` and no packages. No Secure Boot or hardware validation
@@ -48,7 +49,7 @@ None recorded besides *Known problems* above.
 
 ## Next tasks
 
-1. SlopBoot: review before release.
+1. SlopBoot: review. It was due before the first ISOs were published and is still open.
 2. Live: physical console compatibility.
-3. Media: release input and redistribution review.
+3. Media: review of the release inputs and of the terms for passing them on. Also due before the first ISOs, and still open.
 4. `slopinux.img` with the layout of an installed disk, from the same template and packages.
