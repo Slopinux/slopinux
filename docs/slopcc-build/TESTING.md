@@ -28,12 +28,13 @@ make fetches nothing when that file has the right sum.
   must work when the cause is gone. A directory that it did not make must stay, also one with a file
   `slopcc.lock` like `slopcc-build/`. An update is stopped at each of its changes, and the next run
   must go on. About 20 seconds.
-- `make recipe-compiler-test` (part of `make check`; D-277,
+- `make recipe-compiler-test` (part of `make check`; D-261, D-277,
   `tests/slopcc-build/recipe_compiler_test.py`) — the recipe of every component that builds with
   `slopcc`, as its release has it. With a local repository that has only stand-ins for 0.1.0 and
   0.1.1, `spam build` must refuse it before anything is fetched or run. With the pinned
-  package and a stand-in for 0.2.0 beside them SPAM must take that package, and `slopsh`
-  must build the recipe with the files that SPAM unpacked. A recipe without the limit must get
+  package and a 0.2.0 beside them, which is that package without the C library, SPAM must take 0.2.0 and the
+  released `sloplibc`, and `slopsh` must build the recipe with the files that SPAM unpacked. With the pinned
+  `slopcc` it must give the same programs. A recipe without the limit must get
   0.1.1, so the test can fail. `spam
   build` runs without its sandbox here. About 5 s. As root only the build of the recipes is
   tested, because `spam build` refuses root.

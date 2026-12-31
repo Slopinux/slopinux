@@ -467,9 +467,9 @@ reports are in `build/source/build/reports/`. A component's own suites run in it
   published. `make repository-test-NAME` does it for one. A stand-in for `curl` serves what the locks there
   name. The programs must equal the ordinary build's, `make release` must make and try a release, and
   the suites that `SETTINGS` in `component-repository-test.py` names must pass; `spam` builds only what these need.
-  A recipe must ask for exactly the packages that it uses. If it takes the C library from `slopcc`'s package, step 3
-  of D-261 must name it, and it must ask for the versions of `slopcc` that D-277 gives; `recipe-compiler-test`
-  ([slopcc-build](slopcc-build/TESTING.md)) tries that.
+  A recipe must ask for exactly the packages that it uses. None may take the C library from `slopcc`'s package: that of
+  a program asks for `slopcc@>=0.1.2` and for `sloplibc` (D-261, D-277), and `recipe-compiler-test`
+  ([slopcc-build](slopcc-build/TESTING.md)) tries both.
   The recipe's commands, run on this host with `slopsh` and the pinned `slopcc`, must install the files of
   the package with their modes and no others, so that a recipe cannot hide a command of the
   system either (D-243), and its programs must pass the suite `recipe-suite` there, also with a
