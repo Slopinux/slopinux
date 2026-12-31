@@ -711,7 +711,7 @@ def host():
     file = checkout / "packages/base.toml"
     content = file.read_text()
     for old, new in (('"bin/test-crash-writer"', '"libexec/test-crash-writer"'),
-                     ('"bin/slopnet"', '"libexec/slopnet"'), ("0.1.0", "0.1.9")):
+                     ('"bin/slopnet"', '"libexec/slopnet"'), ('version = "', 'version = "9')):
         check(old in content, f"packages/base.toml has no {old}")
         file.write_text(content.replace(old, new))
         if "crash" in old:
