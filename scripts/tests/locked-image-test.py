@@ -693,12 +693,14 @@ def host():
     checkout = scratch / "checkout"
     for name in ("config", "packages", "scripts"):
         shutil.copytree(ROOT / name, checkout / name)
+    shutil.copy(ROOT / "LICENSE", checkout)
     locks.program, locks.out = checkout / "scripts/locked_image.py", checkout / "build/out"
     locks.out.mkdir(parents=True)
     locks.build("stage6")
     check(digest(locks.out / image.name) == normal, "a copy of the checkout gives another image")
     (tools / "xorriso").write_text(xorriso)
     for names, path in ((("live",), "gfx/bin/load-gpu-modules"), (("live",), "live/motd"),
+                        (("disk", "installer", "live"), "licenses/rust/LICENSE-MIT"),
                         (("installer",), "medium/install"),
                         (("disk", "installer"), "installed/first-boot"),
                         (("installer",), "installed/passwd.conf"),
