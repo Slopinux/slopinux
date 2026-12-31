@@ -76,8 +76,14 @@ atomic database/file-tree generations, installation reasons, protection, ownersh
 queries and verification, dependency resolution with autoremove, and several
 installed versions per package with automatic aliases, `use` and `pin`, in user
 and system scopes with named profiles; programs are linked into `~/.local/bin` or,
-for the system scope, on every login `PATH`. Repositories remain later work items. See
+for the system scope, on every login `PATH`. It installs and updates
+them from signed repositories, such as `https://spam.piwo.ovh/core`. See
 [`docs/STATUS.md`](docs/STATUS.md) for the index of the real, per-component state.
+
+## Trying it
+
+The [download page](https://slopinux.github.io/download/) has an installer and a Live ISO for a virtual machine
+with UEFI. They are experimental and tested only in QEMU.
 
 ## Building and running
 
