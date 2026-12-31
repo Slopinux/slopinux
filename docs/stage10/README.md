@@ -40,9 +40,12 @@ the kernel leaves to a distribution (D-292).
 
 | File in `/etc/slop` | What for |
 |---|---|
-| `slopnet/eth0.conf` | `method = dhcp`, or [a fixed address](https://github.com/Slopinux/slopnet/blob/main/docs/slopnet/README.md#files) |
+| `slopnet/eth0.conf` | `method = dhcp`, or [a fixed address](https://github.com/Slopinux/slopnet/blob/main/docs/slopnet/README.md#files). It also counts for `usb0`, if there is no `eth0` and no `usb0.conf` |
 | `core-repository` | what `spam repo add` gets. The service tries until it works, and `/run/add-core` has the last error |
 | `gts-root-r4.pem` | the certificate for `spam.piwo.ovh` |
+
+If a file in `slopnet` has a mistake, the service `network` is `failed` and is not tried again. `sloplog -u network` says
+why. After the correction: `slopctl start network`.
 
 It adds `core` only once. By hand it is `. /etc/slop/core-repository` and then `spam repo add "$@"`.
 

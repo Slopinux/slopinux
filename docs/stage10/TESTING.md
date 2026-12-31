@@ -52,7 +52,9 @@ STATUS.md for a result from before 2026-12-22 mean [STATUS-ARCHIVE.md](../STATUS
   and not add it again after somebody removed it (D-291). Before that boot `core` is a repository in `/media/core`, as after
   a power cut in the installation, and the system must replace it. The disk must also start at an IDE controller and after
   another disk, and have the settings of D-292. Three boots with other files for the
-  interface must give the addresses that slopnet plans for them, and a DHCP client only where the plan has one. With `slopgfx` installed from
+  interface must give the addresses that slopnet plans for them, and a DHCP client only where the plan has one. After
+  a file with a mistake the service must be `failed`, with the reason in the journal, and work once the file is
+  correct. A USB network card that Linux calls `usb0` must get an address without a file of its own. With `slopgfx` installed from
   the repository, a user must be able to log in on the graphical screen. After the
   confirmation, QMP counts what is read from the disk: at least the size of all programs must come
   back from it when the packages are verified. On a second disk it does the installation and the first setup

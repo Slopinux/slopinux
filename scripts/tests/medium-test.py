@@ -587,10 +587,23 @@ def life(iso, disk, repository, packages):
             client = "slopnet" in console.command("ps")
             check((service, found, client) == (state, addresses, state == "running"),
                   f"network-{label}: the service is {service}, the addresses are {found}, a DHCP client: {client}")
+            if state == "failed":  # it is not tried again, and it works at once with a correct file
+                check("Nothing was configured." in console.command("sloplog -u network"), "no reason in the journal")
+                console.command("echo 'method = dhcp' > /etc/slop/slopnet/eth0.conf")
+                console.command("slopctl start network")
+                has_address(console, "eth0")
+                console.command("slopctl stop network")
+                check("eth0 inet " not in console.command("slopnet addr"), "the stopped client left its address")
             if number + 1 < len(CONFIGURATIONS):
                 change(console, CONFIGURATIONS[number + 1])
             else:
                 console.switch_off()
+    # The kernel calls this card usb0, because its address is one that software has set.
+    with Console("network-usb", disk, "-device", "qemu-xhci", "-netdev", "user,id=usb",
+                 "-device", "usb-net,netdev=usb") as console:
+        console.login("root", PASSWORD)
+        has_address(console, "usb0")
+        console.switch_off()
 
 
 def graphical_login(disk, repository):
@@ -633,10 +646,20 @@ def graphical_login(disk, repository):
         check(console.process.wait(20) == 0, f"QEMU failed; log: {console.log}")
 
 
+def has_address(console, interface):
+    """slopnet dhcp has got the address that QEMU gives."""
+    for _ in range(30):
+        found = console.command("slopnet addr")
+        if f"{interface} inet 10.0.2.15/24 " in found:
+            return
+        time.sleep(1)
+    check(False, f"{interface} has no address: {found}")
+
+
 # Files for the interface, the addresses that the plan of slopnet has for them, and what the service does then. The
 # service once read the files itself, and its rules were not those of slopnet.
 CONFIGURATIONS = (
-    ("refused", "method = dhcp\\naddress = 10.0.2.19/24", [], "exited"),
+    ("refused", "method = dhcp\\naddress = 10.0.2.19/24", [], "failed"),
     ("static", "method = dhcp\\nmethod = static\\naddress = 10.0.2.19/24", ["10.0.2.19/24"], "exited"),
     ("spaces", "method =    dhcp", ["10.0.2.15/24"], "running"))
 
