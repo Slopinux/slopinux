@@ -16,6 +16,9 @@ ACCEL = subprocess.check_output(["scripts/qemu-accel.sh"], text=True).split()[0]
 TIMEOUT = float(os.getenv("TIMEOUT") or 180)
 
 
+CTRL_D = b"\x04"
+
+
 def boot(disk, label, dialogue):
     args = ["qemu-system-x86_64", "-accel", ACCEL, "-m", "1536", "-bios", sys.argv[2],
             "-display", "none", "-serial", "stdio", "-monitor", "none", "-nic", "none",
@@ -40,7 +43,7 @@ def boot(disk, label, dialogue):
                     pending = (pending + chunk)[-65536:]
                 pending = pending.split(prompt, 1)[1]
                 if reply is not None:
-                    proc.stdin.write(reply + b"\n")
+                    proc.stdin.write(reply if reply == CTRL_D else reply + b"\n")
                     proc.stdin.flush()
             console.write(proc.communicate(
                 timeout=max(0, TIMEOUT - (time.monotonic() - start)))[0])
@@ -66,9 +69,10 @@ def test(disk):
     shell = b"slopsh$ "
     user, root = b"Local-test-123!", b"Admin-test-456!"
     boot(disk, "password mismatch", [
-        here, (b"new username: ", b"tester"),
+        here, (b"new username: ", b"john doe"), (b"Choose another name.", None),
+        (b"new username: ", b"tester"),
         (b"New password: ", user), (b"Retype new password: ", b"mismatch"),
-        (b"Setup failed", None)])
+        (b"Press Enter to try again: ", CTRL_D), (b"Setup failed", None)])
     boot(disk, "resume setup", [
         here, (b"Set password for tester", None),
         (b"New password: ", user), (b"Retype new password: ", user),

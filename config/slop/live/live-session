@@ -1,10 +1,10 @@
 #!/bin/slopsh
 # slopsh-version: 1
-# Start graphics once. After Esc, F2 or a failed setup keep tty1 usable.
+# Start graphics once. After F2, Ctrl-Alt-Backspace or a failed setup keep tty1 usable.
 case " $(cat /proc/cmdline) " in
     *" slop.live=graphical "*)
         if mkdir /run/live-desktop-started 2>/dev/null; then
-            echo "Starting Slopinux desktop. Esc or F2 returns to the root console."
+            echo "Starting Slopinux desktop. F2 or Ctrl-Alt-Backspace returns to the root console."
             if /bin/slopsh /bin/load-gpu-modules; then
                 if ! slopgfx desktop --live terminal 2>/run/live-desktop-started/error; then
                     cat /run/live-desktop-started/error

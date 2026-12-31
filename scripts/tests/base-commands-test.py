@@ -179,6 +179,9 @@ def main():
     links = {path.name for path in stage6.iterdir() if path.is_symlink()}
     if any(commands[name] != "slopbox" for name in links):
         fail("a link to slopbox belongs to another package")
+    if any(commands.get(name) != program for name, program in stage10.SECOND_NAMES.items()):
+        fail(f"BASE_COMMANDS has another package for one of {sorted(stage10.SECOND_NAMES)}")
+    links |= stage10.SECOND_NAMES.keys()
     owners = {Path(place).name: package for package, definition in base_packages.EVERY.items()
               if not definition.get("test-only") for place in definition["programs"]
               if place.startswith("bin/") and Path(place).name not in installer}

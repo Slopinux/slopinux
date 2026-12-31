@@ -525,7 +525,7 @@ def desktop_test(console, qmp, width, height):
     button(False)
     check("server close control removes the remaining window",
           snapshot(COUNTER, [(x-226, y-116, (11, 22, 43))]))
-    key("esc")
+    key("f2")
     finish(0)
     clients = start_clients()
     check("both clients drew before SIGTERM", snapshot(COUNTER, [(x-270, y-24, blue), (x-10, y+128, blue)]))
@@ -550,7 +550,7 @@ def desktop_test(console, qmp, width, height):
           snapshot(COUNTER, [(126, 33, (118, 235, 206)), (*first, blue)]))
     key("ret")
     check("restored counter still accepts input", snapshot(COUNTER, [(*first, green)]))
-    key("esc")
+    key("f2")
     finish(0)
     start_clients()
     key("f1")
@@ -569,7 +569,7 @@ def desktop_test(console, qmp, width, height):
     check("closing the third client returns focus to the second",
           snapshot(COUNTER, [(126+min(176, (width-120)//6), 33, (118, 235, 206)),
                              (x-10, y+128, blue)]))
-    key("esc")
+    key("f2")
     finish(0)
     clients = start_clients()
     check("both windows visible before timed close",
@@ -582,7 +582,7 @@ def desktop_test(console, qmp, width, height):
     key("ret")
     check("keyboard focus returns to sibling after timed close",
           snapshot(COUNTER, [(x-270, y-24, green)]))
-    key("esc")
+    key("f2")
     finish(0)
     start_clients()
     check("initial counter frame before resize",
@@ -620,7 +620,7 @@ def desktop_test(console, qmp, width, height):
     check("shrink clamps to minimum, preserves count and exposes wallpaper",
           snapshot(COUNTER, [(x+330, y+128, (11, 22, 43)), (x-10, y+128, green),
                              (x+309, y+180, purple)]))
-    key("esc")
+    key("f2")
     finish(0)
     console.type(b"slopgfx desktop counter /bin/slopgfx; echo bad-app=$?; slopgfx mode\n")
     check("unknown app path rejected before taking the VT",
@@ -644,12 +644,12 @@ def desktop_test(console, qmp, width, height):
     key("ret")
     check("surviving counter still responds after palette exits",
           snapshot(COUNTER, [(x-270, y-24, green)]))
-    key("esc")
+    key("f2")
     finish(0)
     start_clients(b" palette", 1)
     check("single app is centred with a fresh palette",
           snapshot(COUNTER, [(x-150, y-40, coral), (x-270, y-24, (11, 22, 43))]))
-    key("esc")
+    key("f2")
     finish(0)
     def type_keys(*chars):
         for ch in chars:
@@ -772,6 +772,14 @@ def desktop_test(console, qmp, width, height):
             type_keys(name, "ret")
         type_keys(*"echo 42", "ret")
         check("session probes completed", terminal_output(6, 76, "42"))
+        key("ctrl", "alt", "f2")  # changes the console elsewhere, and must not end the desktop
+        type_keys(*"echo 62", "ret")
+        check("Ctrl-Alt-F2 does nothing", terminal_output(6, 76, "62"))
+        # The kernel does not scroll a console in graphics mode, so all this ends up in its last row.
+        console.type(b"seq 90 >/dev/tty1; echo leftover-line >/dev/tty1; cat /dev/vcs1; echo row=$?\n")
+        begin = console.seen
+        check("a line was written behind the desktop", console.wait_for(b"row=0", 5) and
+              b"leftover-line" in console.output[begin:console.seen].rsplit(b"echo row=", 1)[-1])
         begin = len(console.output)
         console.type(b"cat /home/alice/i /home/alice/e; grep Groups: /home/alice/s; echo read=$?\n")
         check("read session probes", console.wait_for(b"read=0", 5))
@@ -783,8 +791,12 @@ def desktop_test(console, qmp, width, height):
                       b"LOGNAME=alice", b"SHELL=/bin/slopsh", b"TERM=slopterm",
                       b"PATH=/home/alice/.local/bin:/var/lib/spam/profiles/default/current/tree/bin:/bin"):
             check(f"login environment {field!r}", field in lines)
-        key("esc")
+        key("f2")
         finish(0)
+        console.type(b"cat /dev/vcs1; echo row=$?\n")
+        begin = console.seen
+        check("no line from behind the desktop is left on the console",
+              console.wait_for(b"row=0", 5) and b"leftover-line" not in console.output[begin:console.seen])
 
     # Refusals reach the journal from login-verify (D-239), as from a console login.
     begin = len(console.output)
@@ -807,23 +819,24 @@ def desktop_test(console, qmp, width, height):
         if not console.wait_for(b"fake=0", 5):
             raise OSError("cannot replace login-verify")
 
-    console.type(b"mv /bin/login-verify /bin/verify-real; echo moved=$?\n")
-    check("remove login-verify", console.wait_for(b"moved=0", 5))
-    for name, answer in (("missing", None), ("claims uid 0", (0, 1000)),
-                         ("claims gid 0", (1000, 0)), ("claims the demo uid", (65534, 1000)),
+    mark = len(console.output)
+    console.type(b"mv /bin/login-verify /bin/verify-real; slopgfx login; echo missing=$?; slopgfx mode\n")
+    check("nobody is asked for a password when login-verify is missing",
+          console.wait_for(b"missing=1", 5) and console.wait_for(b"slopgfx: mode text", 4) and
+          b"slopgfx: login failed: the program /bin/login-verify is missing" in console.output[mark:] and
+          b"login renderer=" not in console.output[mark:])
+    for name, answer in (("claims uid 0", (0, 1000)), ("claims gid 0", (1000, 0)),
+                         ("claims the demo uid", (65534, 1000)),
                          ("answers one byte too many", (1000, 1000, b"x"))):
-        if answer:
-            data = struct.pack("=II", *answer[:2]) + b"".join(answer[2:])
-            console.type(b"echo " + base64.b64encode(data) +
-                         b" | base64 -d >/tmp/answer; echo answer=$?\n")
-            check("write a false answer", console.wait_for(b"answer=0", 5))
-            fake_check(b"/bin/cat /tmp/answer")
+        data = struct.pack("=II", *answer[:2]) + b"".join(answer[2:])
+        console.type(b"echo " + base64.b64encode(data) +
+                     b" | base64 -d >/tmp/answer; echo answer=$?\n")
+        check("write a false answer", console.wait_for(b"answer=0", 5))
+        fake_check(b"/bin/cat /tmp/answer")
         mark = len(console.output)
         alice_login()
-        login_exit(mark, 1, b"slopgfx: login failed")
-        check(f"no session when login-verify is {name}" if not answer else
-              f"no session when login-verify {name}",
-              b"clients=" not in console.output[mark:])
+        login_exit(mark, 1, b"slopgfx: login failed: an error, and not a wrong password")
+        check(f"no session when login-verify {name}", b"clients=" not in console.output[mark:])
     # Ending the session while the program hangs ends the program too.
     fake_check(b"echo checking=$$ >/dev/ttyS0; exec /bin/sleep 100")
     alice_login()
@@ -855,7 +868,7 @@ def desktop_test(console, qmp, width, height):
     key("esc")
     check("dismissing the menu restores the last shell",
           snapshot(COUNTER, [(4, 4, (25, 38, 64))]) and terminal_output(left, top, "42"))
-    key("esc")
+    key("f2")
     finish(0)
     start_clients(b" terminal", 1)
     tx = (width-min(width, 972))//2+6
@@ -890,7 +903,7 @@ def desktop_test(console, qmp, width, height):
     type_keys(*"exit", "ret")
     check("shell exit closes the terminal window",
           snapshot(COUNTER, [(8, 77, (11, 22, 43))]))
-    key("esc")
+    key("f2")
     finish(0)
     console.type(b"printf 'erase=['; cat /tmp/erase; echo ']'\n")
     check("canonical Backspace erases both UTF-8 bytes of ł",
@@ -930,7 +943,7 @@ def desktop_test(console, qmp, width, height):
     key("alt", "f4")
     check("closing a live terminal leaves its sibling",
           snapshot(COUNTER, [(x-270, y-24, green), (x+90, y+50, (11, 22, 43))]))
-    key("esc")
+    key("f2")
     finish(0)
     start_clients(b" bars", 1)
     check("windowed framebuffer demo has gutters and scaled bars",
@@ -946,7 +959,7 @@ def desktop_test(console, qmp, width, height):
     key("alt", "f10")
     check("maximise preserves bar selection",
           snapshot(COUNTER, [(x-width//3, y+40, (0, 0, 255))]))
-    key("esc")
+    key("f2")
     finish(0)
     start_clients(b" counter", 1)
     check("single counter starts enabled", snapshot(COUNTER, [(x-140, y+40, blue)]))
@@ -989,7 +1002,7 @@ def desktop_test(console, qmp, width, height):
     key("ret")
     check("Tab wraps to Resume and Enter restores the counter",
           snapshot(COUNTER, [(x-154, y-4, (255,255,255)), (x-140, y+40, green)]))
-    key("esc")
+    key("f2")
     finish(0)
     # Keep physical input out of the pause/resume sequence and observe
     # the disabled frame before releasing the script to resume.
@@ -1009,7 +1022,7 @@ def desktop_test(console, qmp, width, height):
           console.wait_for(b"focus-resumed", 5) and
           snapshot(COUNTER, [(x-154, y+40, blue), (x-140, y+40, blue),
                              (x+6, y-4, tool), (x-154, y-4, tool)]))
-    key("esc")
+    key("f2")
     finish(0)
     start_clients(b" --control 1 'slopui wait counter/main/increment --enabled && "
                   b"slopui press counter/main/increment && "
@@ -1024,7 +1037,7 @@ def desktop_test(console, qmp, width, height):
     key("alt", "f4")
     check("the updated rear counter survives closing the focused sibling",
           snapshot(COUNTER, [(x-270, y-24, green), (x-10, y+128, (11, 22, 43))]))
-    key("esc")
+    key("f2")
     finish(0)
     pad = start_clients(b" --control 1 'slopsh /etc/slop/pad.sl' pad", 1)[0]
     check("SlopPad script writes a Polish line and reads its number",
@@ -1053,7 +1066,7 @@ def desktop_test(console, qmp, width, height):
     key("ctrl", "s")
     check("SlopPad saves the edit",
           snapshot(COUNTER, [(x-168, y+93, (255,255,255))]))
-    key("esc")
+    key("f2")
     finish(0)
     console.type(b"cat /tmp/pad-" + pad + b"-1.txt\n")
     check("SlopPad saved both lines as UTF-8",
@@ -1087,14 +1100,14 @@ def desktop_test(console, qmp, width, height):
     check("SlopFiles disables Up at root",
           snapshot(OUT / "logs" / f"gfx-files-root-{STAMP}.ppm",
                    [(x-170, y-67, (100,116,139))]))
-    key("esc")
+    key("f2")
     finish(0)
     start_clients(b" --observe 1 'slopui inspect; slopui set files/main/path /etc; "
                   b"echo denied=$?; echo here=$(slopui get files/main/path)' files", 1)
     check("SlopFiles read-only inspection rejects navigation",
           console.wait_for(b"files/main/up role=button enabled=0", 5) and
           console.wait_for(b"denied=1", 3) and console.wait_for(b"here=/", 3))
-    key("esc")
+    key("f2")
     finish(0)
     start_clients(b" --control 1 'slopsh /etc/slop/fields.sl' fields", 1)
     check("script writes and reads Polish text in both fields without moving focus",
@@ -1114,7 +1127,7 @@ def desktop_test(console, qmp, width, height):
           snapshot(COUNTER, [(x-118, y+28, green), (x-108, y+43, (36,84,160))]))
     key("a")
     check("typing replaces selection", snapshot(COUNTER, [(x-106, y+28, green)]))
-    key("esc")
+    key("f2")
     finish(0)
     start_clients(b" fields fields")
     key("ctrl", "v")
@@ -1132,21 +1145,21 @@ def desktop_test(console, qmp, width, height):
     key("ctrl", "v")
     check("desktop clipboard pastes two cells after source closes",
           snapshot(COUNTER, [(x-260, y-94, green)]))
-    key("esc")
+    key("f2")
     finish(0)
     start_clients(b" --observe 1 'slopui inspect; slopui set fields/main/first oops; "
                   b"echo write=$?' fields", 1)
     check("read-only Text Fields grant rejects writes",
           console.wait_for(b"fields/main/second role=text generation=1 actions=none", 5) and
           console.wait_for(b"slopui: denied", 3) and console.wait_for(b"write=1", 3))
-    key("esc")
+    key("f2")
     finish(0)
     start_clients(b" --control 1 'slopsh /etc/slop/counter.sl' counter", 1)
     check("file script pauses, changes language and reads translated button",
           console.wait_for(b"translated=+ Dodaj", 5))
     check("script resumes, clicks three times and reads the committed value",
           console.wait_for(b"result=3", 5) and snapshot(COUNTER, [(x-140, y+40, green)]))
-    key("esc")
+    key("f2")
     finish(0)
     start_clients(b" --observe 2 'slopui inspect; slopui click counter/main/pause; "
                   b"echo pause-denied=$?; slopui press counter/main/increment; "
@@ -1162,7 +1175,7 @@ def desktop_test(console, qmp, width, height):
     check("unmet wait times out without mutating either counter",
           console.wait_for(b"slopui: timeout", 3) and console.wait_for(b"timeout=1", 3) and
           snapshot(COUNTER, [(x-270, y-24, blue), (x-10, y+128, blue)]))
-    key("esc")
+    key("f2")
     finish(0)
     start_clients(b" --control 1 'slopui wait counter/main/increment --disabled; "
                   b"slopui inspect; slopui press counter/main/increment; echo paused=$?; "
@@ -1186,7 +1199,7 @@ def desktop_test(console, qmp, width, height):
     check("resume wakes wait and invokes the translated control",
           console.wait_for(b"translated-ok", 4) and
           snapshot(COUNTER, [(x-140, y+40, green)]))
-    key("esc")
+    key("f2")
     finish(0)
     start_clients(b" --control 1 'slopui inspect; slopui wait counter/main/value "
                   b"--equals 5 --timeout-ms 10000; slopui press counter/main/increment; "
@@ -1198,7 +1211,7 @@ def desktop_test(console, qmp, width, height):
     check("F8 revokes the waiting script and denies further actions",
           console.wait_for(b"revoked=1", 4) and
           snapshot(COUNTER, [(4, 4, (25, 38, 64)), (x-270, y-24, blue), (x-10, y+128, blue)]))
-    key("esc")
+    key("f2")
     finish(0)
 
     # Keep the original script alive across a normal close and relaunch.
@@ -1222,7 +1235,7 @@ def desktop_test(console, qmp, width, height):
     check("the old script cannot inspect or press the replacement counter",
           console.wait_for(b"readback=1", 4) and console.wait_for(b"reused=1", 4) and
           snapshot(COUNTER, [(126, 33, (118, 235, 206)), (*first, blue)]))
-    key("esc")
+    key("f2")
     finish(0)
     # Stop the script itself at a barrier after the first snapshot. The
     # serial shell can then stall the client before releasing the script.
@@ -1238,7 +1251,7 @@ def desktop_test(console, qmp, width, height):
     key("ret")
     check("expired press is not replayed on resume; physical Enter increments once",
           console.wait_for(b"recovered", 4) and snapshot(COUNTER, [(x-140, y+40, green)]))
-    key("esc")
+    key("f2")
     finish(0)
     start_clients(b" --kms")
     check("KMS desktop receives a real flip event and displays both clients",
@@ -1257,7 +1270,7 @@ def desktop_test(console, qmp, width, height):
     check("KMS drag exposes the old footprint and moves the cursor",
           snapshot(COUNTER, [(x-146, y-74, purple), (x-100, y-60, (2, 8, 23)),
                              (x+286, y+100, (11, 22, 43))]))
-    key("esc")
+    key("f2")
     finish(0)
     pid = start(b" --kms")
     check("KMS can be reacquired after restoring the original framebuffer",
@@ -1267,7 +1280,7 @@ def desktop_test(console, qmp, width, height):
     start_clients()
     check("fbdev still displays clients after a killed KMS renderer",
           snapshot(COUNTER, [(x-270, y-24, blue), (x-10, y+128, blue)]))
-    key("esc")
+    key("f2")
     finish(0)
     # Keep DRM master in the serial shell so the renderer's first flip
     # is refused. No device or kernel configuration changes are needed.
@@ -1279,7 +1292,7 @@ def desktop_test(console, qmp, width, height):
           snapshot(COUNTER, [(x-270, y-24, blue), (x-10, y+128, blue)]) and
           (b"fallback fbdev (unsynchronised)" in console.output[mark:] or
            console.wait_for(b"fallback fbdev (unsynchronised)", 3)))
-    key("esc")
+    key("f2")
     finish(0)
     console.type(b"exec 8<&-; echo released=$?\n")
     check("release DRM master before the next session", console.wait_for(b"released=0", 3))
@@ -1292,15 +1305,9 @@ def desktop_test(console, qmp, width, height):
     for session, launch in (("desktop", start), ("viewer", start_viewer)):
         launch()
         key("f2")
-        check(f"{session} F2 releases devices and activates tty2",
-              console.wait_for(b"slopgfx: switched to tty2", 6))
-        qmp.command("send-key", {"keys": [{"type": "qcode", "data": name}
-                                           for name in ("alt", "f1")]})
-        time.sleep(0.3)
-        console.type(b"wait $!; echo desktop-status=$?; cat /sys/class/tty/tty0/active; slopgfx mode\n")
-        check(f"{session} F2 exits successfully", console.wait_for(b"desktop-status=0", 6))
-        check(f"{session} back on tty1 before checking text mode", console.wait_for(b"tty1", 4))
-        check(f"{session} F2 restored tty1 text mode", console.wait_for(b"slopgfx: mode text", 4))
+        finish(0, f"{session} F2")
+        console.type(b"cat /sys/class/tty/tty0/active\n")
+        check(f"{session} F2 stays on tty1", console.wait_for(b"tty1", 4))
 
 
 def run(make):
@@ -1449,10 +1456,12 @@ def run(make):
         check("slopgfx text draws the string",
               console.wait_for(b"slopgfx: text ", 10) and
               console.wait_for(b"\n", 1))
-        text_result = re.search(
+        # The last one: the line of the command before can be close to it.
+        text_results = list(re.finditer(
             rb"slopgfx: text (\d+)x(\d+) at (\d+),(\d+)",
-            console.output[console.seen - 200:])
-        text_ok = text_result is not None
+            console.output[:console.seen]))
+        text_ok = bool(text_results)
+        text_result = text_results[-1] if text_ok else None
         text_width, text_height, text_x, text_y = (
             tuple(int(value) for value in text_result.groups())
             if text_ok else (0, 0, 0, 0))

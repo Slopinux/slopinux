@@ -20,9 +20,10 @@ if [ "$state" = exited ]; then
     echo "boot-test: PASS"
 elif [ "$state" != failed ]; then
     echo "boot-test: FAIL (the unit is ${state:-unknown})"
-elif [ $((status % 128)) -ne 0 ]; then
-    echo "boot-test: FAIL (killed by signal $((status % 128)))"
 else
-    echo "boot-test: FAIL (exit status $((status / 256)))"
+    case $status in
+        *[!0-9]*) echo "boot-test: FAIL ($status)" ;;  # killed by signal 9
+        *) echo "boot-test: FAIL (exit status $status)" ;;
+    esac
 fi
 slopctl poweroff

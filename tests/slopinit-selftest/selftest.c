@@ -4,6 +4,7 @@
  * and orphan reaping, then powers the VM off.
  */
 
+#include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <poll.h>
@@ -211,6 +212,39 @@ static int read_until(int fd, char *output, size_t cap, const char *needle,
             return 0;
         }
     }
+}
+
+/* The processes that have ended and that PID 1, their parent, has not reaped. -1: /proc cannot be read. */
+static int count_zombies(void)
+{
+    DIR *dir = opendir("/proc");
+    struct dirent *entry;
+    int count = 0;
+
+    if (dir == NULL)
+        return -1;
+    while ((entry = readdir(dir)) != NULL) {
+        char path[64];
+        char text[512];
+        const char *end;
+        FILE *file;
+        size_t n;
+
+        if (entry->d_name[0] < '1' || entry->d_name[0] > '9' || strlen(entry->d_name) > 20)
+            continue;
+        (void)snprintf(path, sizeof path, "/proc/%s/stat", entry->d_name);
+        file = fopen(path, "r");
+        if (file == NULL)
+            continue; /* it is gone */
+        n = fread(text, 1, sizeof text - 1, file);
+        (void)fclose(file);
+        text[n] = '\0';
+        end = strrchr(text, ')');
+        if (end != NULL && strncmp(end, ") Z 1 ", 6) == 0)
+            count++;
+    }
+    (void)closedir(dir);
+    return count;
 }
 
 static int run(const char *program, const char *arg1, const char *arg2,
@@ -584,13 +618,13 @@ static void test_nolog(void)
               contains(output, "state=exited") && contains(output, "exit=0\n"),
           "without sloplogd: a share-overflowing oneshot completes");
     /* The logger unit points at the missing /bin/sloplogd with restart = always:
-     * PID 1 records the failed exec (status 127 << 8) and keeps retrying. */
+     * PID 1 records the failed exec (status 127) and keeps retrying. */
     {
         int settled = 0;
 
         for (int i = 0; i < 30 && !settled; i++) {
             if (run("/bin/slopctl", "status", "logger", output, sizeof output) == 0 &&
-                contains(output, "state=restarting") && contains(output, "exit=32512\n"))
+                contains(output, "state=restarting") && contains(output, "exit=127\n"))
                 settled = 1;
             else
                 sleep_ms(100);
@@ -847,7 +881,7 @@ static void test_required_failure(void)
             run("/bin/slopctl", "status", "req-dependent", dependent,
                 sizeof dependent) == 0 &&
             contains(base, "state=failed") &&
-            contains(base, "exit=256\n") &&
+            contains(base, "exit=1\n") &&
             contains(dependent, "state=failed") &&
             contains(dependent, "pid=0\n"))
             settled = 1;
@@ -1659,8 +1693,9 @@ static void test_journal(void)
               "a busy service kept draining during the oneshot wait");
     }
     check(run("/bin/sloplog", "-u", "slopinit", output, sizeof output) == 0 &&
-              contains(output, "reaped orphan"),
-          "PID 1 reaped the orphan");
+              !contains(output, "orphan pid"),
+          "PID 1 writes no line for an orphan");
+    check(count_zombies() == 0, "PID 1 reaped the orphan");
     check(run("/bin/slopctl", "status", "hang", output, sizeof output) == 0 &&
               contains(output, "state=failed"),
           "a oneshot that exceeds start_timeout is failed");

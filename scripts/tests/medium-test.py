@@ -341,6 +341,14 @@ class Screen:
             seen = [*seen[-5:], self.look()[0]]
         self.qmp.send_key(f"{text}\n")
 
+    def leave(self):
+        """Press Enter until the computer switches off: before the last question it counts for nothing."""
+        while self.process.poll() is None and time.monotonic() < self.end:
+            with contextlib.suppress(OSError):  # it may switch off meanwhile
+                self.qmp.send_key("\n")
+            time.sleep(3)
+        self.off()
+
     def off(self):
         try:
             check(self.process.wait(max(1, self.end - time.monotonic())) == 0, f"{self.label}: QEMU failed")
@@ -356,7 +364,7 @@ def without_serial_port(iso, disk):
     screen.start()
     screen.answer("")
     screen.answer("INSTALL vda")
-    screen.off()
+    screen.leave()
     screen = Screen("screen-first", disk)
     screen.start()
     for answer in ("", "tester", password, password, password, password, "root", password,
@@ -380,21 +388,65 @@ def blank(name, size):
     return disk
 
 
-def refused(iso, label, disk, message, answer=None, after=0, **options):
+SWITCH_OFF = "Press Enter to switch the computer off: "
+
+
+def refused(iso, label, disk, message, answer=None, after=0, question="Type INSTALL vda to confirm: ", **options):
     """The installer ends without a change to the disk. It gets the answer some seconds after its question."""
     before = digest(disk)
     with Console(label, disk, iso=iso, **options) as console:
         console.here("Press Enter to install Slopinux from this console: ")
         if answer is not None:
-            console.until("Type INSTALL vda to confirm: ")
+            console.until(question)
             time.sleep(after)
             # Ctrl-C has to work at once, also when no line end comes after it.
             console.send(answer, end="" if answer == "\x03" else "\n")
-        output = console.rest()
+        output = console.until(SWITCH_OFF)
+        time.sleep(2)  # it waits, so that a person can read the message
+        check(console.process.poll() is None, f"{label}: it did not wait for Enter")
+        console.send("")
+        output += console.rest()
     check(message in output, f"{label}: no {message!r} in {output}")
     check("Installation aborted. The disk was not changed." in output, f"{label}: {output}")
     check("is installed" not in output, f"{label}: it says that Slopinux is installed")
     check(digest(disk) == before, f"{label}: the disk was changed")
+
+
+def loader(disk):
+    """The name of the loader on the boot partition of a disk."""
+    names = run(["mdir", "-b", "-i", f"{disk}@@1M", "::/EFI/BOOT"], scratch).split()
+    check(len(names) == 1, f"loaders: {names}")
+    return names[0].rpartition("/")[2]
+
+
+def other_disk(iso):
+    """Two disks: the person names one, and the installation is interrupted once (Slopinux/slopinstall#5, #8)."""
+    used, disk = blank("other-used.img", 64), blank("other.img", 512)
+    with used.open("r+b") as file:
+        file.write(b"x")
+    before = digest(used)
+    first = "-drive", f"file={used},format=raw,if=virtio"
+    for label, ends in (("cut", False), ("whole", True)):
+        disk.unlink()
+        blank(disk.name, 512)
+        with Console(f"other-{label}", disk, iso=iso, drive="if=ide", first=first) as console:
+            console.here("Press Enter to install Slopinux from this console: ")
+            found = console.until("Type INSTALL and the name of the disk to confirm: ")
+            check("vda 64 MiB" in found and "sda 512 MiB QEMU HARDDISK" in found, f"the list of the disks: {found}")
+            console.send("INSTALL sda")
+            console.until("Installing the packages.")
+            if ends:
+                console.until(SWITCH_OFF)
+                console.send("")
+                console.rest()
+            else:
+                console.process.kill()
+        check(loader(disk) == ("BOOTX64.EFI" if ends else "BOOTX64.NEW"), f"other-{label}: the loader")
+    check(digest(used) == before, "the other disk was changed")
+    identifier = disk.open("rb").read(444)[440:]
+    check(identifier != stage10.DISK_ID.to_bytes(4, "little"), "the disk has the identifier of the template")
+    with Console("other-first", disk, first=first) as console:
+        console.until("Press Enter to set up Slopinux on this console: ")
 
 
 def versions(console, version):
@@ -417,11 +469,18 @@ def life(iso, disk, repository, packages):
     old, new = packages
     with Console("install", disk, iso=iso, monitor=True) as console:
         console.here("Press Enter to install Slopinux from this console: ")
+        console.send("\n")  # Enter once too often is no answer to the next question
         console.until("Type INSTALL vda to confirm: ")
         console.send("INSTALL vda")
-        output = console.until("Verifying the disk.\n")
+        output = console.until("Installing the packages.\n")
+        console.send("\n")  # and none to the last one
+        output += console.until("Verifying the disk.\n")
         before = console.disk_reads()
-        output += console.until("Power down")
+        output += console.until(SWITCH_OFF)
+        time.sleep(2)
+        check("Power" not in console.text(), "Enter during the installation switched the computer off")
+        console.send("")
+        console.until("Power down")
         volume = console.disk_reads() - before
         console.ask("quit")
         check(console.process.wait(20) == 0, f"QEMU failed; log: {console.log}")
@@ -534,6 +593,46 @@ def life(iso, disk, repository, packages):
                 console.switch_off()
 
 
+def graphical_login(disk, repository):
+    """`slopgfx login` from its package, with the link and the program that an installed system has (D-239)."""
+    place = "/bin/login-verify"
+    with Console("graphical", disk, "-drive", f"file={repository},format=raw,if=virtio,readonly=on",
+                 monitor=True) as console:
+        console.login("root", PASSWORD)
+        console.command("mount -t ext4 -o ro /dev/vdb /mnt")
+        console.command(". /mnt/add")
+        console.command("spam install slopgfx")
+        check(console.command(f"readlink {place}").strip() == f"{stage10.PROFILE}{place}", f"{place} is another link")
+        console.command("slopuser add painter")
+        console.send("slopuser passwd painter")
+        for question in ("New password: ", "Retype new password: "):
+            console.until(question)
+            console.send("paint-the-wall-7")
+        console.until("slopsh$ ")
+        console.command(f"mv {place} /bin/other")
+        console.send("slopgfx login; echo end=$?")
+        output = console.until("slopsh$ ")
+        check(f"login failed: the program {place} is missing" in output and "end=1\n" in output, f"no program: {output}")
+        console.command(f"mv /bin/other {place}")
+        qmp = VGA["QMP"](os.path.relpath(console.monitor), console.end, console.process)
+        try:
+            for password, answer in (("wrong", "slopgfx: Login incorrect\n"),
+                                     ("paint-the-wall-7", "slopgfx: desktop ready renderer=")):
+                console.send("slopgfx login")
+                console.until("slopgfx: login renderer=")
+                time.sleep(1)
+                qmp.send_key(f"painter\n{password}\n")
+                console.until(answer)
+            qmp.command("send-key", {"keys": [{"type": "qcode", "data": "f2"}]})
+            console.until("slopsh$ ")
+            console.send("slopctl poweroff")
+            console.until("Power down")
+            qmp.command("quit")
+        finally:
+            qmp.close()
+        check(console.process.wait(20) == 0, f"QEMU failed; log: {console.log}")
+
+
 # Files for the interface, the addresses that the plan of slopnet has for them, and what the service does then. The
 # service once read the files itself, and its rules were not those of slopnet.
 CONFIGURATIONS = (
@@ -602,8 +701,8 @@ def main():
     with used.open("r+b") as file:
         file.seek(-1, os.SEEK_END)
         file.write(b"x")
-    refused(iso, "used", used, "vda is not empty")
-    refused(iso, "small", blank("small.img", 128), "vda is too small")
+    refused(iso, "used", used, "vda is not empty", "INSTALL vda")
+    refused(iso, "small", blank("small.img", 128), "vda is too small", "INSTALL vda")
     empty = blank("empty.img", 256)
     refused(iso, "wrong-answer", empty, "Not confirmed.", "install vda")
     refused(iso, "blank-answer", empty, "Not confirmed.", " INSTALL vda")
@@ -612,14 +711,17 @@ def main():
     # installer that uses `read` would go on waiting for the end of the line. Nothing on the medium shows
     # that it waits, so the test gives it time.
     refused(iso, "ctrl-c-waiting", empty, "", "\x03", after=2)
+    # While it still drops what was typed before the question. One Enter has to switch the computer off then.
+    refused(iso, "ctrl-c-early", empty, "", "\x03", after=0.4, question="all of one empty disk will be used.\n")
     later = datetime.datetime.now(datetime.UTC) + datetime.timedelta(days=40)
     refused(iso, "expired", empty, "The packages on this medium cannot be used. Is the date right?",
             date=later.strftime("%Y-%m-%dT%H:%M:%S"))
 
     without_serial_port(iso, blank("screen.img", 512))
+    other_disk(iso)
 
     old = archive_of(repository, "slopuser", "1.0.0")
-    repository.publish(*trees("2.0.0"))
+    repository.publish(*trees("2.0.0"), *tree_installer.trees(scratch / "trees", BUILD / "bin", "2.0.0", ["slopgfx"]))
     copy = scratch / "second"
     shutil.copytree(repository.path, copy / "core")
     (copy / "add").write_text(f"spam repo add core /mnt/core --root-sha256 {repository.fingerprint}\n")
@@ -630,6 +732,7 @@ def main():
             f"set -- core http://10.0.2.2:{port} --root-sha256 {repository.fingerprint}\n")
         run(["mke2fs", "-q", "-t", "ext4", "-d", copy, second, "64M"], scratch)
         life(iso, blank("disk.img", 512), second, (old, archive_of(repository, "slopuser", "2.0.0")))
+        graphical_login(scratch / "disk.img", second)
     other_names(scratch / "disk.img")
     print(f"medium-test: PASS ({checks} checks); logs: {LOGS}/medium-*.log")
 

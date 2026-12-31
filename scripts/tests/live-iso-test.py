@@ -60,7 +60,7 @@ def desktop(qmp, deadline, mode):
     # Verify a command actually runs in the unprivileged graphical PTY.
     qmp.send_key("id -u > /tmp/desktop-uid\n")
     time.sleep(0.5)
-    qmp.press(["esc" if mode == "graphical" else "f2"])
+    qmp.press(["ctrl", "alt", "backspace"] if mode == "graphical" else ["f2"])
 
 
 def boot(work, mode):
@@ -127,7 +127,7 @@ def boot(work, mode):
             if mode == "fallback":
                 # The renderer's diagnostic must be inside the one-shot marker directory.
                 qmp.send_key("cat /run/live-desktop-started/error > /dev/ttyS0\n")
-                if not console.wait_for(b"slopgfx: no compatible relative mouse found", 5):
+                if not console.wait_for(b"slopgfx: no compatible mouse or tablet found", 5):
                     raise RuntimeError("missing desktop attempt or wrong fallback reason")
                 # Exercise the printed retry command with a genuinely late USB mouse.
                 qmp.send_key("slopgfx desktop --live terminal\n")

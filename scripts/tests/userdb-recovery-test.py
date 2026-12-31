@@ -273,7 +273,7 @@ def unit_refused(console, label, expected):
     """A reload must re-resolve `user = alice` and fail with a diagnostic."""
     status, out = run_status(console, b"/bin/slopctl reload userdemo", b"reload", 30)
     check(f"the user = alice unit fails to reload when {label}",
-          status == 0 and b"userdemo\tfailed" in out)
+          status == 1 and b"userdemo\tfailed" in out)
     check(f"slopinit logs the unit diagnostic when {label}",
           b"userdemo.conf: user 'alice' cannot be resolved: " + expected in out)
 

@@ -117,9 +117,9 @@ source=.
 [ -f SOURCES ] || source=build/source
 cp "$source/tests/slopsh/smoke.sl" "$rootfs/bin/slopsh-smoke"
 cp "$source/tests/slopsh/posix.sl" "$rootfs/bin/slopsh-posix"
-for command in base64 cat chmod chown cp cut date df dmesg echo env find grep head \
+for command in base64 cat chmod chown clear cp cut date df dmesg echo env find grep head \
                hexdump id kill ln ls mkdir mount mv printf ps pwd readlink rm rmdir \
-               seq sleep sort stat strings tail tee touch umount uname uniq wc whoami \
+               seq sleep sort stat strings sync tail tee touch umount uname uniq wc whoami \
                xxd; do
     ln -s slopbox "$rootfs/bin/$command"
 done

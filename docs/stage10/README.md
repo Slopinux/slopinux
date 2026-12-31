@@ -25,7 +25,7 @@ the medium are the packages of the lock too.
 | partition 1, FAT | SlopBoot, its configuration and the kernel, with its licence and the address of its source in `licenses/linux/` (D-289). In no package, so `spam upgrade` does not change them |
 | partition 2, ext4 | the template, and then the packages of `slopbase` in `/var/lib/spam` |
 | `/init` | until the accounts are made: a script that asks on both consoles and starts `slopsetup` (D-290) |
-| `/init`, `/bin/NAME` | links into the default SPAM profile. An upgrade or rollback changes the programs that are used; `/init` counts at the next boot |
+| `/init`, `/bin/NAME` | links into the default SPAM profile. An upgrade or rollback changes the programs that are used; `/init` counts at the next boot. `/bin/login-verify` is one of them, for `slopgfx login` when `slopgfx` is installed later |
 | `/bin/ls` and the like | links to `/bin/slopbox` |
 | `/bin/passwd` | a set-user-ID copy that the service `passwd` makes at boot, when the package `slopuser` is another one than at the last boot |
 | `getty` on `tty1` and `ttyS0` | the services `getty-vga` and `getty-serial`. Without a serial port the second one only waits |
