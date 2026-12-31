@@ -414,3 +414,23 @@ elf-audit-test: all toolchain-check
 # object whose .d file is not read here or in another rules.mk.
 -include $(PROBE_OBJS:.o=.d) $(STAGE6_DISK_TEST_OBJ:.o=.d) $(LOGIN_SURVIVOR_OBJ:.o=.d) \
     $(PASSWD_LOCK_PROBE_OBJ:.o=.d) $(SLOPINIT_SELFTEST_OBJ:.o=.d) $(SLOPINIT_SERVICE_OBJ:.o=.d)
+
+# ---------------------------------------------------------------------------
+# The Stage 1 image: slophello alone, as /init. `make run-test` boots it and `make run-slophello` shows it.
+.PHONY: initramfs run-slophello run-test
+SOURCE_SUITES += run-test
+
+initramfs: $(INITRAMFS)
+
+$(INITRAMFS): $(SLOPHELLO_AUDIT) scripts/make-initramfs.sh scripts/mkcpio.py
+	@$(BUILD_STEP) $(LOGS)/initramfs-slophello.log \
+	    env SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) PYTHON="$(PYTHON)" \
+	    scripts/make-initramfs.sh $(SLOPHELLO) $@ $(ROOTFS)
+
+run-slophello: $(INITRAMFS)
+	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" PYTHON="$(PYTHON)" INITRAMFS="$(INITRAMFS)" \
+	    QEMU_DISPLAY= QEMU_QMP= APPEND_EXTRA= scripts/run-qemu.sh run
+
+run-test: $(INITRAMFS)
+	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" PYTHON="$(PYTHON)" INITRAMFS="$(INITRAMFS)" TIMEOUT="$(TIMEOUT)" \
+	    LABEL="QEMU boot (slophello)" scripts/run-qemu.sh test

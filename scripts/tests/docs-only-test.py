@@ -35,7 +35,7 @@ def expect(name, got, want):
 
 def names():
     for path in ("docs/STATUS.md", "docs/spam/LIVE-REPO.md", "README.md", "AGENTS.md",
-                 "slophello/README.md"):
+                 "slopcc-build/README.md"):
         expect(path, d.docs_only([path]), True)
     for path in ("Makefile", "LICENSE", "slopcc-build/slopcc.lock", ".github/workflows/ci.yml",
                  "scripts/docs-only.py", "docs/tool.py", "docs/x.md.sh", "docs/.md/run.sh",

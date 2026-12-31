@@ -44,3 +44,6 @@ SDK_TEST_PROGRAMS  := slopbox-ubsan slopbox-guard-test slopbox-ps-race-test \
 SDK_SPAM           := $(BIN)/spam
 SDK_SPAM_AUDIT     := $(BUILD)/.audit-spam
 SDK_ARCHIVE        := $(BUILD)/slopinux-sdk-$(shell cat scripts/sdk-version).tar.gz
+
+# The Stage 1 image: slophello alone, as /init.
+INITRAMFS          := $(BUILD)/slopinux-initramfs.cpio
