@@ -37,7 +37,7 @@ repositories, [slopinstall](https://github.com/Slopinux/slopinstall) and
 - **State:** SYSTEM-TESTED
 - **Implemented:** UEFI disk and first-boot accounts (D-228), the installer from packages with the template of the disk and the renewal of `/bin/passwd` at boot (D-284); these and Live also from a lock file (D-250), each with a report of its contents, the installer also with one of the disk that it installs (D-251)
 - **Real locks:** `packages/disk.lock`, `installer.lock` and `live.lock` of 2026-12-31, from the packages of `core` that were made with SDK 5; the installer from them installs until 2027-01-31
-- **Published:** the installer and the Live ISO of the locks of 2026-12-31, on the [website](https://slopinux.github.io/download/) (D-289). They were published before two reviews that were due. That of the release inputs and of the terms for passing them on was made on the same day and confirmed by ZBager: these ISOs lack the licence texts of Slopinux and Rust, which the download page has, and the next ones contain them (#641, D-294). That of SlopBoot is in *Next tasks* below
+- **Published:** the installer and the Live ISO of the locks of 2026-12-31, on the [website](https://slopinux.github.io/download/) (D-289). The first ones were published in the afternoon, before two reviews that were due: of the release inputs with the terms for passing them on, and of SlopBoot. Both were made on the same day, and ZBager confirmed them. The ISOs of the evening, from #643, contain the licence texts that the first ones lacked (#641, D-294)
 - **Missing:** stable release
 - **Builds:** `image`, `iso`; `image-locks`, `locked-images`
 - **Tests:** `run-test-medium` 266 checks, `run-test-stage10`, `run-test-locked-media` 140 checks and `locked-image-test` 477 checks PASS 2026-12-31 (KVM), with `slopdisk` 0.1.1, `slopinstall` 0.2.1 and `spam` 0.2.2. The images from the real locks, 2026-12-31 (KVM): `stage10-test` and `live-iso-test` PASS, a second build on another file system gave the same bytes, and a system installed from the ISO added `core` over the network, installed `slopcc` and `slopgfx` from it, built a program, and was repaired from the Live ISO after `slopinit` had been removed
@@ -49,6 +49,6 @@ None recorded besides *Known problems* above.
 
 ## Next tasks
 
-1. SlopBoot: review. It was due before the first ISOs were published. An agent made it on 2026-12-31: no fault in QEMU, and one point for real computers (Slopinux/slopboot#3). An owner has to confirm it.
+1. SlopBoot: read the initramfs in pieces, because some firmware cannot read it at once (Slopinux/slopboot#3), in the loader of the next ISOs.
 2. Live: physical console compatibility.
 3. `slopinux.img` with the layout of an installed disk, from the same template and packages.

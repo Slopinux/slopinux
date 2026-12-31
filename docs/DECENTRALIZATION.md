@@ -234,7 +234,8 @@ packages any more. The same day the server signed the metadata for the installer
 three locks and that file, `packages/medium.tar`. They were written in a container with the package snapshot of CI.
 On 2026-12-31 they were written again, after the round of releases made with SDK 5 (D-288) and with new metadata.
 An installer from them installs until 2027-01-31. The website offers the installer and the Live ISO of these locks since
-that day (D-289), from the merge commit of #639. `make image`, `iso` and `live-iso` make development images from the released programs in `build/bin/`. Only an owner signs, publishes and merges:
+that day (D-289): first from the merge commit of #639, and since the evening from #643, with all licence texts (D-294).
+`make image`, `iso` and `live-iso` make development images from the released programs in `build/bin/`. Only an owner signs, publishes and merges:
 
 1. **Owner:** publish a release of [Slopinux/kernel](https://github.com/Slopinux/kernel) (D-257).
    **Agent:** then a pull request here that writes its SHA-256 and address into `scripts/kernel.lock`
@@ -302,8 +303,8 @@ that day (D-289), from the merge commit of #639. `make image`, `iso` and `live-i
 
 7. **Agent:** a pull request in [slopinux.github.io](https://github.com/Slopinux/slopinux.github.io) that pins the
    merged commit and the SHA-256 of the two ISOs. Its CI builds them again and publishes them only if they are the
-   same (D-289). **Owner:** merge it, after the two reviews that [stage10](stage10/STATUS.md) still names.
-   The first ISOs were published on 2026-12-31 without them. That of the release inputs is confirmed since then, that of SlopBoot is still to be confirmed.
+   same (D-289). **Owner:** merge it, when no review of the inputs or of SlopBoot is open in [stage10](stage10/STATUS.md).
+   The first ISOs were published on 2026-12-31 before these two reviews. ZBager confirmed both on the same day.
 
 For an update, publish the new packages and repeat steps 3 to 7. A new kernel, loader or tool
 and a changed file of `config/slop` or of the scripts in the locks need them too.
