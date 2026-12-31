@@ -309,6 +309,7 @@ one and mark the old one `Superseded by D-NNN`.
 | D-290 | The installer and the installed system use the screen and the serial console (changes D-228, D-284) | project (this file) |
 | D-291 | An installed system connects at boot and adds the repository `core` (completes D-284) | project (this file) |
 | D-292 | What the images set for the kernel, and a disk that may have any name | project (this file) |
+| D-293 | Ordinary users may make user namespaces, because `spam build` needs them | project (this file) |
 
 ---
 
@@ -4508,3 +4509,23 @@ one and mark the old one `Superseded by D-NNN`.
 - **Limits:** two disks from these images in one computer have the same identifier, and the kernel takes the first. The
   installer has to write a random one before it can offer other disks than `vda` (Slopinux/slopinstall). An existing
   system keeps its boot entry, because no package owns that partition.
+
+## D-293 — Ordinary users may make user namespaces, because `spam build` needs them
+
+- **Date:** 2026-12-31 · **Status:** proposed for the owners (#629).
+- **Problem:** the kernel of the images lets every user make a user namespace. Inside of it the user has all
+  capabilities, but only over what belongs to the namespace. That opens parts of the kernel that otherwise only root
+  reaches, and errors in these parts have led to root on other distributions. Some of them restrict it for this reason.
+- **Choice:** it stays as it is. `spam build` runs as an ordinary user and never as root (D-112). Its sandbox needs a user
+  namespace: without one there is no build, because an unsandboxed one does not exist.
+- **What protects the system:** the namespaces and network parts that the kernel is built with, and its updates. The
+  build inside of the sandbox cannot make another user namespace.
+- **Alternatives:**
+  1. `user.max_user_namespaces=0`: nobody could build any more. The setting that leaves it to root alone is a patch of other
+     distributions, and root may not build (D-112).
+  2. A small limit such as `user.max_user_namespaces=64`: it does not close anything, because one namespace is enough.
+  3. Only `spam` may make them, as with AppArmor on other systems: that needs a security module, which our kernel does not
+     start, and rules that somebody maintains.
+  4. A service that runs as root and prepares the sandbox: more code with root's rights than the problem that it solves.
+- **When to look at it again:** if other people than the owner of a computer get accounts on it, or if `spam build` gets
+  another sandbox.
