@@ -214,7 +214,8 @@ nine packages 0.1.1 from the components' own repositories, and on 2026-12-29 fiv
 `core` has had all that the installation from packages needs since that day, and the check of step 4 refuses none of the
 packages any more. The same day the server signed the metadata for the installer (D-284), and `packages/` got the
 three locks and that file, `packages/medium.tar`. They were written in a container with the package snapshot of CI.
-An installer from them installs until 2027-01-29. Nothing is published yet, and `make image`, `iso` and `live-iso`
+On 2026-12-31 they were written again, after the round of releases made with SDK 5 (D-288) and with new metadata.
+An installer from them installs until 2027-01-31. No image is published yet, and `make image`, `iso` and `live-iso`
 still make development images from the released programs in `build/bin/`. Only an owner signs, publishes and merges:
 
 1. **Owner:** publish a release of [Slopinux/kernel](https://github.com/Slopinux/kernel) (D-257).
