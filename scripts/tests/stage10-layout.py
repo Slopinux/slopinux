@@ -70,8 +70,8 @@ class Layout(unittest.TestCase):
             self.assertFalse((tree / "disk.img").exists())
             self.assertFalse([*tree.rglob("slopsetup*"), *tree.rglob("slopinstall*")])
 
-    def test_kernel_notices(self):
-        """The boot partition says what the kernel's licence is and where its source is (D-289)."""
+    def test_licences(self):
+        """The boot partition has the licence of everything, and says where the kernel's source is (D-289, D-294)."""
         with tempfile.TemporaryDirectory(dir=stage10.ROOT / "build") as tmp:
             work = Path(tmp)
             kernel = work / "kernel/vmlinuz"
@@ -93,8 +93,12 @@ class Layout(unittest.TestCase):
             written = [(call.args[0], call.args[-1]) for call in run.call_args_list if call.args[0] != "mkfs.fat"]
             self.assertEqual(written, [
                 ("mmd", "::/EFI"), ("mmd", "::/EFI/BOOT"), ("mcopy", "::/EFI/BOOT/BOOTX64.EFI"),
-                ("mmd", "::/licenses"), ("mmd", "::/licenses/linux"), ("mcopy", "::/licenses/linux/COPYING"),
+                ("mmd", "::/licenses"), ("mcopy", "::/licenses/README.txt"),
+                ("mmd", "::/licenses/linux"), ("mcopy", "::/licenses/linux/COPYING"),
                 ("mcopy", "::/licenses/linux/GPL-2.0"), ("mcopy", "::/licenses/linux/SOURCE.txt"),
+                ("mmd", "::/licenses/rust"), ("mcopy", "::/licenses/rust/LICENSE-MIT"),
+                ("mcopy", "::/licenses/rust/Unicode-3.0.txt"),
+                ("mmd", "::/licenses/slopinux"), ("mcopy", "::/licenses/slopinux/LICENSE"),
                 ("mcopy", "::/slopboot.conf"), ("mcopy", "::/vmlinuz")])
             place = made / "fat/licenses/linux"
             self.assertEqual({path.name for path in place.iterdir()}, {"COPYING", "GPL-2.0", "SOURCE.txt"})
@@ -103,6 +107,13 @@ class Layout(unittest.TestCase):
             for line in ("https://site.invalid/kernel/releases/tag/v7.4-1",
                          "https://source.invalid/linux-7.4.tar.xz", "a" * 64):
                 self.assertIn(line, source)
+            place = made / "fat/licenses"
+            self.assertEqual((place / "slopinux/LICENSE").read_bytes(), (stage10.ROOT / "LICENSE").read_bytes())
+            self.assertIn("The Rust Project Contributors", (place / "rust/LICENSE-MIT").read_text())
+            self.assertIn("UNICODE LICENSE V3", (place / "rust/Unicode-3.0.txt").read_text())
+            readme = (place / "README.txt").read_text()
+            for name in ("slopinux/LICENSE", "linux/", "rust/LICENSE-MIT", "rust/Unicode-3.0.txt"):
+                self.assertIn(f"\n{name} ", readme)
             # A kernel of the build host has none of these files. Its image is only for a test.
             (kernel.parent / "pinned").unlink()
             self.assertEqual(stage10.notices(kernel), {})
