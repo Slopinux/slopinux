@@ -36,11 +36,11 @@ repositories, [slopinstall](https://github.com/Slopinux/slopinstall) and
 
 - **State:** SYSTEM-TESTED
 - **Implemented:** UEFI disk and first-boot accounts (D-228), the installer from packages with the template of the disk and the renewal of `/bin/passwd` at boot (D-284); these and Live also from a lock file (D-250), each with a report of its contents, the installer also with one of the disk that it installs (D-251)
-- **Real locks:** `packages/disk.lock`, `installer.lock` and `live.lock` since 2026-12-29, from the packages of `core`; the installer from them installs until 2027-01-29
+- **Real locks:** `packages/disk.lock`, `installer.lock` and `live.lock` of 2026-12-31, from the packages of `core` that were made with SDK 5; the installer from them installs until 2027-01-31
 - **Missing:** stable release; publishing the images
 - **Builds:** `image`, `iso`; `image-locks`, `locked-images`
-- **Tests:** `run-test-medium` 163 checks, `run-test-stage10`, `run-test-locked-media` 124 checks and `locked-image-test` 477 checks PASS 2026-12-29 (KVM), with `slopdisk` 0.1.0, `slopinstall` 0.2.0 and `spam` 0.2.1. The images from the real locks, 2026-12-29 (KVM): `stage10-test` and `live-iso-test` PASS, a second build gave the same bytes, and a system installed from the ISO added `core` over the network, installed `slopcc` from it and built a program
-- **Known problems:** the installer: only an empty virtio disk `vda`, no way to update the kernel, no boot entry for the packages before an upgrade. `slopinux.img` still has copies of the programs in `/bin` and no packages. No Secure Boot or hardware validation
+- **Tests:** `run-test-medium` 266 checks, `run-test-stage10`, `run-test-locked-media` 140 checks and `locked-image-test` 477 checks PASS 2026-12-31 (KVM), with `slopdisk` 0.1.1, `slopinstall` 0.2.1 and `spam` 0.2.2. The images from the real locks, 2026-12-31 (KVM): `stage10-test` and `live-iso-test` PASS, a second build on another file system gave the same bytes, and a system installed from the ISO added `core` over the network, installed `slopcc` and `slopgfx` from it, built a program, and was repaired from the Live ISO after `slopinit` had been removed
+- **Known problems:** the installer: only an empty disk, no way to update the kernel, no boot entry for the packages before an upgrade. `slopinux.img` still has copies of the programs in `/bin` and no packages. No Secure Boot or hardware validation
 
 ## Known issues
 
