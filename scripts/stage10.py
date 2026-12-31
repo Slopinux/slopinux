@@ -366,6 +366,17 @@ SETTINGS = ("sysctl.fs.protected_hardlinks=1 sysctl.fs.protected_symlinks=1 sysc
 DISK_ID = 0x51090151
 
 
+def no_boot_program(fat):
+    """Remove what mkfs.fat puts into the boot sector and its copy: a small program for computers without UEFI. It
+    says that the disk is not bootable. Nothing starts it, and it is under the licence of mkfs.fat (D-294)."""
+    with fat.open("r+b") as image:
+        image.seek(50)  # BPB_BkBootSec
+        copy = int.from_bytes(image.read(2), "little")
+        for sector in (0, copy):
+            image.seek(sector * 512 + 90)  # after BS_FilSysType, before the signature
+            image.write(bytes(420))
+
+
 def esp(work, kernel, loader, report, initrd=None, *, live=False, startable=True):
     """startable: else the loader has another name, and slopinstall gives it the right one as its last step."""
     kernel = Path(kernel)
@@ -398,6 +409,7 @@ def esp(work, kernel, loader, report, initrd=None, *, live=False, startable=True
     with fat.open("xb") as f:
         f.truncate(64 * MIB)
     run("mkfs.fat", "--invariant", "-F", "32", fat)
+    no_boot_program(fat)
     # One by one, because `mcopy -s` takes the order in which this computer's file system lists a folder.
     for path in sorted(files.rglob("*")):
         name = "::/" + path.relative_to(files).as_posix()

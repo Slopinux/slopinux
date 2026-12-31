@@ -303,7 +303,7 @@ that day (D-289), from the merge commit of #639. `make image`, `iso` and `live-i
 7. **Agent:** a pull request in [slopinux.github.io](https://github.com/Slopinux/slopinux.github.io) that pins the
    merged commit and the SHA-256 of the two ISOs. Its CI builds them again and publishes them only if they are the
    same (D-289). **Owner:** merge it, after the two reviews that [stage10](stage10/STATUS.md) still names.
-   The first ISOs were published on 2026-12-31 without them. Both are still to be done.
+   The first ISOs were published on 2026-12-31 without them. That of the release inputs is confirmed since then, that of SlopBoot is still to be confirmed.
 
 For an update, publish the new packages and repeat steps 3 to 7. A new kernel, loader or tool
 and a changed file of `config/slop` or of the scripts in the locks need them too.
