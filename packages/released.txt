@@ -1,6 +1,7 @@
 # The published packages, also those in no image, and what they were made from (D-259), one line
 # each, sorted:
 # NAME VERSION SHA256 REPOSITORY COMMIT, SHA256 being that of the signed archive.
+sled 0.1.0 ce9da8c1a6bda0dcafb550c8485e36c8d27491b27efb5f0b15287d0002eeb4f7 sled 9314ba7b745922f3250bf1a0e13e290609f03c88
 slopbase 0.1.0 5816929faff785447bf67f1320b43d0228636ded0ef1c529ef34358519f1d976 slopinux 165ce412dc66c3262e78686181016bf658329610
 slopbase 0.1.1 2615453facd644b9659aa1bb546a7884483f04a6aa0ce998e87ba675cf45b5b3 slopinux f9a09a3fec0d236565eecdf9f37a552349885a8e
 slopbox 0.1.0 c926d4d6e139143c05901181b5eb143910b46bd208d547591865cd86e2909d52 slopinux 9ef32c85064441c183ee57f25fa6d1a2013ba95c

@@ -15,10 +15,11 @@ spam install slophello
 
 ## Contents of `dev`
 
-Checked with a `spam` client on 2026-12-31 (targets version 23). `community` is empty.
+Checked with a `spam` client on 2027-01-01 (targets version 24). `community` is empty.
 
 | Package | Archive SHA-256 | Publisher key |
 |---|---|---|
+| `sled` 0.1.0, also as a recipe | `ce9da8c1a6bda0dcafb550c8485e36c8d27491b27efb5f0b15287d0002eeb4f7` | `3a9dc2f8…` |
 | `slophello` 1.0.0 | `31d934339ef2741e2e44397450e35ff000fa3283cefdb6e09d9e287d31d0c5eb` | `090553d0…` |
 | `slophello` 1.0.1, also as a recipe | `caf0c837d362ab5a834ea546c57096a6815fc8c766df03972b6059c67aea6d56` | `090553d0…` |
 | `slophello` 1.0.2, also as a recipe | `e223c07bd8673a8b9ac653054be22b1fe3831034d5724f54c3467ff7836d845f` | `3a9dc2f8…` |
@@ -153,6 +154,11 @@ QEMU upgraded 0.1.3 to it, which installed `sloplibc` too, and went on with `cc`
 five programs had the bytes of the published ones. `slopfetch`, `slophello` and `slopsh` from their recipes had the
 expected bytes too. An old recipe that names `/deps/slopcc/lib` has to ask for `slopcc@<0.2.0` from now on.
 
+On 2027-01-01 `sled` 0.1.0 (SLopinux EDitor, a nano-style console text editor, tag `v0.1.0` in
+[Slopinux/sled](https://github.com/Slopinux/sled)) was published in `dev` and `extra`. In QEMU an ordinary user installed
+and verified it from `dev`, edited and saved a file interactively on the console, and built `sled@0.1.0` from
+its published recipe with `slopcc` 0.2.0 and `sloplibc` 0.1.1, then installed and ran the built editor.
+
 `slopcc-bootstrap` is only for building `slopcc`, whose recipe names it. It has the same programs, so SPAM
 refuses to install both in one profile. A program built with `cc`:
 
@@ -246,12 +252,13 @@ spam update
 
 ## Contents of `extra`
 
-Programs that are no part of the base system (targets version 4). They are the same archives as in `dev`, each also
+Programs that are no part of the base system (targets version 5). They are the same archives as in `dev`, each also
 as a recipe. To build from a recipe a user also needs `core`, for `slopcc` (D-268). In QEMU a user with both channels
 upgraded `slopfetch` 0.1.4 and built 0.1.5 from its recipe.
 
 | Package | Archive SHA-256 |
 |---|---|
+| `sled` 0.1.0 | `ce9da8c1a6bda0dcafb550c8485e36c8d27491b27efb5f0b15287d0002eeb4f7` |
 | `slopfetch` 0.1.4 | `37d39032aa904fcdacad04169b2aa3c11bf7f06a95132d52a0dc210020644422` |
 | `slopfetch` 0.1.5 | `09580b8c221469b72d92643a44434d1e3a92a1fbdbfc5d37b00525035ae915d1` |
 | `slopfetch` 0.1.6 | `c58cd2276ca343e554320c76497e765e7aefbd67b3c7a2240f4cd4ea92ae68aa` |
