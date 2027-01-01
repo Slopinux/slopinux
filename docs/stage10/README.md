@@ -11,12 +11,17 @@ How a disk is installed from packages (D-284).
 That file is `packages/medium.tar`, beside the locks, because without it nobody can build the same medium again.
 
 `make iso` makes a medium for a virtual machine, with the packages of this tree in version 0.0.0 and keys that
-are thrown away. A system from it never gets an update from the official `core`.
+are thrown away. Because its `/media/core.sha256` differs from `[core].root_sha256` in `/etc/spam/channels.toml`,
+both `slopinstall` (D-295) and `add-core` (D-291) keep it isolated: a system from it never enables or gets updates
+from the official `core`.
 
-On the medium `slopinit` asks on the screen and on the serial console `ttyS0`. Where somebody presses Enter first it
-starts [slopinstall](https://github.com/Slopinux/slopinstall). Its
-documentation says what the medium must have in `/media` and what the installer does with it. The programs of
-the medium are the packages of the lock too.
+On the medium `slopinit` starts the background `network` service (`slopnet` DHCP, D-295) and asks on the screen and
+on the serial console `ttyS0`. Where somebody presses Enter first it starts
+[slopinstall](https://github.com/Slopinux/slopinstall). The medium also carries `/etc/spam/channels.toml` and
+`/etc/slop/gts-root-r4.pem` so `slopinstall` can optionally enable official channels and install extra packages when
+online, falling back to an offline `core`-only install when no network is available. Its documentation says what the
+medium must have in `/media` and what the installer does with it. The programs of the medium are the packages of the
+lock too.
 
 ## The installed disk
 
@@ -38,11 +43,12 @@ as on the medium. The system gets its address with DHCP at boot, and at the firs
 The boot entry finds the disk by the identifier in its partition table, so the disk may have any name. It also sets what
 the kernel leaves to a distribution (D-292).
 
-| File in `/etc/slop` | What for |
+| File in `/etc` | What for |
 |---|---|
-| `slopnet/eth0.conf` | `method = dhcp`, or [a fixed address](https://github.com/Slopinux/slopnet/blob/main/docs/slopnet/README.md#files). It also counts for `usb0`, if there is no `eth0` and no `usb0.conf` |
-| `core-repository` | what `spam repo add` gets. The service tries until it works, and `/run/add-core` has the last error |
-| `gts-root-r4.pem` | the certificate for `spam.piwo.ovh` |
+| `/etc/slop/slopnet/eth0.conf` | `method = dhcp`, or [a fixed address](https://github.com/Slopinux/slopnet/blob/main/docs/slopnet/README.md#files). It also counts for `usb0`, if there is no `eth0` and no `usb0.conf` |
+| `/etc/slop/core-repository` | what `spam repo add` gets when `core` was not enabled online during installation. The service tries until it works, and `/run/add-core` has the last error |
+| `/etc/slop/gts-root-r4.pem` | the certificate for `spam.piwo.ovh` |
+| `/etc/spam/channels.toml` | the official SPAM channel catalog (`core`, `extra`, `community`, `dev`) used by `spam repo enable` / `disable` (D-295). Systems installed before D-295 do not get this file via `spam upgrade` and can add it by hand as `root:root` mode `0644` from `config/slop/installed/channels.toml` |
 
 If a file in `slopnet` has a mistake, the service `network` is `failed` and is not tried again. `sloplog -u network` says
 why. After the correction: `slopctl start network`.

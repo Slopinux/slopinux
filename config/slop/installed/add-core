@@ -1,6 +1,6 @@
 # slopsh-version: 1
-# The repository core, so that the system gets updates (D-291). `spam repo add` needs the network, and the installer
-# has none, so this does it at the first connection. Only once: whoever removes core does not get it back.
+# The repository core, so that the system gets updates (D-291, D-295). If the installer ran offline or
+# skipped online channels, this adds core at the first connection. Only once: whoever removes core does not get it back.
 added=/var/lib/slop/core-added
 [ -e "$added" ] && exit 0
 . /etc/slop/core-repository
@@ -14,7 +14,14 @@ if spam repo list --json | grep -q -F '"url":"/media/core"'; then
 fi
 pause=2  # /run/add-core has the last error
 has_repo() {
-    spam repo list | grep -F "$1 " | grep -v -q -F " disabled"
+    spam repo list | {
+        while read -r rname _ rstatus _; do
+            if [ "$rname" = "$1" ] && [ -n "$rstatus" ] && [ "$rstatus" != "disabled" ]; then
+                exit 0
+            fi
+        done
+        exit 1
+    }
 }
 until has_repo "$1" || spam repo add "$@" >/run/add-core 2>&1; do
     sleep "$pause"

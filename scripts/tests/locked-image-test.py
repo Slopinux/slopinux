@@ -665,6 +665,21 @@ def host():
         names = {text.split()[1] for text in path.read_text().splitlines() if text.startswith("file ")}
         missing = {source.relative_to(ROOT).as_posix() for source in stage10.licences().values()} - names
         check(not missing, f"packages/{path.name} does not name {missing}")
+        # Checkout file/places entries in each real committed lock must match this tree (D-250).
+        image_name = path.stem
+        probe = subprocess.run(
+            [sys.executable, "-B", "-c",
+             "import sys, tempfile; from pathlib import Path; "
+             "sys.path.insert(0, sys.argv[1]); import locked_image; "
+             "image, lock = sys.argv[2], Path(sys.argv[3]); "
+             "locked = {k: v for k, v in locked_image.read(lock, image).items() if k.startswith(('file ', 'places '))}; "
+             "tmp = tempfile.TemporaryDirectory(dir=sys.argv[4]); "
+             "found = locked_image.repository_files(image, Path(tmp.name)) | locked_image.places_digest(image); "
+             "tmp.cleanup(); "
+             "locked_image.compare(lock, locked, found, 'checkout files/places drifted from committed lock')",
+             str(ROOT / "scripts"), image_name, str(path), str(scratch)],
+            capture_output=True, text=True)
+        check(probe.returncode == 0, f"packages/{path.name} drifted from checkout:\n{probe.stderr}")
     refused("installer", "loader BOOTX64.EFI: locked - ", loader=other / "loader")
     refused("installer", "--metadata: No such file", metadata=other / "missing")
     refused("live", "--loader: No such file", loader=other / "missing")

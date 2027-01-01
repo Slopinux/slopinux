@@ -565,6 +565,40 @@ def life(iso, disk, repository, packages):
         console.command("spam upgrade")
         versions(console, "2.0.0")
         console.command("spam repo remove core")
+        # Regression (slopinux#648): add-core must ignore lookalike repo names (`mycore`, `mirror .../core`)
+        # beside disabled `core`, leave core-added absent on failed `repo add`, create it on successful retry,
+        # and skip `repo add` when an active `core` row is present.
+        console.command("mkdir -p /tmp/ac")
+        console.command("printf '#!/bin/slopsh\\n# slopsh-version: 1\\nexit 0\\n' >/tmp/ac/sleep")
+        console.command("chmod 755 /tmp/ac/sleep")
+        console.command("printf '#!/bin/slopsh\\n# slopsh-version: 1\\ncase \"$*\" in\\n' >/tmp/ac/spam")
+        console.command("printf '\"repo list --json\") echo \"[]\"; exit 0 ;;\\n' >>/tmp/ac/spam")
+        console.command("printf '\"repo list\") cat /tmp/ac/list; exit 0 ;;\\n' >>/tmp/ac/spam")
+        console.command("printf '\"repo add \"*) echo \"$*\" >>/tmp/ac/calls; ' >>/tmp/ac/spam")
+        console.command("printf '[ -e /tmp/ac/once ] && exit 0; echo 1 >/tmp/ac/once; ' >>/tmp/ac/spam")
+        console.command("printf '[ -e /var/lib/slop/core-added ] || echo absent >/tmp/ac/fail; exit 1 ;;\\n' >>/tmp/ac/spam")
+        console.command("printf 'esac\\nexit 1\\n' >>/tmp/ac/spam")
+        console.command("chmod 755 /tmp/ac/spam")
+        console.command("printf 'mycore https://example.org/repo ok\\n' >/tmp/ac/list")
+        console.command("printf 'mirror https://example.org/core ok\\n' >>/tmp/ac/list")
+        console.command("printf 'core https://spam.piwo.ovh/core disabled - Core\\n' >>/tmp/ac/list")
+        console.command("rm -f /var/lib/slop/core-added /tmp/ac/calls /tmp/ac/once /tmp/ac/fail")
+        console.command("PATH=/tmp/ac:$PATH /bin/slopsh /etc/slop/add-core")
+        check(console.command("wc -l </tmp/ac/calls").strip() == "2",
+              "add-core skipped repo add on lookalike rows or did not retry")
+        check(console.command("cat /tmp/ac/fail").strip() == "absent",
+              "add-core wrote core-added before repo add succeeded")
+        check(console.command("test -f /var/lib/slop/core-added && echo yes").strip() == "yes",
+              "add-core did not write core-added after successful retry")
+        console.command("printf 'mycore https://example.org/repo ok\\n' >/tmp/ac/list")
+        console.command("printf 'core http://10.0.2.2:1 ok\\n' >>/tmp/ac/list")
+        console.command("rm -f /var/lib/slop/core-added /tmp/ac/calls")
+        console.command("PATH=/tmp/ac:$PATH /bin/slopsh /etc/slop/add-core")
+        check(console.command("test ! -e /tmp/ac/calls && echo empty").strip() == "empty",
+              "add-core called repo add despite active core row")
+        check(console.command("test -f /var/lib/slop/core-added && echo yes").strip() == "yes",
+              "add-core did not write core-added when active core row was present")
+        console.command("rm -rf /tmp/ac")
         console.switch_off()
     with Console("removed", disk, nic=network) as console:
         console.login("root", PASSWORD)

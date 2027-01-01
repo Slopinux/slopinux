@@ -35,8 +35,8 @@ repositories, [slopinstall](https://github.com/Slopinux/slopinstall) and
 [slopdisk](https://github.com/Slopinux/slopdisk). The program of the first boot is [slopsetup](https://github.com/Slopinux/slopsetup/blob/main/docs/slopsetup/STATUS.md).
 
 - **State:** SYSTEM-TESTED
-- **Implemented:** UEFI disk and first-boot accounts (D-228), the installer from packages with the template of the disk and the renewal of `/bin/passwd` at boot (D-284); these and Live also from a lock file (D-250), each with a report of its contents, the installer also with one of the disk that it installs (D-251)
-- **Real locks:** `packages/disk.lock`, `installer.lock` and `live.lock` of 2026-12-31, from the packages of `core` that were made with SDK 5; the installer from them installs until 2027-01-31
+- **Implemented:** UEFI disk and first-boot accounts (D-228), the installer from packages with the template of the disk and the renewal of `/bin/passwd` at boot (D-284), `/etc/spam/channels.toml` and background DHCP networking on the installer medium (D-295); these and Live also from a lock file (D-250), each with a report of its contents, the installer also with one of the disk that it installs (D-251)
+- **Real locks:** `packages/disk.lock`, `installer.lock` and `live.lock` of 2026-12-31, from the packages of `core` that were made with SDK 5; the installer from them installs until 2027-01-31. Held for renewal via `make image-locks` once `spam` (`spam#30`) and `slopinstall` (`slopinstall#13`) are released and pinned
 - **Published:** the installer and the Live ISO of the locks of 2026-12-31, on the [website](https://slopinux.github.io/download/) (D-289). The first ones were published in the afternoon, before two reviews that were due: of the release inputs with the terms for passing them on, and of SlopBoot. Both were made on the same day, and ZBager confirmed them. The ISOs of the evening, from #643, contain the licence texts that the first ones lacked (#641, D-294)
 - **Missing:** stable release
 - **Builds:** `image`, `iso`; `image-locks`, `locked-images`
