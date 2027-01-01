@@ -158,7 +158,7 @@ def contents(out):
     owners = {path: row["PACKAGE"] for path, row in rows.items() if row["PACKAGE"] != "-"}
     check(owners == {"initrd/init": "slopinit", "initrd/bin/spam": "spam",
                      **{f"initrd/bin/{name}": name for name in
-                        ("slopbox", "slopctl", "slopdisk", "slopinstall", "slopsh")}},
+                        ("slopbox", "slopctl", "slopdisk", "slopinstall", "slopnet", "slopsh")}},
           f"the programs of the medium: {owners}")
     disk, _ = image_contents.read(out / stage10.INSTALLED_REPORT)
     links = {path: row["CONTENT"] for path, row in disk.items() if row["TYPE"] == "link"
@@ -363,6 +363,7 @@ def without_serial_port(iso, disk):
     screen = Screen("screen-install", disk, "-cdrom", iso, "-boot", "order=d,strict=on")
     screen.start()
     screen.answer("")
+    screen.answer("5")
     screen.answer("INSTALL vda")
     screen.leave()
     screen = Screen("screen-first", disk)
@@ -391,12 +392,15 @@ def blank(name, size):
 SWITCH_OFF = "Press Enter to switch the computer off: "
 
 
-def refused(iso, label, disk, message, answer=None, after=0, question="Type INSTALL vda to confirm: ", **options):
+def refused(iso, label, disk, message, answer=None, after=0, question="Type INSTALL vda to confirm: ", menu="5", **options):
     """The installer ends without a change to the disk. It gets the answer some seconds after its question."""
     before = digest(disk)
     with Console(label, disk, iso=iso, **options) as console:
         console.here("Press Enter to install Slopinux from this console: ")
         if answer is not None:
+            if menu is not None:
+                console.until("Select [1-6]: ")
+                console.send(menu)
             console.until(question)
             time.sleep(after)
             # Ctrl-C has to work at once, also when no line end comes after it.
@@ -431,8 +435,10 @@ def other_disk(iso):
         blank(disk.name, 512)
         with Console(f"other-{label}", disk, iso=iso, drive="if=ide", first=first) as console:
             console.here("Press Enter to install Slopinux from this console: ")
-            found = console.until("Type INSTALL and the name of the disk to confirm: ")
+            found = console.until("Select [1-6]: ")
             check("vda 64 MiB" in found and "sda 512 MiB QEMU HARDDISK" in found, f"the list of the disks: {found}")
+            console.send("5")
+            console.until("Type INSTALL and the name of the disk to confirm: ")
             console.send("INSTALL sda")
             console.until("Installing the packages.")
             if ends:
@@ -470,6 +476,8 @@ def life(iso, disk, repository, packages):
     with Console("install", disk, iso=iso, monitor=True) as console:
         console.here("Press Enter to install Slopinux from this console: ")
         console.send("\n")  # Enter once too often is no answer to the next question
+        console.until("Select [1-6]: ")
+        console.send("5")
         console.until("Type INSTALL vda to confirm: ")
         console.send("INSTALL vda")
         output = console.until("Installing the packages.\n")
@@ -522,7 +530,7 @@ def life(iso, disk, repository, packages):
         check("password updated for tester" in console.until("slopsh$ "), "tester's new password")
         console.send("exit")
         console.login("root", PASSWORD)
-        check(console.command("spam repo list").startswith("no repositories configured"),
+        check(not any(r.get("status") != "disabled" for r in json.loads(console.command("spam repo list --json"))),
               "the repository of the medium is still there")
         # The system trusts the repository of this test and not the official core, so it does not even try to add that.
         check("core-repository\texited" in console.command("slopctl list"), "it wants to add the official core")
@@ -565,12 +573,46 @@ def life(iso, disk, repository, packages):
         console.command("spam upgrade")
         versions(console, "2.0.0")
         console.command("spam repo remove core")
+        # Regression (slopinux#648): add-core must ignore lookalike repo names (`mycore`, `mirror .../core`)
+        # beside disabled `core`, leave core-added absent on failed `repo add`, create it on successful retry,
+        # and skip `repo add` when an active `core` row is present.
+        console.command("mkdir -p /tmp/ac")
+        console.command("printf '#!/bin/slopsh\\n# slopsh-version: 1\\nexit 0\\n' >/tmp/ac/sleep")
+        console.command("chmod 755 /tmp/ac/sleep")
+        console.command("printf '#!/bin/slopsh\\n# slopsh-version: 1\\ncase \"$*\" in\\n' >/tmp/ac/spam")
+        console.command("printf '\"repo list --json\") echo \"[]\"; exit 0 ;;\\n' >>/tmp/ac/spam")
+        console.command("printf '\"repo list\") cat /tmp/ac/list; exit 0 ;;\\n' >>/tmp/ac/spam")
+        console.command("printf '\"repo add \"*) echo \"$*\" >>/tmp/ac/calls; ' >>/tmp/ac/spam")
+        console.command("printf '[ -e /tmp/ac/once ] && exit 0; echo 1 >/tmp/ac/once; ' >>/tmp/ac/spam")
+        console.command("printf '[ -e /var/lib/slop/core-added ] || echo absent >/tmp/ac/fail; exit 1 ;;\\n' >>/tmp/ac/spam")
+        console.command("printf 'esac\\nexit 1\\n' >>/tmp/ac/spam")
+        console.command("chmod 755 /tmp/ac/spam")
+        console.command("printf 'mycore https://example.org/repo ok\\n' >/tmp/ac/list")
+        console.command("printf 'mirror https://example.org/core ok\\n' >>/tmp/ac/list")
+        console.command("printf 'core https://spam.piwo.ovh/core disabled - Core\\n' >>/tmp/ac/list")
+        console.command("rm -f /var/lib/slop/core-added /tmp/ac/calls /tmp/ac/once /tmp/ac/fail")
+        console.command("PATH=/tmp/ac:$PATH /bin/slopsh /etc/slop/add-core")
+        check(console.command("wc -l </tmp/ac/calls").strip() == "2",
+              "add-core skipped repo add on lookalike rows or did not retry")
+        check(console.command("cat /tmp/ac/fail").strip() == "absent",
+              "add-core wrote core-added before repo add succeeded")
+        check(console.command("test -f /var/lib/slop/core-added && echo yes").strip() == "yes",
+              "add-core did not write core-added after successful retry")
+        console.command("printf 'mycore https://example.org/repo ok\\n' >/tmp/ac/list")
+        console.command("printf 'core http://10.0.2.2:1 ok\\n' >>/tmp/ac/list")
+        console.command("rm -f /var/lib/slop/core-added /tmp/ac/calls")
+        console.command("PATH=/tmp/ac:$PATH /bin/slopsh /etc/slop/add-core")
+        check(console.command("test ! -e /tmp/ac/calls && echo empty").strip() == "empty",
+              "add-core called repo add despite active core row")
+        check(console.command("test -f /var/lib/slop/core-added && echo yes").strip() == "yes",
+              "add-core did not write core-added when active core row was present")
+        console.command("rm -rf /tmp/ac")
         console.switch_off()
     with Console("removed", disk, nic=network) as console:
         console.login("root", PASSWORD)
         console.command("until [ -s /etc/resolv.conf ]; do sleep 1; done")
         check("core-repository\texited" in console.command("slopctl list")
-              and console.command("spam repo list").startswith("no repositories configured"),
+              and not any(r.get("status") != "disabled" for r in json.loads(console.command("spam repo list --json"))),
               "core came back after somebody had removed it")
         change(console, CONFIGURATIONS[0])
     for number, (label, _, addresses, state) in enumerate(CONFIGURATIONS):
@@ -705,6 +747,113 @@ def web(directory):
             server.shutdown()
 
 
+def online_medium(iso, repository, good):
+    """Installer medium with DHCP: custom-medium isolation (D-291) and online channel + extra package install (D-295)."""
+    network = "user,model=virtio-net-pci"
+    # 1. Custom/development medium whose core.sha256 differs from /etc/spam/channels.toml:
+    #    background DHCP comes up, but official online channels stay disabled.
+    custom_disk = blank("online-custom.img", 256)
+    before = digest(custom_disk)
+    with Console("online-custom", custom_disk, iso=iso, nic=network) as console:
+        console.here("Press Enter to install Slopinux from this console: ")
+        console.until("Select [1-6]: ")
+        for _ in range(4):
+            console.send("4")
+            net_out = console.until("Select [1-6]: ")
+            if "Network: online" in net_out:
+                break
+        check("Network: online" in net_out, f"installer DHCP did not come online: {net_out}")
+        console.send("2")
+        repo_out = console.until("Select [1-6]: ")
+        check("differs from /etc/spam/channels.toml" in repo_out,
+              f"custom medium did not disable official channels: {repo_out}")
+        console.send("6")
+        console.until(SWITCH_OFF)
+        console.send("")
+        console.rest()
+    check(digest(custom_disk) == before, "online-custom aborted but changed disk")
+
+    # 2. Matching-catalog medium over HTTP: enable `core` + `extra` and install `slopgfx` during installation.
+    extra_work = scratch / "online-extra"
+    extra_work.mkdir()
+    extra_repo = Repository(extra_work, BUILD / "bin/spam", "extra")
+    extra_repo.publish(*tree_installer.trees(extra_work / "trees", BUILD / "bin", "2.0.0", ["slopgfx"]))
+    http_root = scratch / "online-http"
+    shutil.copytree(repository.path, http_root / "core")
+    shutil.copytree(extra_repo.path, http_root / "extra")
+
+    checkout = scratch / "online-checkout"
+    for name in ("config", "packages", "scripts"):
+        shutil.copytree(ROOT / name, checkout / name)
+    shutil.copy(ROOT / "LICENSE", checkout)
+    (checkout / "build/out").mkdir(parents=True)
+
+    with web(http_root) as port:
+        (checkout / "config/slop/installed/channels.toml").write_text(
+            'order = ["core", "extra"]\n\n'
+            "[core]\n"
+            f'url = "http://10.0.2.2:{port}/core"\n'
+            f'root_sha256 = "{repository.fingerprint}"\n'
+            'description = "Test core"\n\n'
+            "[extra]\n"
+            f'url = "http://10.0.2.2:{port}/extra"\n'
+            f'root_sha256 = "{extra_repo.fingerprint}"\n'
+            'description = "Test extra"\n'
+        )
+        lock = checkout / "build/installer.lock"
+        base_args = [
+            sys.executable, "-B", checkout / "scripts/locked_image.py",
+        ]
+        common = [
+            "installer", lock, repository.path,
+            "--spam", repository.program,
+            "--kernel", os.environ["KERNEL"],
+            "--loader", BUILD / "slopboot/BOOTX64.EFI",
+            "--metadata", good,
+        ]
+        run([*base_args, "write", *common, "--name", "core", "--root-sha256", repository.fingerprint], scratch)
+        run([*base_args, "build", *common, "--out", checkout / "build/out"], scratch)
+        online_iso = checkout / "build/out/slopinux.iso"
+        online_disk = blank("online-install.img", 512)
+        with Console("online-install", online_disk, iso=online_iso, nic=network) as console:
+            console.here("Press Enter to install Slopinux from this console: ")
+            console.until("Select [1-6]: ")
+            for _ in range(4):
+                console.send("4")
+                net_out = console.until("Select [1-6]: ")
+                if "Network: online" in net_out:
+                    break
+            check("Network: online" in net_out, f"online-install DHCP did not come online: {net_out}")
+            console.send("2")
+            console.until("Toggle number or name (Enter to go back): ")
+            console.send("extra")
+            console.until("Toggle number or name (Enter to go back): ")
+            console.send("")
+            console.until("Select [1-6]: ")
+            console.send("3")
+            console.until("Packages: ")
+            console.send("slopgfx")
+            console.until("Select [1-6]: ")
+            console.send("5")
+            summary = console.until("Type INSTALL vda to confirm: ")
+            for expected in ("Repositories: core extra", "Packages:     slopbase slopgfx", "Network:      online"):
+                check(expected in summary, f"online-install summary missing {expected!r}:\n{summary}")
+            console.send("INSTALL vda")
+            output = console.until(SWITCH_OFF)
+            console.send("")
+            console.rest()
+        for expected in (
+            "Enabling online repository core.",
+            "Enabling repository extra.",
+            "Installing package slopgfx.",
+            "check: PASS",
+            "slopgfx 2.0.0 explicit",
+            "Slopinux is installed and verified.",
+        ):
+            check(expected in output, f"online-install output missing {expected!r}:\n{output}")
+        check(loader(online_disk) == "BOOTX64.EFI", "online-install did not finish with BOOTX64.EFI")
+
+
 def main():
     repository = Repository(scratch, BUILD / "bin/spam", "core")
     repository.publish(*trees("1.0.0"))
@@ -735,13 +884,16 @@ def main():
     # that it waits, so the test gives it time.
     refused(iso, "ctrl-c-waiting", empty, "", "\x03", after=2)
     # While it still drops what was typed before the question. One Enter has to switch the computer off then.
-    refused(iso, "ctrl-c-early", empty, "", "\x03", after=0.4, question="all of one empty disk will be used.\n")
+    refused(iso, "ctrl-c-early", empty, "", "\x03", after=0.4,
+            question="all of one empty disk will be used.\n", menu=None)
+    refused(iso, "menu-abort", empty, "Not confirmed.", "6", question="Select [1-6]: ", menu=None)
     later = datetime.datetime.now(datetime.UTC) + datetime.timedelta(days=40)
     refused(iso, "expired", empty, "The packages on this medium cannot be used. Is the date right?",
             date=later.strftime("%Y-%m-%dT%H:%M:%S"))
 
     without_serial_port(iso, blank("screen.img", 512))
     other_disk(iso)
+    online_medium(iso, repository, good)
 
     old = archive_of(repository, "slopuser", "1.0.0")
     repository.publish(*trees("2.0.0"), *tree_installer.trees(scratch / "trees", BUILD / "bin", "2.0.0", ["slopgfx"]))

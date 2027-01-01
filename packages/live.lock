@@ -22,7 +22,7 @@ file scripts/locked_image.py - cfe2d053f3495d0f704b4aa95b07c9214fd3ef78ae1389c9d
 file scripts/make-disk-image.sh - 5d3ca6cd5c6255d3310becfb8e059c49240ca7e8229c0681d35acb6324182d1c
 file scripts/mkcpio.py - 39e8d75034b13bfa08f371a585d589ad7d7c500ef8c090f704d704cbb5d15db1
 file scripts/release.py - a37a5bed588e1cea5555aa69084e3aad7835c536168b0e3c3e9c04a0216667f0
-file scripts/stage10.py - 60e9d9a00a3af9e59913c4db3ab7296f3f0aefbbc17d0e57cb95feefde9abb39
+file scripts/stage10.py - 7cf23ae3142f37a44f53d0836bc0a0ff69ac67ea8803db2be73ef75d1e1fb4e0
 kernel COPYING - fb5a425bd3b3cd6071a3a9aff9909a859e7c1158d54d32e07658398cd67eb6a0
 kernel GPL-2.0 - 8780e78a1a737e127f25a65f6d95269bffd36158dc261114de7859b490bfc5aa
 kernel kernel.lock - 6b5c7cd07e84adf8ed46e810bc37d3f9eda0fc6e234a902c6f3c73bd6e0f8cf8
@@ -39,10 +39,10 @@ package sloplogd 0.1.2 eaffc23675b831d57082022eba37a86fc09029f16ce3f7b583cbbf4b1
 package slopnet 0.1.2 44e2533a56a2bec18beee94ed9f664816b8622510c5ea4c90007acc6af7f2200
 package slopsh 0.1.2 c0ed5528a1e40173acf8f252a2a4d7ac6a0cb7b710160e6e02ed5c7df1009cf2
 package slopuser 0.1.2 b103c84a7d2b8c3f30a582fa777d4ad92c8b77b5980dcd871cbc070f4bf65c9c
-package spam 0.2.2 868d8afc311f366b1f71fabe73915c87ebbe874c6660cde0df62ac225e1917dc
+package spam 0.3.0 49e6ed0ca1be0726437e8ec90d49591da0611356a7f230069472e5af801233df
 places packages/base.toml - d532dc383dd2eade7873129277a9d07dfb12c991bbab68cc6832140c058d8e22
 repository core - 648d15558cb0952f1e836af87016b7a8ec06dd34172dea227b67190c5866804f
-tool mcopy 4.0.50 -
+tool mcopy 4.0.51 -
 tool mkfs.fat 4.2 -
 tool python 3.14.10 -
 tool xorriso 1.5.8.pl02 -

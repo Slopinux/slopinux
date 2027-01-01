@@ -312,6 +312,7 @@ one and mark the old one `Superseded by D-NNN`.
 | D-292 | What the images set for the kernel, and a disk that may have any name | project (this file) |
 | D-293 | Ordinary users may make user namespaces, because `spam build` needs them | project (this file) |
 | D-294 | The images have the licence of everything in them (completes D-289) | project (this file) |
+| D-295 | Network and official channel catalog on the installer medium (completes D-284 and D-291) | project (this file) |
 
 ---
 
@@ -4599,3 +4600,42 @@ one and mark the old one `Superseded by D-NNN`.
   programs of the packages.
 - **Limits:** a new Rust in CI, or a second program in Rust in the images, needs a look at these texts again. SlopBoot
   in Rust (Slopinux/slopboot#2) would be one.
+
+## D-295 — Network and official channel catalog on the installer medium (completes D-284 and D-291)
+
+- **Date:** 2027-01-01 · **Status:** ZBager requested optional repository selection and extra package installs in the
+  installer together with `spam repo enable` / `disable` (`Slopinux/spam#28`, `Slopinux/slopinstall#13`, `#648`).
+- **Problem:** until now the installer medium had no network and neither the installer nor the installed disk shipped
+  a channel catalog. Users could only install `core` offline and had to manually type the full HTTPS URL, CA path, and
+  64-character root fingerprint to enable `extra`, `community`, or `dev` after booting.
+- **Choice:**
+  1. Ship `/etc/spam/channels.toml` (`config/slop/installed/channels.toml`) in both the installed disk template
+     (`INSTALLED`) and the installer medium (`INSTALLER`), listing `core`, `extra`, `community`, and `dev` in fixed
+     priority order with their root-v1 SHA-256 digests, `/etc/slop/gts-root-r4.pem`, descriptions, and warnings for
+     `community` and `dev`.
+  2. Add `slopnet`, `/etc/hosts`, `/etc/slop/network`, `/etc/slop/slopnet/eth0.conf`, `/etc/slop/gts-root-r4.pem`, and
+     the background service `config/slop/medium/network.conf` to `INSTALLER`, so the medium brings up DHCP at boot and
+     `slopinstall` can enable selected channels and install extra packages during installation with offline `core`-only
+     fallback.
+  3. Preserve D-291 point 4 for development and custom media (`make iso`): `slopinstall` compares `/media/core.sha256`
+     with `[core].root_sha256` in `/etc/spam/channels.toml` and disables official online channels when they differ, and
+     `add-core` likewise exits without adding `core` when the trusted root differs.
+  4. Keep `config/slop/installed/add-core` for offline installations and first-boot setup, matching the exact repository
+     name and non-disabled status in `spam repo list` so disabled catalog rows or unrelated custom repositories with
+     similar names never suppress configuring `core`.
+- **Alternatives:**
+  - Starting DHCP only on demand when the user selects *Network* or an online option in `slopinstall`: avoids running
+    the DHCP client during purely offline installations, but requires `slopinstall` to own interface discovery and DHCP
+    lifecycle instead of reusing the `network` service (`D-291`) and adds wait time in the interactive flow.
+  - Shipping `/etc/spam/channels.toml` inside the `spam` package: would update existing systems automatically on `spam
+    upgrade`, but would couple the distribution's server URLs and channel root fingerprints to `spam` package releases
+    rather than system image configuration.
+- **Limits:**
+  - **DHCP at boot on the installer medium:** as on an installed system (`D-291`), the installer medium now runs
+    `slopnet dhcp` as root at every start before the user chooses anything, including offline installations. It parses
+    packets from the local network and has automated tests but no independent security review.
+  - **Already-installed systems:** `/etc/spam/channels.toml` lives in the disk template and in no package. Systems
+    installed before this change receive the new `spam` through `spam upgrade`, but do not automatically get
+    `/etc/spam/channels.toml` (`spam repo enable` reports that the catalog is missing). To add it by hand on an
+    existing system, create `/etc/spam/channels.toml` owned by `root:root` with mode `0644` containing the text of
+    `config/slop/installed/channels.toml` (matching the four root fingerprints in `docs/spam/LIVE-REPO.md`).

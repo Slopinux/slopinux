@@ -1,0 +1,29 @@
+# Official Slopinux SPAM repository channels (Slopinux/spam#28).
+# Fixed priority order: core -> extra -> community -> dev.
+order = ["core", "extra", "community", "dev"]
+
+[core]
+url = "https://spam.piwo.ovh/core"
+root_sha256 = "648d15558cb0952f1e836af87016b7a8ec06dd34172dea227b67190c5866804f"
+ca = "/etc/slop/gts-root-r4.pem"
+description = "Core Slopinux base packages"
+
+[extra]
+url = "https://spam.piwo.ovh/extra"
+root_sha256 = "2890c3ee4bcd0830d4154e4917bc784cab94d57a01de76273f655edf9c2d219d"
+ca = "/etc/slop/gts-root-r4.pem"
+description = "Extra officially maintained packages"
+
+[community]
+url = "https://spam.piwo.ovh/community"
+root_sha256 = "7470f71df7eb0fa8087266b264f072c21a36e15904c88ff8c143aeb2b231ab92"
+ca = "/etc/slop/gts-root-r4.pem"
+description = "Community-maintained packages"
+warning = "community packages are maintained by community contributors and receive less review than core and extra"
+
+[dev]
+url = "https://spam.piwo.ovh/dev"
+root_sha256 = "c0254defa77f37ade7dad314b0b9c920fba4cd34678e47c3a66a501711fb5fc1"
+ca = "/etc/slop/gts-root-r4.pem"
+description = "Development and testing packages"
+warning = "dev is a testing channel; packages may be unstable, untested, or change without notice"

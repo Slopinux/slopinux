@@ -7,6 +7,7 @@ import stat
 import struct
 import sys
 import tempfile
+import tomllib
 import unittest
 from unittest.mock import patch
 
@@ -311,6 +312,16 @@ class Layout(unittest.TestCase):
             self.assertIn(f"\nrepository {core[core.index('--') + 1]} - "
                           f"{core[core.index('--root-sha256') + 1]}\n", lock)
             self.assertTrue((build / "one/root" / core[core.index("--ca") + 1].removeprefix("/")).is_file())
+            # Both the installed template and the installer ISO carry the official channel catalog (spam#28).
+            for label, root_dir in (("installed", build / "one/root"), ("installer", build / "two/root")):
+                catalog_file = root_dir / "etc/spam/channels.toml"
+                self.assertTrue(catalog_file.is_file(), f"{label} missing /etc/spam/channels.toml")
+                catalog = tomllib.loads(catalog_file.read_text())
+                self.assertEqual(catalog["order"], ["core", "extra", "community", "dev"])
+                self.assertEqual(catalog["core"]["root_sha256"], core[core.index("--root-sha256") + 1])
+                for ch in catalog["order"]:
+                    self.assertTrue((root_dir / catalog[ch]["ca"].removeprefix("/")).is_file(),
+                                    f"{label} missing CA for {ch}")
 
             before = (build / "slopinux.iso.report").read_bytes()
             with (build / "template.img").open("ab") as file:
