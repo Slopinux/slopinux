@@ -92,6 +92,7 @@ the one place where the source is changed, also if there is already a copy elsew
 | `slophello` | program | its own repository | its own repository | nothing | Stage 1 image, the Rust package's test image, SDK, compiler and SPAM tests | moved: 1.0.2 is published in `dev`; the tree with the sources takes it from its pinned commit |
 | `slopfetch` | program, only a SPAM package (D-268) | its own repository | its own repository | nothing | no image | moved: 0.1.6 is published in `dev` and `extra`; no files here any more |
 | `slopmatrix` | program, only a SPAM package | its own repository | its own repository | nothing | no image | made there; 0.1.2 is published in `dev` |
+| `sled` | program, only a SPAM package (console text editor) | its own repository | its own repository | nothing | no image | made there; 0.1.0 is published in `dev` and `extra` |
 | `slopbox` | program; its commands are links to it | its own repository | its own repository | nothing | images, SDK | moved: 0.1.4 is published in `dev` and `core` |
 | `slopsh` | program | its own repository | its own repository | nothing | images, SDK | moved: 0.1.2 is published in `dev` and `core` |
 | `slopgfx` | program; `slopui` is a link to it | its own repository | its own repository | nothing; starts `login-verify` | images | moved: 0.1.2 is published in `dev` and `core`. `run-test-gfx` here boots the released program, so before a release it has to be run with the candidate in `releases/programs.lock` |
@@ -265,7 +266,7 @@ that day (D-289): first from the merge commit of #639, and since the evening fro
    was made from, which is that of its tag and is on `main` of its repository; for
    `slopcc-bootstrap` that is the lowest release of `slopcc` with its version.
    Add one also for each new release, made with the SDK in its own repository, of a package that
-   is in no image (`slopcc`, `slopcc-bootstrap`, `slophello`, `slopfetch`, `slopmatrix`,
+   is in no image (`sled`, `slopcc`, `slopcc-bootstrap`, `slophello`, `slopfetch`, `slopmatrix`,
    `sloplibc`, `slopcrypto`). Then
    check what the packages contain (D-259):
 
@@ -512,7 +513,7 @@ where again only an owner merges, tags, signs and publishes:
    today; whether it was also released is checked in step 5. Each line must name the new release:
 
    ```sh
-   for name in slophello slopfetch slopmatrix slopcc spam slopbox slopsh slopgfx slopnet \
+   for name in sled slophello slopfetch slopmatrix slopcc spam slopbox slopsh slopgfx slopnet \
            sloplogd sloplog slopinit slopctl \
            slopsetup slopinstall test-journal-record test-crash-writer; do
        echo "$name $(curl -fsSL https://raw.githubusercontent.com/Slopinux/$name/main/sdk.lock)"

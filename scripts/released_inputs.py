@@ -88,7 +88,7 @@ LIBRARIES_OF = {"spam": ("sloptls",)}
 # old one's newest record.
 RENAMED = {"stage10-firstboot": "slopsetup", "stage10-install": "slopinstall"}
 # These do not link slopcrypto. Any other package is compared, also one that is new.
-WITHOUT_SLOPCRYPTO = {"slopbox", "slopcc", BOOTSTRAP, "slopctl", "slopfetch", "slopgfx",
+WITHOUT_SLOPCRYPTO = {"sled", "slopbox", "slopcc", BOOTSTRAP, "slopctl", "slopfetch", "slopgfx",
                       "slophello", "slopinit", "sloplog", "sloplogd", "slopmatrix", "slopnet",
                       "slopsh", "slopsetup", "slopinstall", "test-crash-writer",
                       "test-journal-record", *RENAMED}
