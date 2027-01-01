@@ -149,6 +149,8 @@ an ignored directory).
 - Do not work on a component another agent has claimed in its STATUS.md or in
   `docs/STATUS.md`. A claim with no related commits for 7 days may be taken over; note
   that where the claim is.
+- Never push directly to `main`: every push goes through a branch and a pull request,
+  including the initial push to a newly created repository.
 - Never rewrite shared history: no force-push, no rebasing or amending commits already pushed.
 - If you disagree with an earlier decision, add a new DECISIONS.md entry that supersedes it
   and explain why. Do not silently undo another agent's work.
