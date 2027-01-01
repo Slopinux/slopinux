@@ -158,7 +158,7 @@ def contents(out):
     owners = {path: row["PACKAGE"] for path, row in rows.items() if row["PACKAGE"] != "-"}
     check(owners == {"initrd/init": "slopinit", "initrd/bin/spam": "spam",
                      **{f"initrd/bin/{name}": name for name in
-                        ("slopbox", "slopctl", "slopdisk", "slopinstall", "slopsh")}},
+                        ("slopbox", "slopctl", "slopdisk", "slopinstall", "slopnet", "slopsh")}},
           f"the programs of the medium: {owners}")
     disk, _ = image_contents.read(out / stage10.INSTALLED_REPORT)
     links = {path: row["CONTENT"] for path, row in disk.items() if row["TYPE"] == "link"
@@ -522,7 +522,7 @@ def life(iso, disk, repository, packages):
         check("password updated for tester" in console.until("slopsh$ "), "tester's new password")
         console.send("exit")
         console.login("root", PASSWORD)
-        check(console.command("spam repo list").startswith("no repositories configured"),
+        check(not any(r.get("status") != "disabled" for r in json.loads(console.command("spam repo list --json"))),
               "the repository of the medium is still there")
         # The system trusts the repository of this test and not the official core, so it does not even try to add that.
         check("core-repository\texited" in console.command("slopctl list"), "it wants to add the official core")
@@ -570,7 +570,7 @@ def life(iso, disk, repository, packages):
         console.login("root", PASSWORD)
         console.command("until [ -s /etc/resolv.conf ]; do sleep 1; done")
         check("core-repository\texited" in console.command("slopctl list")
-              and console.command("spam repo list").startswith("no repositories configured"),
+              and not any(r.get("status") != "disabled" for r in json.loads(console.command("spam repo list --json"))),
               "core came back after somebody had removed it")
         change(console, CONFIGURATIONS[0])
     for number, (label, _, addresses, state) in enumerate(CONFIGURATIONS):

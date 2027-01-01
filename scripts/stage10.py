@@ -118,7 +118,10 @@ LIVE = Image(
 INSTALLED = DISK._replace(
     linked=True,
     units=DISK.units + ("installed/passwd.conf", "installed/network.conf", "installed/core-repository.conf"),
-    files=DISK.files | {"etc/slop/slopnet/eth0.conf": "installed/eth0.conf"} | {
+    files=DISK.files | {
+        "etc/slop/slopnet/eth0.conf": "installed/eth0.conf",
+        "etc/spam/channels.toml": "installed/channels.toml",
+    } | {
         f"etc/slop/{name}": f"installed/{name}"
         for name in ("renew-passwd", "network", "add-core", "core-repository", "gts-root-r4.pem")},
     text=ROOT_ACCOUNT | {f"{UNITS}/available/getty-{name}.conf": "\nafter = logger passwd terminals\n"
@@ -126,10 +129,17 @@ INSTALLED = DISK._replace(
     modes={})
 INSTALLER = Image(
     init="slopinit",
-    programs="slopbox slopctl slopdisk slopsh spam",
+    programs="slopbox slopctl slopdisk slopnet slopsh spam",
     scripts="slopinstall",
-    units=("medium/install-screen.conf", "medium/install-serial.conf"),
-    files={"etc/slop/install": "medium/install"},
+    units=("medium/install-screen.conf", "medium/install-serial.conf", "medium/network.conf"),
+    files={
+        "etc/hosts": "installed/hosts",
+        "etc/slop/install": "medium/install",
+        "etc/slop/network": "installed/network",
+        "etc/slop/slopnet/eth0.conf": "installed/eth0.conf",
+        "etc/slop/gts-root-r4.pem": "installed/gts-root-r4.pem",
+        "etc/spam/channels.toml": "installed/channels.toml",
+    },
     text=ROOT_ACCOUNT)
 
 

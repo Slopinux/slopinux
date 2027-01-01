@@ -13,7 +13,10 @@ if spam repo list --json | grep -q -F '"url":"/media/core"'; then
     spam repo remove "$1" || exit 1
 fi
 pause=2  # /run/add-core has the last error
-until spam repo list --json | grep -q -F "\"name\":\"$1\"" || spam repo add "$@" >/run/add-core 2>&1; do
+has_repo() {
+    spam repo list | grep -F "$1 " | grep -v -q -F " disabled"
+}
+until has_repo "$1" || spam repo add "$@" >/run/add-core 2>&1; do
     sleep "$pause"
     [ "$pause" -ge 60 ] || pause=$((pause * 2))
 done
