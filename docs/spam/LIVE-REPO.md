@@ -15,7 +15,7 @@ spam install slophello
 
 ## Contents of `dev`
 
-Checked with a `spam` client on 2027-01-01 (targets version 24). `community` is empty.
+Checked with a `spam` client on 2027-01-01 (targets version 25). `community` is empty.
 
 | Package | Archive SHA-256 | Publisher key |
 |---|---|---|
@@ -53,6 +53,7 @@ Checked with a `spam` client on 2027-01-01 (targets version 24). `community` is 
 | `slopinstall` 0.1.0, also as a recipe | `e9948c219edd83d959b8a4458b53d8e3e0849b807c61b6aed9a51ca775905d4b` | `3a9dc2f8…` |
 | `slopinstall` 0.2.0, also as a recipe | `9699b6817f8852455b006f4060ae8a7d4dbdd57d343594d34b9066f5b060f518` | `3a9dc2f8…` |
 | `slopinstall` 0.2.1, also as a recipe | `d24e57a81d694d7a45665379de069c73332e15a90d3940eb405bc305262b9ea2` | `3a9dc2f8…` |
+| `slopinstall` 0.3.0, also as a recipe | `24247efde579f7b0c4eba1f3eb5bad6b881ddc39e7a0a5abb07b0c1953efa7bd` | `3a9dc2f8…` |
 | `sloplibc` 0.1.0, also as a recipe | `923907db84d95f64131ad1219970fa2e70383f8850b239a2507d56a2aa143d7f` | `3a9dc2f8…` |
 | `sloplibc` 0.1.1, also as a recipe | `fd391ab8181f46c1c691490cd7ea49f5fd4938a3c728b364d06dd06cb63fbd27` | `3a9dc2f8…` |
 | `sloplog` 0.1.1, also as a recipe | `dbe03452ad3c80bad71e61209656b371a5767b57424b015de579444f504f13b3` | `3a9dc2f8…` |
@@ -74,6 +75,7 @@ Checked with a `spam` client on 2027-01-01 (targets version 24). `community` is 
 | `spam` 0.2.0 | `6c1927cc1e02f8cb67e040f9a769f7368af0dd1e1f5f9ace45b948350352e090` | `3a9dc2f8…` |
 | `spam` 0.2.1 | `a34ffea8b0d228967f1e023122134aae24d3e42fbba77aa00ee6cac3f069d831` | `3a9dc2f8…` |
 | `spam` 0.2.2 | `868d8afc311f366b1f71fabe73915c87ebbe874c6660cde0df62ac225e1917dc` | `3a9dc2f8…` |
+| `spam` 0.3.0 | `49e6ed0ca1be0726437e8ec90d49591da0611356a7f230069472e5af801233df` | `3a9dc2f8…` |
 
 `slopfetch` is the first program released from a repository of its own that was made with the
 SDK: the tag `v0.1.3` in [Slopinux/slopfetch](https://github.com/Slopinux/slopfetch). On the day of
@@ -169,7 +171,7 @@ cc hello.c -o hello
 
 ## Contents of `core`
 
-The packages of the base system, `slopcc` and `sloplibc` (targets version 12), signed with the publisher key `3a9dc2f8…` and
+The packages of the base system, `slopcc` and `sloplibc` (targets version 13), signed with the publisher key `3a9dc2f8…` and
 there only as binaries: the recipes follow (D-275). Twelve were published as 0.1.0 on 2026-12-26, each
 made from the tag `NAME-v0.1.0` here, commit `9ef32c85`. On 2026-12-28 `slopsetup` and `slopinstall`
 0.1.0 followed, and 0.1.1 of the nine components that had their first release from their own
@@ -205,6 +207,7 @@ last `slopbox` and `slopcc` 0.1.3. On 2026-12-31 the thirteen programs that were
 | `slopinstall` 0.1.0 | `e9948c219edd83d959b8a4458b53d8e3e0849b807c61b6aed9a51ca775905d4b` |
 | `slopinstall` 0.2.0 | `9699b6817f8852455b006f4060ae8a7d4dbdd57d343594d34b9066f5b060f518` |
 | `slopinstall` 0.2.1 | `d24e57a81d694d7a45665379de069c73332e15a90d3940eb405bc305262b9ea2` |
+| `slopinstall` 0.3.0 | `24247efde579f7b0c4eba1f3eb5bad6b881ddc39e7a0a5abb07b0c1953efa7bd` |
 | `sloplibc` 0.1.1 | `fd391ab8181f46c1c691490cd7ea49f5fd4938a3c728b364d06dd06cb63fbd27` |
 | `sloplog` 0.1.0 | `7c863e27d536084b06d8ffa8e59a66c3905c8f256bf893b6df33887962bbc4f1` |
 | `sloplog` 0.1.1 | `dbe03452ad3c80bad71e61209656b371a5767b57424b015de579444f504f13b3` |
@@ -228,6 +231,7 @@ last `slopbox` and `slopcc` 0.1.3. On 2026-12-31 the thirteen programs that were
 | `spam` 0.2.0 | `6c1927cc1e02f8cb67e040f9a769f7368af0dd1e1f5f9ace45b948350352e090` |
 | `spam` 0.2.1 | `a34ffea8b0d228967f1e023122134aae24d3e42fbba77aa00ee6cac3f069d831` |
 | `spam` 0.2.2 | `868d8afc311f366b1f71fabe73915c87ebbe874c6660cde0df62ac225e1917dc` |
+| `spam` 0.3.0 | `49e6ed0ca1be0726437e8ec90d49591da0611356a7f230069472e5af801233df` |
 
 `stage10-firstboot` and `stage10-install` 0.1.0, the old names of `slopsetup` and `slopinstall` (D-279), were there
 too. The owners removed them on 2026-12-28 with `spam repo unpublish`, because nothing uses them. The signed list

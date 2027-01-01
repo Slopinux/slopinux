@@ -363,6 +363,7 @@ def without_serial_port(iso, disk):
     screen = Screen("screen-install", disk, "-cdrom", iso, "-boot", "order=d,strict=on")
     screen.start()
     screen.answer("")
+    screen.answer("5")
     screen.answer("INSTALL vda")
     screen.leave()
     screen = Screen("screen-first", disk)
@@ -391,12 +392,15 @@ def blank(name, size):
 SWITCH_OFF = "Press Enter to switch the computer off: "
 
 
-def refused(iso, label, disk, message, answer=None, after=0, question="Type INSTALL vda to confirm: ", **options):
+def refused(iso, label, disk, message, answer=None, after=0, question="Type INSTALL vda to confirm: ", menu="5", **options):
     """The installer ends without a change to the disk. It gets the answer some seconds after its question."""
     before = digest(disk)
     with Console(label, disk, iso=iso, **options) as console:
         console.here("Press Enter to install Slopinux from this console: ")
         if answer is not None:
+            if menu is not None:
+                console.until("Select [1-6]: ")
+                console.send(menu)
             console.until(question)
             time.sleep(after)
             # Ctrl-C has to work at once, also when no line end comes after it.
@@ -431,8 +435,10 @@ def other_disk(iso):
         blank(disk.name, 512)
         with Console(f"other-{label}", disk, iso=iso, drive="if=ide", first=first) as console:
             console.here("Press Enter to install Slopinux from this console: ")
-            found = console.until("Type INSTALL and the name of the disk to confirm: ")
+            found = console.until("Select [1-6]: ")
             check("vda 64 MiB" in found and "sda 512 MiB QEMU HARDDISK" in found, f"the list of the disks: {found}")
+            console.send("5")
+            console.until("Type INSTALL and the name of the disk to confirm: ")
             console.send("INSTALL sda")
             console.until("Installing the packages.")
             if ends:
@@ -470,6 +476,8 @@ def life(iso, disk, repository, packages):
     with Console("install", disk, iso=iso, monitor=True) as console:
         console.here("Press Enter to install Slopinux from this console: ")
         console.send("\n")  # Enter once too often is no answer to the next question
+        console.until("Select [1-6]: ")
+        console.send("5")
         console.until("Type INSTALL vda to confirm: ")
         console.send("INSTALL vda")
         output = console.until("Installing the packages.\n")
@@ -739,6 +747,113 @@ def web(directory):
             server.shutdown()
 
 
+def online_medium(iso, repository, good):
+    """Installer medium with DHCP: custom-medium isolation (D-291) and online channel + extra package install (D-295)."""
+    network = "user,model=virtio-net-pci"
+    # 1. Custom/development medium whose core.sha256 differs from /etc/spam/channels.toml:
+    #    background DHCP comes up, but official online channels stay disabled.
+    custom_disk = blank("online-custom.img", 256)
+    before = digest(custom_disk)
+    with Console("online-custom", custom_disk, iso=iso, nic=network) as console:
+        console.here("Press Enter to install Slopinux from this console: ")
+        console.until("Select [1-6]: ")
+        for _ in range(4):
+            console.send("4")
+            net_out = console.until("Select [1-6]: ")
+            if "Network: online" in net_out:
+                break
+        check("Network: online" in net_out, f"installer DHCP did not come online: {net_out}")
+        console.send("2")
+        repo_out = console.until("Select [1-6]: ")
+        check("differs from /etc/spam/channels.toml" in repo_out,
+              f"custom medium did not disable official channels: {repo_out}")
+        console.send("6")
+        console.until(SWITCH_OFF)
+        console.send("")
+        console.rest()
+    check(digest(custom_disk) == before, "online-custom aborted but changed disk")
+
+    # 2. Matching-catalog medium over HTTP: enable `core` + `extra` and install `slopgfx` during installation.
+    extra_work = scratch / "online-extra"
+    extra_work.mkdir()
+    extra_repo = Repository(extra_work, BUILD / "bin/spam", "extra")
+    extra_repo.publish(*tree_installer.trees(extra_work / "trees", BUILD / "bin", "2.0.0", ["slopgfx"]))
+    http_root = scratch / "online-http"
+    shutil.copytree(repository.path, http_root / "core")
+    shutil.copytree(extra_repo.path, http_root / "extra")
+
+    checkout = scratch / "online-checkout"
+    for name in ("config", "packages", "scripts"):
+        shutil.copytree(ROOT / name, checkout / name)
+    shutil.copy(ROOT / "LICENSE", checkout)
+    (checkout / "build/out").mkdir(parents=True)
+
+    with web(http_root) as port:
+        (checkout / "config/slop/installed/channels.toml").write_text(
+            'order = ["core", "extra"]\n\n'
+            "[core]\n"
+            f'url = "http://10.0.2.2:{port}/core"\n'
+            f'root_sha256 = "{repository.fingerprint}"\n'
+            'description = "Test core"\n\n'
+            "[extra]\n"
+            f'url = "http://10.0.2.2:{port}/extra"\n'
+            f'root_sha256 = "{extra_repo.fingerprint}"\n'
+            'description = "Test extra"\n'
+        )
+        lock = checkout / "build/installer.lock"
+        base_args = [
+            sys.executable, "-B", checkout / "scripts/locked_image.py",
+        ]
+        common = [
+            "installer", lock, repository.path,
+            "--spam", repository.program,
+            "--kernel", os.environ["KERNEL"],
+            "--loader", BUILD / "slopboot/BOOTX64.EFI",
+            "--metadata", good,
+        ]
+        run([*base_args, "write", *common, "--name", "core", "--root-sha256", repository.fingerprint], scratch)
+        run([*base_args, "build", *common, "--out", checkout / "build/out"], scratch)
+        online_iso = checkout / "build/out/slopinux.iso"
+        online_disk = blank("online-install.img", 512)
+        with Console("online-install", online_disk, iso=online_iso, nic=network) as console:
+            console.here("Press Enter to install Slopinux from this console: ")
+            console.until("Select [1-6]: ")
+            for _ in range(4):
+                console.send("4")
+                net_out = console.until("Select [1-6]: ")
+                if "Network: online" in net_out:
+                    break
+            check("Network: online" in net_out, f"online-install DHCP did not come online: {net_out}")
+            console.send("2")
+            console.until("Toggle number or name (Enter to go back): ")
+            console.send("extra")
+            console.until("Toggle number or name (Enter to go back): ")
+            console.send("")
+            console.until("Select [1-6]: ")
+            console.send("3")
+            console.until("Packages: ")
+            console.send("slopgfx")
+            console.until("Select [1-6]: ")
+            console.send("5")
+            summary = console.until("Type INSTALL vda to confirm: ")
+            for expected in ("Repositories: core extra", "Packages:     slopbase slopgfx", "Network:      online"):
+                check(expected in summary, f"online-install summary missing {expected!r}:\n{summary}")
+            console.send("INSTALL vda")
+            output = console.until(SWITCH_OFF)
+            console.send("")
+            console.rest()
+        for expected in (
+            "Enabling online repository core.",
+            "Enabling repository extra.",
+            "Installing package slopgfx.",
+            "check: PASS",
+            "slopgfx 2.0.0 explicit",
+            "Slopinux is installed and verified.",
+        ):
+            check(expected in output, f"online-install output missing {expected!r}:\n{output}")
+        check(loader(online_disk) == "BOOTX64.EFI", "online-install did not finish with BOOTX64.EFI")
+
+
 def main():
     repository = Repository(scratch, BUILD / "bin/spam", "core")
     repository.publish(*trees("1.0.0"))
@@ -769,13 +884,16 @@ def main():
     # that it waits, so the test gives it time.
     refused(iso, "ctrl-c-waiting", empty, "", "\x03", after=2)
     # While it still drops what was typed before the question. One Enter has to switch the computer off then.
-    refused(iso, "ctrl-c-early", empty, "", "\x03", after=0.4, question="all of one empty disk will be used.\n")
+    refused(iso, "ctrl-c-early", empty, "", "\x03", after=0.4,
+            question="all of one empty disk will be used.\n", menu=None)
+    refused(iso, "menu-abort", empty, "Not confirmed.", "6", question="Select [1-6]: ", menu=None)
     later = datetime.datetime.now(datetime.UTC) + datetime.timedelta(days=40)
     refused(iso, "expired", empty, "The packages on this medium cannot be used. Is the date right?",
             date=later.strftime("%Y-%m-%dT%H:%M:%S"))
 
     without_serial_port(iso, blank("screen.img", 512))
     other_disk(iso)
+    online_medium(iso, repository, good)
 
     old = archive_of(repository, "slopuser", "1.0.0")
     repository.publish(*trees("2.0.0"), *tree_installer.trees(scratch / "trees", BUILD / "bin", "2.0.0", ["slopgfx"]))
